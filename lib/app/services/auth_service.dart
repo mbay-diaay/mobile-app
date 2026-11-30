@@ -148,7 +148,7 @@ class AuthService extends GetxService {
             'invitationCode': invitationCode.trim(),
         },
       );
-      return _keepSession(data as Map<String, dynamic>);
+      return await _keepSession(data as Map<String, dynamic>);
     } on ApiException catch (e) {
       if (!_isProducerApiMissing(e)) rethrow;
       final local = Get.isRegistered<LocalProducerAuth>()
@@ -171,7 +171,7 @@ class AuthService extends GetxService {
     try {
       final data = await _client.post('/auth/producer/sign-in',
           auth: false, body: {'phone': phone.trim(), 'password': password});
-      return _keepSession(data as Map<String, dynamic>);
+      return await _keepSession(data as Map<String, dynamic>);
     } on ApiException catch (e) {
       if (!_isProducerApiMissing(e) && e.code != 'INVALID_CREDENTIALS') {
         rethrow;
