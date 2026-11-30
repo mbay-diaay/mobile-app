@@ -3,12 +3,12 @@
 API : `https://api.mbaydiaay.com/v1` (production).  
 Surcharge : `flutter run --dart-define=API_URL=http://10.0.2.2:3000/v1` (émulateur Android) ou `http://localhost:3000/v1` (simulateur iOS).
 
-**Contrat de référence prod** : [OpenAPI Swagger](https://api.mbaydiaay.com/v1/docs) · JSON `GET /v1/docs-json` (126 paths, audit **25 nov. 2026**).  
+**Contrat de référence prod** : [OpenAPI Swagger](https://api.mbaydiaay.com/v1/docs) · JSON `GET /v1/docs-json` (**167** paths, audit **30 nov. 2026**).  
 **Auth technicien** : [authentification-mobile.html](https://www.mbaydiaay.com/docs/authentification-mobile.html) · `docs/AUTHENTIFICATION_TECHNICIEN.md`.
 
 ---
 
-## Matrice contrat OpenAPI prod ↔ mobile (25/11)
+## Matrice contrat OpenAPI prod ↔ mobile (30/11)
 
 | Domaine | OpenAPI prod | Mobile |
 |---|---|---|
@@ -64,8 +64,8 @@ Surcharge : `flutter run --dart-define=API_URL=http://10.0.2.2:3000/v1` (émulat
 
 ## Suite mobile (hors ce lot)
 
-- Connectivité réelle (`connectivity_plus`)
+- ~~Connectivité réelle (`connectivity_plus`)~~ → **fait**
 - Permissions UI depuis `GET /me`
-- Révélation CNI / téléphone
-- Réconciliation `remoteId` après flush quand create existera
-- Tests auto client HTTP / refresh
+- Révélation CNI / téléphone (UI terrain)
+- Brancher write create/plots/crops dès qu’Aldrich déploie
+- Keystore + AAB / soumission stores

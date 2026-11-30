@@ -1,23 +1,50 @@
-# État du projet — Mbay Diaay (25 nov. 2026)
+# État du projet — Mbay Diaay (30 nov. 2026)
 
-Document de reprise + **brief CTO** (copiable dans Notion).  
+Document de reprise + **brief direction** (copiable).  
 À lire en premier avant de reprendre le code ou d’arbitrer une priorisation.
 
 **Périmètre agent mobile** : `mbay-diaay-mobile` uniquement. Web Angular = Aldrich (ne pas toucher).
 
-**Session 28/11** : lots revue sécurité + offline — seeds/API dialog derrière `kDebugMode` ; catalogue producteur = seed seulement + empty states ; PIN persisté (`failedAttempts` / `lockedUntil`) + échec fermé ; `allowBackup=false` ; flush outbox auto + CNI persistées ; `markSent` honnête ; CI GitHub Actions. Voir `docs/INTEGRATION_API.md`.
+**Session 30/11** : front Aldrich synchronisé (`bede39e`, SIG Mapbox) ; mobile `main` = PR #1 mergée ; API prod health OK (167 routes OpenAPI) ; CI mobile corrigée (`flutter analyze --no-fatal-infos`). Voir `docs/INTEGRATION_API.md`.
 
 ---
 
-## Brief CTO — contexte à coller dans Notion
+## Brief direction — à coller / envoyer tel quel
 
-> **Rôle** : CTO — arbitrage tech, priorités, découpage Mobile / API / Web.  
-> **Date** : 25 novembre 2026  
-> **Périmètre** : Phase 2 terrain (app technicien + producteur) + Module 1 web SCOOP + API Nest.
+> **Date** : 30 novembre 2026  
+> **Objet** : Point d’avancement Mbay Diaay avant mise sur store  
+> **Périmètre** : App mobile terrain + API + front web SCOOP
 
-### Situation en une phrase
+### En une phrase
 
-Le mobile est **aligné sur le contrat OpenAPI déployé** (auth tech, lecture annuaire/parcelles, PATCH/corrections) ; les écritures create plots/crops et l’auth producteur **manquent encore côté API prod**.
+**On est prêts pour une mise sur store du parcours technicien** (connexion, annuaire, lecture parcelles, corrections). **Pas encore prêts** pour une sync complète des nouvelles fiches / GPS / cultures ni pour un vrai compte producteur serveur — ça attend 3 routes API chez Aldrich.
+
+### Ce qui est livré
+
+| Pilier | Statut | Preuve |
+|---|---|---|
+| **App mobile technicien** | **Prêt** sur `main` | PR [#1](https://github.com/mbay-diaay/mobile-app/pull/1) mergée ; auth activate/sign-in, PIN sécurisé, offline, outbox |
+| **Front web (SCOOP + SIG)** | **En cours / à jour** côté Aldrich | `main` @ `bede39e` (carte SIG Mapbox, modules M2–M5) |
+| **API production** | **Opérationnelle** | `GET /v1/health` → ok ; 167 routes ; auth tech + lecture producteurs/parcelles OK |
+| **CI mobile** | Pipeline en place | analyze (sans infos fatales) + tests |
+
+### Ce qui bloque encore (pas du mobile)
+
+1. **`POST /producers`** — créer une fiche depuis le terrain ne part pas encore au serveur (reste en local / file d’attente).
+2. **Écriture parcelles / cultures** — GPS et cultures restent sur le téléphone (API = lecture seule).
+3. **`/auth/producer/register` + `sign-in`** — parcours producteur = démo locale uniquement.
+4. **Store** — manque le keystore de signature Android / compte App Store + un technicien déjà activé pour la Review.
+
+### Décision demandée à la direction
+
+| Option | Contenu store semaine prochaine | Condition |
+|---|---|---|
+| **A — Store technicien** (recommandé) | Connexion tech, annuaire, consultation, corrections | Keystore + compte Review ; message clair « sync create en V+1 » |
+| **B — Attendre sync complète** | + création fiches / GPS / cultures serveur + auth producteur | Aldrich livre les 3 routes ci-dessus **avant** soumission |
+
+### Message type à Aldrich (si ping)
+
+> Priorités API bloquantes mobile : (1) `POST /producers` + write plots/crops, (2) `/auth/producer/register` + `sign-in`, (3) reseeder comptes démo. Mobile déjà aligné lecture + PATCH + corrections sur OpenAPI prod.
 
 ### Décisions tech déjà prises (ne pas rouvrir sans raison)
 
@@ -27,56 +54,18 @@ Le mobile est **aligné sur le contrat OpenAPI déployé** (auth tech, lecture a
 | Stack mobile | Flutter 3.27+ / GetX / Drift (outbox) / secure storage | Continuer ; pas de rewrite |
 | API cible | `https://api.mbaydiaay.com/v1` | Aldrich owner back ; Mobile consomme le contrat OpenAPI **déployé** |
 | Front admin | Analog (`web-angular/`) = production ; React = archive | Ne plus développer dans `src/` React |
-| i18n FR / WO | GetX Translations ; WO = FR + brouillons (pas de pseudo `~~~`) | Relecture locuteur obligatoire avant « officiel » |
-| Offline | `connectivity_plus` + bascule Profil (simulation) | Réseau réel + override manuel |
+| i18n FR / WO | GetX Translations ; WO = FR + brouillons | Relecture locuteur avant « officiel » |
+| Offline | `connectivity_plus` + bascule Profil | Réseau réel + override manuel |
 
-### Ce qui est solide aujourd’hui (démo OK)
+### Axes restants — arbitrage
 
-- Auth **technicien** (activate / sign-in / refresh / PIN local / download annuaire)
-- Shell 5 onglets, maquette forêt / citron / crème, GPS réel, cultures locales
-- **Seed local** Fatou Sarr (PIN `1234`) — charge le catalogue démo ; boot API = annuaire vide puis cache/API
-- Parcours **changer PIN** : vérification du PIN actuel d’abord
-- **Recherche producteurs** (nom / village / téléphone)
-- Bascule **FR ↔ WO** lisible + mode **hors ligne** simulé (Accueil / Sync / API)
-- **Espace producteur** densifié (écran 23) : KPIs, 3 parcelles, alertes, calendrier, actions, SwipeCta correction
-- Accès Profil → aperçu maquette 23 + shell seed producteur
-- **Session dual-rôle** corrigée (splash / jetons / expiration / OTP tech)
-- **Création fiche** : plus de double envoi immédiat (API *ou* outbox)
-
-### Ce qui bloque encore (hors mobile / Aldrich)
-
-1. **`POST /producers` + write plots/crops** absents de OpenAPI prod → outbox locale seulement.
-2. **Auth producteur API** — `/auth/producer/*` à livrer ; **fallback local mobile OK** pour tests.
-3. **Comptes seed prod** — souvent `INVALID_CREDENTIALS` ; démo = seed local / vault local.
-4. ~~Réconciliation `remoteId` après flush~~ → **fait côté mobile** (attend la route create).
-
-### Axes d’amélioration — arbitrage CTO
-
-| Prio | Axe | Owner | Décision attendue |
+| Prio | Axe | Owner | Statut |
 |---|---|---|---|
-| **P0** | ~~Session dual-rôle~~ | Mobile | **Fait** (23/11) |
-| **P0** | Livrer `/auth/producer/register` + `sign-in` | **Aldrich** | Bloquant parcours producteur |
-| **P0** | Déployer `POST /producers` + write plots/crops | **Aldrich** | Débloquer terrain write |
-| **P1** | ~~Aligner mobile sur contrat prod (lecture + PATCH + corrections)~~ | Mobile | **Fait** (25/11) |
-| **P1** | ~~`markSent` honnête~~ | Mobile | **Fait** (25/11) |
-| **P1** | ~~Cold start producteur + switch rôle → logout~~ | Mobile | **Fait** (25/11) |
-| **P1** | ~~Persist `LocalProducers` + réconciliation après create~~ | Mobile | **Fait** (25/11) |
-| **P2** | ~~Connectivité réelle (`connectivity_plus`)~~ | Mobile | **Fait** (25/11) |
-| **P2** | Chiffrement Drift (SQLCipher) | Mobile | Sécurité données terrain |
-| **P2** | Permissions UI depuis `GET /me` | Mobile | Aligner rôles serveur |
-| **P2** | ~~Commit WIP~~ | Mobile | **Fait** (23/11 soir) |
-| **P3** | Compte technicien pré-activé (App Review) | Produit | Store |
-| **P3** | i18n complète + relecture wolof ; masquer seed en release | Mobile + locuteur | Qualité / stores |
-
-### Questions ouvertes (CTO)
-
-1. **Aldrich** : date de livraison `POST /producers` + plots/crops write ?
-2. **Stores** : une app dual-rôle suffit-elle pour Review ?
-3. **Web** : Aldrich seul sur `main` Angular.
-
-### Message type à Aldrich (si ping)
-
-> Priorités API bloquantes mobile : (1) `POST /producers` + write plots/crops, (2) `/auth/producer/*`, (3) reseeder comptes démo. Mobile déjà aligné lecture + PATCH + corrections sur OpenAPI prod.
+| **P0** | `/auth/producer/*` | **Aldrich** | Bloquant producteur serveur |
+| **P0** | `POST /producers` + write plots/crops | **Aldrich** | Bloquant terrain write |
+| **P0** | Keystore + AAB / App Store + compte Review | **Produit / Mobile** | Bloquant soumission store |
+| **P2** | SQLCipher Drift ; permissions UI depuis `/me` | Mobile | Post-store |
+| **P3** | i18n WO complète | Mobile + locuteur | Qualité |
 
 ---
 
@@ -96,9 +85,9 @@ Le mobile est **aligné sur le contrat OpenAPI déployé** (auth tech, lecture a
 
 | Dépôt | Chemin | Branche | Notes |
 |---|---|---|---|
-| Mobile | `/Users/moha/Dev/mbay-diaay-mobile` | `chore/phase2-auth-cleanup` | Auth intent + alignement OpenAPI + outbox ; build APK debug 25/11. |
-| Web | `/Users/moha/Dev/mbay-diaay` | `fix/techniciens-sync-statut` | PR [#14](https://github.com/mbay-diaay/mbay-diaay-front/pull/14) — sync statut techniciens. |
-| API | `/Users/moha/Dev/mbay-diaay-api` | `chore/t1-livrables-architecture` | CRUD local ; **prod OpenAPI ≠ tout ce code**. |
+| Mobile | `/Users/moha/Dev/mbay-diaay-mobile` | **`main`** (`e603662`+) | PR #1 mergée 30/11 ; CI analyze corrigée. |
+| Web | `/Users/moha/Dev/mbay-diaay` | **`main`** (`bede39e`) | SIG Mapbox + modules M2–M5 (Aldrich). |
+| API | prod `api.mbaydiaay.com` | OpenAPI live (167 paths) | Clone GitHub local souvent inaccessible / périmé. |
 | Producer (proto) | `/Users/moha/Dev/mbay-diaay-producer` | `main` (pas de remote) | Archive. |
 
 ---
@@ -149,15 +138,10 @@ Comptes : `mbay-diaay-api/docs/COMPTES_RECETTE.md` (prod : souvent `INVALID_CRED
 1. Auth producteur **API** (Aldrich) — fallback local mobile en attendant  
 2. CRUD producers / plots / crops **sur prod** (Aldrich) — outbox + Drift OK côté mobile  
 3. Seed comptes démo prod (Aldrich)  
-4. ~~Sync réconciliation + LocalProducers~~ → **fait** (25/11)  
-5. ~~`connectivity_plus`~~ → **fait** (25/11)  
-6. Correction / commerce branchés API  
-7. Tests auto  
-8. ~~switch rôle / cold start producteur / vault local~~ → **fait** (25/11)  
-9. ~~Dettes session dual-rôle / auth intent / download fictif / PIN hint~~ → **corrigées** (25/11)  
-10. ~~Push branche mobile~~ → **fait** (`chore/phase2-auth-cleanup`, PR #1)  
+4. **Store** : keystore Android + soumission AAB / iOS + compte technicien Review  
+5. ~~Sync réconciliation + LocalProducers / connectivity / dual-rôle / PR #1~~ → **fait**  
 
-**Web** : correction statut techniciens sur `fix/techniciens-sync-statut` (PR #14 front).
+**Web** : Aldrich sur `main` (SIG en cours de polish).
 
 ---
 
@@ -237,13 +221,12 @@ Agent : [Bugbot Mobile](2ca36dca-fcc9-4801-8d11-ba128d813822).
 
 ---
 
-## 9. Checklist reprise demain (30 min)
+## 9. Checklist store (option A)
 
-1. Relire §7 findings Bugbot (surtout outbox + cold start producteur + switch rôle).  
-2. `git status` / `git log -1` — vérifier commit ; **push seulement si OK CTO**.  
-3. Ping Aldrich (auth producteur + OpenAPI prod + reseeding) si sprint API.  
-4. `flutter run -d macos` — seed + aperçu Espace producteur + offline + PIN.  
-5. Web : **ne pas toucher** (`web-angular` = Aldrich).
+1. Générer `android/key.properties` + keystore (hors git) → `flutter build appbundle`.  
+2. Compte technicien déjà activé pour App Review / Play.  
+3. Ping Aldrich pour date des 3 routes write si option B.  
+4. Web / SIG : laisser Aldrich ; ne pas bloquer le store tech.
 
 ---
 

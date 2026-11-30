@@ -15,5 +15,7 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: dart analyze lib
+      # Infos style (prefer_const, material déprécié sur canal stable récent) :
+      # ne doivent pas casser la CI. Erreurs / warnings restent fatals.
+      - run: flutter analyze --no-fatal-infos
       - run: flutter test
