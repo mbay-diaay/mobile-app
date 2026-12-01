@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
@@ -12,7 +11,9 @@ import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
+import '../../widgets/brand_logo.dart';
 import '../../widgets/layout.dart';
+import '../capture/capture_tour.dart';
 
 /// Écran de démarrage (ajouté : absent du PDF).
 class SplashController extends GetxController {
@@ -21,6 +22,11 @@ class SplashController extends GetxController {
     super.onReady();
     final session = Get.find<SessionService>();
     Future.delayed(const Duration(milliseconds: 2600), () {
+      // Pack captures équipe : seed démo + enchaînement d’écrans.
+      if (CaptureTour.enabled) {
+        unawaited(CaptureTour.run());
+        return;
+      }
       final role = session.appRole.value;
       // Producteur d’abord : jamais le PIN technicien, même si activated est vrai.
       if (role == AppRole.producer) {
@@ -109,29 +115,16 @@ class SplashView extends GetView<SplashController> {
                   scale: .2,
                   duration: const Duration(milliseconds: 1100),
                   curve: Curves.elasticOut,
-                  child: Container(
-                    width: 96,
-                    height: 96,
-                    decoration: BoxDecoration(
-                      color: AppColors.lime,
-                      borderRadius: BorderRadius.circular(32),
-                      boxShadow: [
-                        BoxShadow(
-                            color: AppColors.lime.withValues(alpha: .35),
-                            blurRadius: 40,
-                            spreadRadius: 4)
-                      ],
-                    ),
-                    alignment: Alignment.center,
-                    child: const Icon(Symbols.eco_rounded,
-                        size: 52, color: AppColors.forest, fill: 1),
-                  ),
+                  child: const BrandLogo.tile(size: 96),
                 ),
                 const SizedBox(height: 28),
                 FadeSlideIn(
                   delay: const Duration(milliseconds: 450),
-                  child: Text('Mbay Diaay',
-                      style: display(40, color: Colors.white)),
+                  child: const BrandLogo(
+                    variant: BrandLogoVariant.inverse,
+                    size: 44,
+                    wordmark: true,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 FadeSlideIn(

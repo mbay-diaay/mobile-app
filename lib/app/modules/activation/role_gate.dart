@@ -8,6 +8,7 @@ import '../../core/app_theme.dart';
 import '../../routes/app_routes.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
+import '../../widgets/brand_logo.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
 
@@ -43,14 +44,16 @@ class RoleGateView extends GetView<RoleGateController> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const FadeSlideIn(
-                    child: IconTile(Symbols.spa_rounded,
-                        size: 56, radius: 18, iconSize: 30, fill: true),
+                    child: BrandLogo.tile(size: 56),
                   ),
                   const SizedBox(height: 20),
                   FadeSlideIn(
                     delay: Motion.stagger(1),
-                    child: Text('role.title'.tr,
-                        style: display(30, color: Colors.white)),
+                    child: const BrandLogo(
+                      variant: BrandLogoVariant.inverse,
+                      size: 36,
+                      wordmark: true,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   FadeSlideIn(
