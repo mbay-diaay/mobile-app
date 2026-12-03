@@ -8,6 +8,7 @@ import '../../widgets/layout.dart';
 import 'home.dart';
 import 'map_tab.dart';
 import 'producers.dart';
+import 'production.dart';
 import 'profile.dart';
 import 'todo.dart';
 
@@ -41,7 +42,7 @@ class ShellController extends GetxController {
   }
 }
 
-/// Coquille à 5 onglets (accueil, producteurs, carte, à faire, profil).
+/// Coquille à 6 onglets (accueil, producteurs, production, carte, à faire, profil).
 class ShellView extends GetView<ShellController> {
   const ShellView({super.key});
 
@@ -87,6 +88,7 @@ class ShellView extends GetView<ShellController> {
                   index: controller.tab.value,
                   onTap: controller.go,
                   badge: session.todoCount.value,
+                  badgeIndex: 4,
                 )),
           ),
         ]),
@@ -97,8 +99,9 @@ class ShellView extends GetView<ShellController> {
   Widget _tab(int i) => switch (i) {
         0 => const HomeTab(),
         1 => const ProducersTab(),
-        2 => const MapTab(),
-        3 => const TodoTab(),
+        2 => const ProductionTab(),
+        3 => const MapTab(),
+        4 => const TodoTab(),
         _ => const ProfileTab(),
       };
 }

@@ -102,6 +102,8 @@ class CropsController extends GetxController {
     if (r.remove) return remove(c);
     c.variety = r.variety;
     c.share = r.share;
+    c.quantity = r.quantity;
+    c.unit = r.unit;
     if (r.change) await _replace(c);
     crops.refresh();
   }
@@ -410,9 +412,16 @@ class _CropRow extends StatelessWidget {
                     Text(c.name,
                         style: jakarta(14, weight: FontWeight.w800),
                         overflow: TextOverflow.ellipsis),
-                    Text(c.variety.isEmpty ? 'Variété (facultatif)' : c.variety,
+                    Text(
+                        [
+                          if (c.variety.isNotEmpty) c.variety,
+                          if (c.quantity > 0)
+                            '${c.quantity % 1 == 0 ? c.quantity.toStringAsFixed(0) : c.quantity} ${c.unit}',
+                          if (c.variety.isEmpty && c.quantity <= 0)
+                            'Variété / quantité (facultatif)',
+                        ].join(' · '),
                         style: jakarta(11,
-                            color: c.variety.isEmpty
+                            color: c.variety.isEmpty && c.quantity <= 0
                                 ? AppColors.faint
                                 : AppColors.muted),
                         overflow: TextOverflow.ellipsis),
@@ -722,10 +731,14 @@ class _CropEdit {
   const _CropEdit(
       {this.variety = '',
       this.share = 0,
+      this.quantity = 0,
+      this.unit = 'kg',
       this.remove = false,
       this.change = false});
   final String variety;
   final int share;
+  final double quantity;
+  final String unit;
   final bool remove;
   final bool change;
 }
@@ -745,6 +758,12 @@ class _EditSheet extends StatefulWidget {
 class _EditSheetState extends State<_EditSheet> {
   late final _variety = TextEditingController(text: widget.crop.variety);
   late final _share = TextEditingController(text: '${widget.crop.share}');
+  late final _qty = TextEditingController(
+      text: widget.crop.quantity > 0
+          ? widget.crop.quantity
+              .toStringAsFixed(widget.crop.quantity % 1 == 0 ? 0 : 1)
+          : '');
+  late String _unit = widget.crop.unit;
 
   int get _s => (int.tryParse(_share.text) ?? 0).clamp(0, 100);
   int get _rest => (100 - widget.others).clamp(0, 100);
@@ -759,11 +778,17 @@ class _EditSheetState extends State<_EditSheet> {
   void dispose() {
     _variety.dispose();
     _share.dispose();
+    _qty.dispose();
     super.dispose();
   }
 
-  _CropEdit _result({bool change = false}) =>
-      _CropEdit(variety: _variety.text.trim(), share: _s, change: change);
+  _CropEdit _result({bool change = false}) => _CropEdit(
+        variety: _variety.text.trim(),
+        share: _s,
+        quantity: double.tryParse(_qty.text.replaceAll(',', '.')) ?? 0,
+        unit: _unit,
+        change: change,
+      );
 
   Widget _box(String label, Widget field) => Container(
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
@@ -876,6 +901,51 @@ class _EditSheetState extends State<_EditSheet> {
                     ),
                 ]),
               ),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(
+                  flex: 2,
+                  child: _box(
+                    'QUANTITÉ',
+                    TextField(
+                      controller: _qty,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: [
+                        FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+                      ],
+                      style: jakarta(18, weight: FontWeight.w800),
+                      decoration: InputDecoration(
+                        border: InputBorder.none,
+                        isCollapsed: true,
+                        hintText: '0',
+                        hintStyle: jakarta(18,
+                            weight: FontWeight.w800, color: AppColors.faint),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _box(
+                    'UNITÉ',
+                    DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: _unit,
+                        isExpanded: true,
+                        items: [
+                          for (final u in Crop.quantityUnits)
+                            DropdownMenuItem(value: u, child: Text(u)),
+                        ],
+                        onChanged: (u) {
+                          if (u == null) return;
+                          setState(() => _unit = u);
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+              ]),
               const SizedBox(height: 14),
               Row(children: [
                 Expanded(

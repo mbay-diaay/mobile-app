@@ -77,8 +77,10 @@ const Map<String, String> messagesFr = {
   'shell.home': 'Accueil',
   'shell.producers': 'Producteurs',
   'shell.map': 'Carte',
+  'shell.production': 'Production',
   'shell.todo': 'À compléter',
   'shell.profile': 'Profil',
+  // shell.map conservé pour compat ; l’onglet 2 = Production
 
   // Producteurs (liste)
   'producers.title': 'Producteurs',
@@ -115,6 +117,9 @@ const Map<String, String> messagesFr = {
   'home.autoSend': 'Envoi automatique en cours de route.',
   'home.registered': 'Producteurs enregistrés',
   'home.yesterday': 'Hier',
+  'home.statProducers': 'Enregistrement des producteurs',
+  'home.statPlots': 'Parcelles relevées',
+  'home.statCrops': 'Cultures déclarées',
 
   // Shell producteur
   'prod.home.hello': 'Bonjour',

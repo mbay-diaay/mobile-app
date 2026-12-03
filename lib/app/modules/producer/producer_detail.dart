@@ -16,6 +16,7 @@ import '../../widgets/buttons.dart';
 import '../../widgets/confirm_sheet.dart';
 import '../../widgets/layout.dart';
 import '../../widgets/retry.dart';
+import '../shell/production.dart' show openHarvestSheet;
 import 'new_producer.dart' show SourceSheet;
 
 /// 10 · Fiche producteur, avec les onglets Parcelles et Alertes (ajoutés).
@@ -294,6 +295,41 @@ class ProducerDetailView extends GetView<ProducerDetailController> {
                     ),
                   ],
                 ]),
+                if (!p.archived) ...[
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    for (final (i, a) in [
+                      (
+                        Symbols.shopping_bag_rounded,
+                        'Vente',
+                        () => Get.toNamed(Routes.quickSale, arguments: p),
+                      ),
+                      (
+                        Symbols.payments_rounded,
+                        'Charge',
+                        () => Get.toNamed(Routes.quickExpense, arguments: p),
+                      ),
+                      (
+                        Symbols.agriculture_rounded,
+                        'Récolte',
+                        () => openHarvestSheet(producer: p),
+                      ),
+                    ].indexed) ...[
+                      if (i > 0) const SizedBox(width: 6),
+                      Expanded(
+                        child: FadeSlideIn(
+                          delay: Motion.stagger(i, base: 320, step: 50),
+                          scale: .7,
+                          child: _Action(
+                              icon: a.$1,
+                              label: a.$2,
+                              primary: false,
+                              onTap: a.$3),
+                        ),
+                      ),
+                    ],
+                  ]),
+                ],
               ]),
             ),
             Expanded(

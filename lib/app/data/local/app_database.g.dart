@@ -1078,17 +1078,510 @@ class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
   }
 }
 
+class $LocalCommerceTable extends LocalCommerce
+    with TableInfo<$LocalCommerceTable, LocalCommerceData> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $LocalCommerceTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+      'id', aliasedName, false,
+      hasAutoIncrement: true,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultConstraints:
+          GeneratedColumn.constraintIsAlways('PRIMARY KEY AUTOINCREMENT'));
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+      'kind', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _labelMeta = const VerificationMeta('label');
+  @override
+  late final GeneratedColumn<String> label = GeneratedColumn<String>(
+      'label', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _producerNameMeta =
+      const VerificationMeta('producerName');
+  @override
+  late final GeneratedColumn<String> producerName = GeneratedColumn<String>(
+      'producer_name', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _producerCodeMeta =
+      const VerificationMeta('producerCode');
+  @override
+  late final GeneratedColumn<String> producerCode = GeneratedColumn<String>(
+      'producer_code', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
+  static const VerificationMeta _amountMeta = const VerificationMeta('amount');
+  @override
+  late final GeneratedColumn<double> amount = GeneratedColumn<double>(
+      'amount', aliasedName, false,
+      type: DriftSqlType.double,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0.0));
+  static const VerificationMeta _qtyMeta = const VerificationMeta('qty');
+  @override
+  late final GeneratedColumn<double> qty = GeneratedColumn<double>(
+      'qty', aliasedName, false,
+      type: DriftSqlType.double,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0.0));
+  static const VerificationMeta _unitMeta = const VerificationMeta('unit');
+  @override
+  late final GeneratedColumn<String> unit = GeneratedColumn<String>(
+      'unit', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
+  static const VerificationMeta _categoryMeta =
+      const VerificationMeta('category');
+  @override
+  late final GeneratedColumn<String> category = GeneratedColumn<String>(
+      'category', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
+  static const VerificationMeta _atMeta = const VerificationMeta('at');
+  @override
+  late final GeneratedColumn<DateTime> at = GeneratedColumn<DateTime>(
+      'at', aliasedName, false,
+      type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  @override
+  List<GeneratedColumn> get $columns => [
+        id,
+        kind,
+        label,
+        producerName,
+        producerCode,
+        amount,
+        qty,
+        unit,
+        category,
+        at
+      ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'local_commerce';
+  @override
+  VerificationContext validateIntegrity(Insertable<LocalCommerceData> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+          _kindMeta, kind.isAcceptableOrUnknown(data['kind']!, _kindMeta));
+    } else if (isInserting) {
+      context.missing(_kindMeta);
+    }
+    if (data.containsKey('label')) {
+      context.handle(
+          _labelMeta, label.isAcceptableOrUnknown(data['label']!, _labelMeta));
+    } else if (isInserting) {
+      context.missing(_labelMeta);
+    }
+    if (data.containsKey('producer_name')) {
+      context.handle(
+          _producerNameMeta,
+          producerName.isAcceptableOrUnknown(
+              data['producer_name']!, _producerNameMeta));
+    } else if (isInserting) {
+      context.missing(_producerNameMeta);
+    }
+    if (data.containsKey('producer_code')) {
+      context.handle(
+          _producerCodeMeta,
+          producerCode.isAcceptableOrUnknown(
+              data['producer_code']!, _producerCodeMeta));
+    }
+    if (data.containsKey('amount')) {
+      context.handle(_amountMeta,
+          amount.isAcceptableOrUnknown(data['amount']!, _amountMeta));
+    }
+    if (data.containsKey('qty')) {
+      context.handle(
+          _qtyMeta, qty.isAcceptableOrUnknown(data['qty']!, _qtyMeta));
+    }
+    if (data.containsKey('unit')) {
+      context.handle(
+          _unitMeta, unit.isAcceptableOrUnknown(data['unit']!, _unitMeta));
+    }
+    if (data.containsKey('category')) {
+      context.handle(_categoryMeta,
+          category.isAcceptableOrUnknown(data['category']!, _categoryMeta));
+    }
+    if (data.containsKey('at')) {
+      context.handle(_atMeta, at.isAcceptableOrUnknown(data['at']!, _atMeta));
+    } else if (isInserting) {
+      context.missing(_atMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  LocalCommerceData map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return LocalCommerceData(
+      id: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}id'])!,
+      kind: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}kind'])!,
+      label: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}label'])!,
+      producerName: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}producer_name'])!,
+      producerCode: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}producer_code'])!,
+      amount: attachedDatabase.typeMapping
+          .read(DriftSqlType.double, data['${effectivePrefix}amount'])!,
+      qty: attachedDatabase.typeMapping
+          .read(DriftSqlType.double, data['${effectivePrefix}qty'])!,
+      unit: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}unit'])!,
+      category: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}category'])!,
+      at: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}at'])!,
+    );
+  }
+
+  @override
+  $LocalCommerceTable createAlias(String alias) {
+    return $LocalCommerceTable(attachedDatabase, alias);
+  }
+}
+
+class LocalCommerceData extends DataClass
+    implements Insertable<LocalCommerceData> {
+  final int id;
+  final String kind;
+  final String label;
+  final String producerName;
+  final String producerCode;
+  final double amount;
+  final double qty;
+  final String unit;
+  final String category;
+  final DateTime at;
+  const LocalCommerceData(
+      {required this.id,
+      required this.kind,
+      required this.label,
+      required this.producerName,
+      required this.producerCode,
+      required this.amount,
+      required this.qty,
+      required this.unit,
+      required this.category,
+      required this.at});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['kind'] = Variable<String>(kind);
+    map['label'] = Variable<String>(label);
+    map['producer_name'] = Variable<String>(producerName);
+    map['producer_code'] = Variable<String>(producerCode);
+    map['amount'] = Variable<double>(amount);
+    map['qty'] = Variable<double>(qty);
+    map['unit'] = Variable<String>(unit);
+    map['category'] = Variable<String>(category);
+    map['at'] = Variable<DateTime>(at);
+    return map;
+  }
+
+  LocalCommerceCompanion toCompanion(bool nullToAbsent) {
+    return LocalCommerceCompanion(
+      id: Value(id),
+      kind: Value(kind),
+      label: Value(label),
+      producerName: Value(producerName),
+      producerCode: Value(producerCode),
+      amount: Value(amount),
+      qty: Value(qty),
+      unit: Value(unit),
+      category: Value(category),
+      at: Value(at),
+    );
+  }
+
+  factory LocalCommerceData.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return LocalCommerceData(
+      id: serializer.fromJson<int>(json['id']),
+      kind: serializer.fromJson<String>(json['kind']),
+      label: serializer.fromJson<String>(json['label']),
+      producerName: serializer.fromJson<String>(json['producerName']),
+      producerCode: serializer.fromJson<String>(json['producerCode']),
+      amount: serializer.fromJson<double>(json['amount']),
+      qty: serializer.fromJson<double>(json['qty']),
+      unit: serializer.fromJson<String>(json['unit']),
+      category: serializer.fromJson<String>(json['category']),
+      at: serializer.fromJson<DateTime>(json['at']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'kind': serializer.toJson<String>(kind),
+      'label': serializer.toJson<String>(label),
+      'producerName': serializer.toJson<String>(producerName),
+      'producerCode': serializer.toJson<String>(producerCode),
+      'amount': serializer.toJson<double>(amount),
+      'qty': serializer.toJson<double>(qty),
+      'unit': serializer.toJson<String>(unit),
+      'category': serializer.toJson<String>(category),
+      'at': serializer.toJson<DateTime>(at),
+    };
+  }
+
+  LocalCommerceData copyWith(
+          {int? id,
+          String? kind,
+          String? label,
+          String? producerName,
+          String? producerCode,
+          double? amount,
+          double? qty,
+          String? unit,
+          String? category,
+          DateTime? at}) =>
+      LocalCommerceData(
+        id: id ?? this.id,
+        kind: kind ?? this.kind,
+        label: label ?? this.label,
+        producerName: producerName ?? this.producerName,
+        producerCode: producerCode ?? this.producerCode,
+        amount: amount ?? this.amount,
+        qty: qty ?? this.qty,
+        unit: unit ?? this.unit,
+        category: category ?? this.category,
+        at: at ?? this.at,
+      );
+  LocalCommerceData copyWithCompanion(LocalCommerceCompanion data) {
+    return LocalCommerceData(
+      id: data.id.present ? data.id.value : this.id,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      label: data.label.present ? data.label.value : this.label,
+      producerName: data.producerName.present
+          ? data.producerName.value
+          : this.producerName,
+      producerCode: data.producerCode.present
+          ? data.producerCode.value
+          : this.producerCode,
+      amount: data.amount.present ? data.amount.value : this.amount,
+      qty: data.qty.present ? data.qty.value : this.qty,
+      unit: data.unit.present ? data.unit.value : this.unit,
+      category: data.category.present ? data.category.value : this.category,
+      at: data.at.present ? data.at.value : this.at,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LocalCommerceData(')
+          ..write('id: $id, ')
+          ..write('kind: $kind, ')
+          ..write('label: $label, ')
+          ..write('producerName: $producerName, ')
+          ..write('producerCode: $producerCode, ')
+          ..write('amount: $amount, ')
+          ..write('qty: $qty, ')
+          ..write('unit: $unit, ')
+          ..write('category: $category, ')
+          ..write('at: $at')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, kind, label, producerName, producerCode,
+      amount, qty, unit, category, at);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LocalCommerceData &&
+          other.id == this.id &&
+          other.kind == this.kind &&
+          other.label == this.label &&
+          other.producerName == this.producerName &&
+          other.producerCode == this.producerCode &&
+          other.amount == this.amount &&
+          other.qty == this.qty &&
+          other.unit == this.unit &&
+          other.category == this.category &&
+          other.at == this.at);
+}
+
+class LocalCommerceCompanion extends UpdateCompanion<LocalCommerceData> {
+  final Value<int> id;
+  final Value<String> kind;
+  final Value<String> label;
+  final Value<String> producerName;
+  final Value<String> producerCode;
+  final Value<double> amount;
+  final Value<double> qty;
+  final Value<String> unit;
+  final Value<String> category;
+  final Value<DateTime> at;
+  const LocalCommerceCompanion({
+    this.id = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.label = const Value.absent(),
+    this.producerName = const Value.absent(),
+    this.producerCode = const Value.absent(),
+    this.amount = const Value.absent(),
+    this.qty = const Value.absent(),
+    this.unit = const Value.absent(),
+    this.category = const Value.absent(),
+    this.at = const Value.absent(),
+  });
+  LocalCommerceCompanion.insert({
+    this.id = const Value.absent(),
+    required String kind,
+    required String label,
+    required String producerName,
+    this.producerCode = const Value.absent(),
+    this.amount = const Value.absent(),
+    this.qty = const Value.absent(),
+    this.unit = const Value.absent(),
+    this.category = const Value.absent(),
+    required DateTime at,
+  })  : kind = Value(kind),
+        label = Value(label),
+        producerName = Value(producerName),
+        at = Value(at);
+  static Insertable<LocalCommerceData> custom({
+    Expression<int>? id,
+    Expression<String>? kind,
+    Expression<String>? label,
+    Expression<String>? producerName,
+    Expression<String>? producerCode,
+    Expression<double>? amount,
+    Expression<double>? qty,
+    Expression<String>? unit,
+    Expression<String>? category,
+    Expression<DateTime>? at,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (kind != null) 'kind': kind,
+      if (label != null) 'label': label,
+      if (producerName != null) 'producer_name': producerName,
+      if (producerCode != null) 'producer_code': producerCode,
+      if (amount != null) 'amount': amount,
+      if (qty != null) 'qty': qty,
+      if (unit != null) 'unit': unit,
+      if (category != null) 'category': category,
+      if (at != null) 'at': at,
+    });
+  }
+
+  LocalCommerceCompanion copyWith(
+      {Value<int>? id,
+      Value<String>? kind,
+      Value<String>? label,
+      Value<String>? producerName,
+      Value<String>? producerCode,
+      Value<double>? amount,
+      Value<double>? qty,
+      Value<String>? unit,
+      Value<String>? category,
+      Value<DateTime>? at}) {
+    return LocalCommerceCompanion(
+      id: id ?? this.id,
+      kind: kind ?? this.kind,
+      label: label ?? this.label,
+      producerName: producerName ?? this.producerName,
+      producerCode: producerCode ?? this.producerCode,
+      amount: amount ?? this.amount,
+      qty: qty ?? this.qty,
+      unit: unit ?? this.unit,
+      category: category ?? this.category,
+      at: at ?? this.at,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (label.present) {
+      map['label'] = Variable<String>(label.value);
+    }
+    if (producerName.present) {
+      map['producer_name'] = Variable<String>(producerName.value);
+    }
+    if (producerCode.present) {
+      map['producer_code'] = Variable<String>(producerCode.value);
+    }
+    if (amount.present) {
+      map['amount'] = Variable<double>(amount.value);
+    }
+    if (qty.present) {
+      map['qty'] = Variable<double>(qty.value);
+    }
+    if (unit.present) {
+      map['unit'] = Variable<String>(unit.value);
+    }
+    if (category.present) {
+      map['category'] = Variable<String>(category.value);
+    }
+    if (at.present) {
+      map['at'] = Variable<DateTime>(at.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LocalCommerceCompanion(')
+          ..write('id: $id, ')
+          ..write('kind: $kind, ')
+          ..write('label: $label, ')
+          ..write('producerName: $producerName, ')
+          ..write('producerCode: $producerCode, ')
+          ..write('amount: $amount, ')
+          ..write('qty: $qty, ')
+          ..write('unit: $unit, ')
+          ..write('category: $category, ')
+          ..write('at: $at')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
   late final $LocalProducersTable localProducers = $LocalProducersTable(this);
   late final $OutboxEntriesTable outboxEntries = $OutboxEntriesTable(this);
+  late final $LocalCommerceTable localCommerce = $LocalCommerceTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
   @override
   List<DatabaseSchemaEntity> get allSchemaEntities =>
-      [localProducers, outboxEntries];
+      [localProducers, outboxEntries, localCommerce];
 }
 
 typedef $$LocalProducersTableCreateCompanionBuilder = LocalProducersCompanion
@@ -1614,6 +2107,250 @@ typedef $$OutboxEntriesTableProcessedTableManager = ProcessedTableManager<
     ),
     OutboxEntry,
     PrefetchHooks Function()>;
+typedef $$LocalCommerceTableCreateCompanionBuilder = LocalCommerceCompanion
+    Function({
+  Value<int> id,
+  required String kind,
+  required String label,
+  required String producerName,
+  Value<String> producerCode,
+  Value<double> amount,
+  Value<double> qty,
+  Value<String> unit,
+  Value<String> category,
+  required DateTime at,
+});
+typedef $$LocalCommerceTableUpdateCompanionBuilder = LocalCommerceCompanion
+    Function({
+  Value<int> id,
+  Value<String> kind,
+  Value<String> label,
+  Value<String> producerName,
+  Value<String> producerCode,
+  Value<double> amount,
+  Value<double> qty,
+  Value<String> unit,
+  Value<String> category,
+  Value<DateTime> at,
+});
+
+class $$LocalCommerceTableFilterComposer
+    extends Composer<_$AppDatabase, $LocalCommerceTable> {
+  $$LocalCommerceTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get kind => $composableBuilder(
+      column: $table.kind, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get label => $composableBuilder(
+      column: $table.label, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get producerName => $composableBuilder(
+      column: $table.producerName, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get producerCode => $composableBuilder(
+      column: $table.producerCode, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<double> get amount => $composableBuilder(
+      column: $table.amount, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<double> get qty => $composableBuilder(
+      column: $table.qty, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get unit => $composableBuilder(
+      column: $table.unit, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get category => $composableBuilder(
+      column: $table.category, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get at => $composableBuilder(
+      column: $table.at, builder: (column) => ColumnFilters(column));
+}
+
+class $$LocalCommerceTableOrderingComposer
+    extends Composer<_$AppDatabase, $LocalCommerceTable> {
+  $$LocalCommerceTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+      column: $table.kind, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get label => $composableBuilder(
+      column: $table.label, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get producerName => $composableBuilder(
+      column: $table.producerName,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get producerCode => $composableBuilder(
+      column: $table.producerCode,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<double> get amount => $composableBuilder(
+      column: $table.amount, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<double> get qty => $composableBuilder(
+      column: $table.qty, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get unit => $composableBuilder(
+      column: $table.unit, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get category => $composableBuilder(
+      column: $table.category, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get at => $composableBuilder(
+      column: $table.at, builder: (column) => ColumnOrderings(column));
+}
+
+class $$LocalCommerceTableAnnotationComposer
+    extends Composer<_$AppDatabase, $LocalCommerceTable> {
+  $$LocalCommerceTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<String> get label =>
+      $composableBuilder(column: $table.label, builder: (column) => column);
+
+  GeneratedColumn<String> get producerName => $composableBuilder(
+      column: $table.producerName, builder: (column) => column);
+
+  GeneratedColumn<String> get producerCode => $composableBuilder(
+      column: $table.producerCode, builder: (column) => column);
+
+  GeneratedColumn<double> get amount =>
+      $composableBuilder(column: $table.amount, builder: (column) => column);
+
+  GeneratedColumn<double> get qty =>
+      $composableBuilder(column: $table.qty, builder: (column) => column);
+
+  GeneratedColumn<String> get unit =>
+      $composableBuilder(column: $table.unit, builder: (column) => column);
+
+  GeneratedColumn<String> get category =>
+      $composableBuilder(column: $table.category, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get at =>
+      $composableBuilder(column: $table.at, builder: (column) => column);
+}
+
+class $$LocalCommerceTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $LocalCommerceTable,
+    LocalCommerceData,
+    $$LocalCommerceTableFilterComposer,
+    $$LocalCommerceTableOrderingComposer,
+    $$LocalCommerceTableAnnotationComposer,
+    $$LocalCommerceTableCreateCompanionBuilder,
+    $$LocalCommerceTableUpdateCompanionBuilder,
+    (
+      LocalCommerceData,
+      BaseReferences<_$AppDatabase, $LocalCommerceTable, LocalCommerceData>
+    ),
+    LocalCommerceData,
+    PrefetchHooks Function()> {
+  $$LocalCommerceTableTableManager(_$AppDatabase db, $LocalCommerceTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$LocalCommerceTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$LocalCommerceTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$LocalCommerceTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<int> id = const Value.absent(),
+            Value<String> kind = const Value.absent(),
+            Value<String> label = const Value.absent(),
+            Value<String> producerName = const Value.absent(),
+            Value<String> producerCode = const Value.absent(),
+            Value<double> amount = const Value.absent(),
+            Value<double> qty = const Value.absent(),
+            Value<String> unit = const Value.absent(),
+            Value<String> category = const Value.absent(),
+            Value<DateTime> at = const Value.absent(),
+          }) =>
+              LocalCommerceCompanion(
+            id: id,
+            kind: kind,
+            label: label,
+            producerName: producerName,
+            producerCode: producerCode,
+            amount: amount,
+            qty: qty,
+            unit: unit,
+            category: category,
+            at: at,
+          ),
+          createCompanionCallback: ({
+            Value<int> id = const Value.absent(),
+            required String kind,
+            required String label,
+            required String producerName,
+            Value<String> producerCode = const Value.absent(),
+            Value<double> amount = const Value.absent(),
+            Value<double> qty = const Value.absent(),
+            Value<String> unit = const Value.absent(),
+            Value<String> category = const Value.absent(),
+            required DateTime at,
+          }) =>
+              LocalCommerceCompanion.insert(
+            id: id,
+            kind: kind,
+            label: label,
+            producerName: producerName,
+            producerCode: producerCode,
+            amount: amount,
+            qty: qty,
+            unit: unit,
+            category: category,
+            at: at,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$LocalCommerceTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $LocalCommerceTable,
+    LocalCommerceData,
+    $$LocalCommerceTableFilterComposer,
+    $$LocalCommerceTableOrderingComposer,
+    $$LocalCommerceTableAnnotationComposer,
+    $$LocalCommerceTableCreateCompanionBuilder,
+    $$LocalCommerceTableUpdateCompanionBuilder,
+    (
+      LocalCommerceData,
+      BaseReferences<_$AppDatabase, $LocalCommerceTable, LocalCommerceData>
+    ),
+    LocalCommerceData,
+    PrefetchHooks Function()>;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -1622,4 +2359,6 @@ class $AppDatabaseManager {
       $$LocalProducersTableTableManager(_db, _db.localProducers);
   $$OutboxEntriesTableTableManager get outboxEntries =>
       $$OutboxEntriesTableTableManager(_db, _db.outboxEntries);
+  $$LocalCommerceTableTableManager get localCommerce =>
+      $$LocalCommerceTableTableManager(_db, _db.localCommerce);
 }

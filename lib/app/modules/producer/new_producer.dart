@@ -180,7 +180,7 @@ class NewProducerController extends GetxController {
       first: _cap(first.text),
       last: last.text.trim().isEmpty ? '' : _cap(last.text),
       village: village.value,
-      org: editing!.org,
+      org: org.value,
       sex: editing!.sex,
       age: editing!.age,
       phone: phone.text,
@@ -308,7 +308,7 @@ class NewProducerController extends GetxController {
       first: firstName,
       last: lastName,
       village: village.value,
-      org: '—', // l'API ne gère ni organisation, ni sexe, ni âge
+      org: org.value,
       sex: '—',
       age: null,
       phone: phone.text,
@@ -443,11 +443,35 @@ class NewProducerView extends GetView<NewProducerController> {
                     leading: const SenegalFlag(size: Size(18, 12)),
                   )),
                   const SizedBox(height: 11),
-                  item(Obx(() => _Select(
+                  item(Obx(() {
+                    final session = Get.find<SessionService>();
+                    return _Select(
+                      label: 'Coopérative / GIE',
+                      value: controller.org.value,
+                      options: session.cooperatives.toList(),
+                      onPick: controller.org.call,
+                      onAdd: (name) {
+                        session.addCooperative(name);
+                        controller.org.value = name;
+                      },
+                      addLabel: 'Ajouter une coopérative',
+                    );
+                  })),
+                  const SizedBox(height: 11),
+                  item(Obx(() {
+                    final session = Get.find<SessionService>();
+                    return _Select(
                       label: 'Village *',
                       value: controller.village.value,
-                      options: MockData.villages,
-                      onPick: controller.village.call))),
+                      options: session.villages,
+                      onPick: controller.village.call,
+                      onAdd: (name) {
+                        session.addVillage(name);
+                        controller.village.value = name;
+                      },
+                      addLabel: 'Ajouter un village',
+                    );
+                  })),
                   const SizedBox(height: 11),
                   if (!controller.isEdit) ...[
                     item(Column(
@@ -630,11 +654,15 @@ class _Select extends StatelessWidget {
       {required this.label,
       required this.value,
       required this.options,
-      required this.onPick});
+      required this.onPick,
+      this.onAdd,
+      this.addLabel});
   final String label;
   final String value;
   final List<String> options;
   final ValueChanged<String> onPick;
+  final ValueChanged<String>? onAdd;
+  final String? addLabel;
 
   @override
   Widget build(BuildContext context) => Pressable(
@@ -643,7 +671,9 @@ class _Select extends StatelessWidget {
           final v = await Get.bottomSheet<String>(_OptionsSheet(
               title: label.replaceAll(' *', ''),
               options: options,
-              selected: value));
+              selected: value,
+              onAdd: onAdd,
+              addLabel: addLabel));
           if (v != null) onPick(v);
         },
         child: Container(
@@ -674,12 +704,45 @@ class _Select extends StatelessWidget {
       );
 }
 
-class _OptionsSheet extends StatelessWidget {
+class _OptionsSheet extends StatefulWidget {
   const _OptionsSheet(
-      {required this.title, required this.options, required this.selected});
+      {required this.title,
+      required this.options,
+      required this.selected,
+      this.onAdd,
+      this.addLabel});
   final String title;
   final List<String> options;
   final String selected;
+  final ValueChanged<String>? onAdd;
+  final String? addLabel;
+
+  @override
+  State<_OptionsSheet> createState() => _OptionsSheetState();
+}
+
+class _OptionsSheetState extends State<_OptionsSheet> {
+  late List<String> _options = List.of(widget.options);
+  bool _adding = false;
+  final _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _submitAdd() {
+    final name = _ctrl.text.trim();
+    if (name.isEmpty) return;
+    widget.onAdd?.call(name);
+    setState(() {
+      if (!_options.contains(name)) _options = [..._options, name];
+      _adding = false;
+      _ctrl.clear();
+    });
+    Get.back(result: name);
+  }
 
   @override
   Widget build(BuildContext context) => Container(
@@ -695,38 +758,86 @@ class _OptionsSheet extends StatelessWidget {
               children: [
                 const _Handle(),
                 const SizedBox(height: 12),
-                Text(title, style: display(22)),
+                Text(widget.title, style: display(22)),
                 const SizedBox(height: 12),
-                for (final (i, o) in options.indexed)
-                  FadeSlideIn(
-                    delay: Motion.stagger(i, base: 60, step: 40),
-                    child: Pressable(
-                      onTap: () => Get.back(result: o),
-                      child: Container(
-                        margin: const EdgeInsets.only(bottom: 6),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 14),
-                        decoration: BoxDecoration(
-                          color:
-                              o == selected ? AppColors.forest : Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Row(children: [
-                          Expanded(
-                            child: Text(o,
-                                style: jakarta(14,
-                                    weight: FontWeight.w700,
-                                    color: o == selected
-                                        ? AppColors.lime
-                                        : AppColors.ink)),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                      maxHeight: MediaQuery.sizeOf(context).height * 0.45),
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: _options.length,
+                    itemBuilder: (_, i) {
+                      final o = _options[i];
+                      final selected = o == widget.selected;
+                      return FadeSlideIn(
+                        delay: Motion.stagger(i.clamp(0, 8), base: 40, step: 30),
+                        child: Pressable(
+                          onTap: () => Get.back(result: o),
+                          child: Container(
+                            margin: const EdgeInsets.only(bottom: 6),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 14),
+                            decoration: BoxDecoration(
+                              color: selected ? AppColors.forest : Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Row(children: [
+                              Expanded(
+                                child: Text(o,
+                                    style: jakarta(14,
+                                        weight: FontWeight.w700,
+                                        color: selected
+                                            ? AppColors.lime
+                                            : AppColors.ink)),
+                              ),
+                              if (selected)
+                                const Sym(Symbols.check_rounded,
+                                    size: 20, color: AppColors.lime),
+                            ]),
                           ),
-                          if (o == selected)
-                            const Sym(Symbols.check_rounded,
-                                size: 20, color: AppColors.lime),
-                        ]),
-                      ),
-                    ),
+                        ),
+                      );
+                    },
                   ),
+                ),
+                if (widget.onAdd != null) ...[
+                  const SizedBox(height: 8),
+                  if (_adding)
+                    Row(children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _ctrl,
+                          autofocus: true,
+                          textCapitalization: TextCapitalization.words,
+                          decoration: InputDecoration(
+                            hintText: widget.addLabel ?? 'Nouveau…',
+                            filled: true,
+                            fillColor: Colors.white,
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: BorderSide.none),
+                          ),
+                          onSubmitted: (_) => _submitAdd(),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton.filled(
+                        onPressed: _submitAdd,
+                        style: IconButton.styleFrom(
+                            backgroundColor: AppColors.forest),
+                        icon: const Icon(Symbols.check_rounded,
+                            color: AppColors.lime),
+                      ),
+                    ])
+                  else
+                    TextButton.icon(
+                      onPressed: () => setState(() => _adding = true),
+                      icon: const Icon(Symbols.add_rounded),
+                      label: Text(widget.addLabel ?? 'Ajouter'),
+                      style: TextButton.styleFrom(
+                          foregroundColor: AppColors.forest),
+                    ),
+                ],
               ]),
         ),
       );

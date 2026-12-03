@@ -5,13 +5,23 @@ import 'tables.dart';
 
 part 'app_database.g.dart';
 
-@DriftDatabase(tables: [LocalProducers, OutboxEntries])
+@DriftDatabase(tables: [LocalProducers, OutboxEntries, LocalCommerce])
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor])
       : super(executor ?? driftDatabase(name: 'mbay_diaay_tech'));
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+        onCreate: (m) => m.createAll(),
+        onUpgrade: (m, from, to) async {
+          if (from < 2) {
+            await m.createTable(localCommerce);
+          }
+        },
+      );
 
   Future<List<OutboxEntry>> pendingOutbox() => (select(outboxEntries)
         ..where((t) => t.status.equals('pending') | t.status.equals('error'))
@@ -52,8 +62,16 @@ class AppDatabase extends _$AppDatabase {
 
   Future<List<LocalProducer>> allProducers() => select(localProducers).get();
 
+  Future<int> insertCommerce(LocalCommerceCompanion row) =>
+      into(localCommerce).insert(row);
+
+  Future<List<LocalCommerceData>> allCommerce() => (select(localCommerce)
+        ..orderBy([(t) => OrderingTerm.desc(t.at)]))
+      .get();
+
   Future<void> clearAll() async {
     await delete(outboxEntries).go();
     await delete(localProducers).go();
+    await delete(localCommerce).go();
   }
 }

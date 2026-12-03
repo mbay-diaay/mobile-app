@@ -6,6 +6,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
+import '../../data/commerce_catalog.dart';
 import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
 import '../../services/session_service.dart';
@@ -13,11 +14,12 @@ import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
 
-/// Saisie rapide d’une charge (PRD §3.8).
+/// Saisie rapide d’une charge (PRD §3.8) — listes intrants / main-d’œuvre / autres.
 class QuickExpenseController extends GetxController {
   final producers = Get.find<SessionService>().activeProducers;
   final producer = Rxn<Producer>();
   final category = 'Intrants'.obs;
+  final detail = ''.obs;
   final amount = TextEditingController();
   final note = TextEditingController();
   final shake = 0.obs;
@@ -31,29 +33,90 @@ class QuickExpenseController extends GetxController {
     'Autre',
   ];
 
+  List<String> get detailOptions => switch (category.value) {
+        'Intrants' => CommerceCatalog.inputs,
+        'Main-d’œuvre' => CommerceCatalog.labor,
+        'Autre' => CommerceCatalog.otherExpenseDetails,
+        _ => const <String>[],
+      };
+
+  bool get needsDetail => detailOptions.isNotEmpty;
+
   @override
   void onInit() {
     super.onInit();
     final arg = Get.arguments;
-    if (arg is Producer) producer.value = arg;
+    if (arg is Producer) {
+      producer.value =
+          producers.where((p) => p.code == arg.code).firstOrNull;
+    }
+    ever(category, (_) {
+      detail.value =
+          detailOptions.isNotEmpty ? detailOptions.first : '';
+    });
+    if (detailOptions.isNotEmpty) detail.value = detailOptions.first;
   }
 
-  bool get valid =>
-      producer.value != null &&
-      (double.tryParse(amount.text.replaceAll(',', '.').replaceAll(' ', '')) ??
-              0) >
-          0;
+  Producer? get selectedProducer {
+    final p = producer.value;
+    if (p == null) return null;
+    return producers.where((x) => x.code == p.code).firstOrNull;
+  }
 
-  void save() {
+  String? get selectedDetail =>
+      detailOptions.contains(detail.value) ? detail.value : null;
+
+  bool get valid {
+    if (producer.value == null) return false;
+    if ((double.tryParse(
+                amount.text.replaceAll(',', '.').replaceAll(' ', '')) ??
+            0) <=
+        0) {
+      return false;
+    }
+    if (needsDetail && detail.value.trim().isEmpty) return false;
+    if (detail.value == 'Autre (préciser)' && note.text.trim().isEmpty) {
+      return false;
+    }
+    return true;
+  }
+
+  void save({bool addAnother = false}) {
     if (!valid) {
       shake.value++;
       return;
     }
     final p = producer.value!;
+    final amt = double.tryParse(
+            amount.text.replaceAll(',', '.').replaceAll(' ', '')) ??
+        0;
+    final detailLabel = detail.value.isEmpty
+        ? category.value
+        : (detail.value == 'Autre (préciser)'
+            ? note.text.trim()
+            : detail.value);
     final label =
-        'Charge · ${p.name} · ${category.value} · ${amount.text} FCFA';
-    Get.find<SessionService>()
-        .queueCommerce(Symbols.payments_rounded, label);
+        'Charge · ${p.name} · ${category.value} · $detailLabel · ${amount.text} FCFA';
+    Get.find<SessionService>().recordCommerce(
+      CommerceEntry(
+        kind: 'expense',
+        label: label,
+        producerName: p.name,
+        producerCode: p.code,
+        amount: amt,
+        category: '${category.value} · $detailLabel',
+        at: DateTime.now(),
+      ),
+      icon: Symbols.payments_rounded,
+    );
+    if (addAnother) {
+      amount.clear();
+      note.clear();
+      producer.refresh();
+      showToast('Charge enregistrée — continuez la saisie',
+          icon: Symbols.check_circle_rounded);
+      return;
+    }
     Get.offNamed(Routes.success, arguments: {
       'title': 'Charge enregistrée',
       'sub':
@@ -96,14 +159,15 @@ class QuickExpenseView extends GetView<QuickExpenseController> {
                 const SizedBox(height: 8),
                 FadeSlideIn(
                   delay: Motion.stagger(1),
-                  child: Text('Producteur, catégorie, montant.',
+                  child: Text(
+                      'Choisissez la catégorie, précisez (intrant / main-d’œuvre / autre), puis le montant. « Enregistrer et ajouter » évite de revenir en arrière.',
                       style: jakarta(12, color: AppColors.muted)),
                 ),
                 const SizedBox(height: 14),
                 FadeSlideIn(
                   delay: Motion.stagger(2),
                   child: Obx(() => DropdownButtonFormField<Producer>(
-                        value: c.producer.value,
+                        value: c.selectedProducer,
                         decoration: _dec('Producteur *'),
                         items: [
                           for (final p in c.producers)
@@ -132,9 +196,47 @@ class QuickExpenseView extends GetView<QuickExpenseController> {
                         ],
                       )),
                 ),
+                Obx(() {
+                  if (!c.needsDetail) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: FadeSlideIn(
+                      delay: Motion.stagger(4),
+                      child: DropdownButtonFormField<String>(
+                        value: c.selectedDetail,
+                        decoration: _dec(c.category.value == 'Autre'
+                            ? 'Précisez *'
+                            : 'Détail ${c.category.value.toLowerCase()} *'),
+                        items: [
+                          for (final d in c.detailOptions)
+                            DropdownMenuItem(value: d, child: Text(d)),
+                        ],
+                        onChanged: (d) {
+                          if (d != null) c.detail.value = d;
+                        },
+                      ),
+                    ),
+                  );
+                }),
+                Obx(() {
+                  final showNote = c.category.value == 'Autre' ||
+                      c.detail.value == 'Autre (préciser)' ||
+                      c.detail.value.startsWith('Autre');
+                  if (!showNote) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: TextField(
+                      controller: c.note,
+                      onChanged: (_) => c.producer.refresh(),
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: _dec(
+                          'Précisez (carburant, restau…) *'),
+                    ),
+                  );
+                }),
                 const SizedBox(height: 12),
                 FadeSlideIn(
-                  delay: Motion.stagger(4),
+                  delay: Motion.stagger(5),
                   child: Shake(
                     trigger: c.shake.value,
                     child: TextField(
@@ -149,21 +251,26 @@ class QuickExpenseView extends GetView<QuickExpenseController> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 10),
-                FadeSlideIn(
-                  delay: Motion.stagger(5),
-                  child: TextField(
-                    controller: c.note,
-                    maxLines: 2,
-                    decoration: _dec('Note (facultatif)'),
-                  ),
-                ),
                 const Spacer(),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
+                Obx(() => OutlinedButton(
+                      onPressed:
+                          c.valid ? () => c.save(addAnother: true) : null,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.forest,
+                        side: const BorderSide(color: AppColors.forest),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16)),
+                      ),
+                      child: Text('Enregistrer et ajouter une autre',
+                          style: jakarta(13, weight: FontWeight.w700)),
+                    )),
+                const SizedBox(height: 10),
                 Obx(() => SwipeCta(
                       label: 'Glissez pour enregistrer',
                       icon: Symbols.payments_rounded,
-                      onConfirm: c.valid ? c.save : null,
+                      onConfirm: c.valid ? () => c.save() : null,
                     )),
               ],
             ),

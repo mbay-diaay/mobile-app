@@ -168,7 +168,8 @@ class Plot {
 
 class Crop {
   Crop(this.short, this.name, this.variety, this.tint, this.ink, this.bar,
-      this.share);
+      this.share,
+      {this.quantity = 0, this.unit = 'kg'});
   String short;
   String name;
   String variety;
@@ -179,11 +180,20 @@ class Crop {
   /// Part de la parcelle, en %.
   int share;
 
+  /// Quantité estimée / récoltée (0 = non renseignée).
+  double quantity;
+
+  /// Unité de la quantité (kg, sac, botte, L…).
+  String unit;
+
   /// Identifiant côté API (null tant que la culture n'est pas envoyée).
   String? remoteId;
 
-  Crop copy() =>
-      Crop(short, name, variety, tint, ink, bar, share)..remoteId = remoteId;
+  Crop copy() => Crop(short, name, variety, tint, ink, bar, share,
+      quantity: quantity, unit: unit)
+    ..remoteId = remoteId;
+
+  static const quantityUnits = ['kg', 'sac', 'botte', 'caisse', 'L', 't'];
 }
 
 abstract final class MockData {

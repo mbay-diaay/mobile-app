@@ -30,6 +30,7 @@ class FloatingNavBar extends StatelessWidget {
   static const technicianIcons = [
     Symbols.home_rounded,
     Symbols.groups_rounded,
+    Symbols.agriculture_rounded,
     Symbols.map_rounded,
     Symbols.checklist_rounded,
     Symbols.person_rounded,

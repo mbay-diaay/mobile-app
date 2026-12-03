@@ -355,17 +355,17 @@ class _HomeOnline extends StatelessWidget {
                     children: [
                       _Stat(
                           value: s.createdToday.value,
-                          label: 'fiche créée',
+                          label: 'home.statProducers'.tr,
                           i: 0),
                       const SizedBox(width: 6),
                       _Stat(
                           value: s.surveyedToday.value,
-                          label: 'parcelle relevée',
+                          label: 'home.statPlots'.tr,
                           i: 1),
                       const SizedBox(width: 6),
                       _Stat(
                           value: s.cropsToday.value,
-                          label: 'culture déclarée',
+                          label: 'home.statCrops'.tr,
                           i: 2),
                     ]),
               )),
@@ -410,7 +410,7 @@ class _HomeOnline extends StatelessWidget {
                       icon: Symbols.checklist_rounded,
                       title: 'home.todoList'.tr,
                       variant: _TileVariant.amber,
-                      tab: 3,
+                      tab: 4,
                       badge: true),
                 ].indexed)
                   FadeSlideIn(
@@ -625,7 +625,11 @@ class _Stat extends StatelessWidget {
                     height: 1),
               ),
               const SizedBox(height: 6),
-              Text(label, style: jakarta(11.5, color: AppColors.white(.75))),
+              Text(label,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: jakarta(10.5,
+                      color: AppColors.white(.75), height: 1.2)),
             ]),
           ),
         ),

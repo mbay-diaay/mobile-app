@@ -9,6 +9,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/app_colors.dart';
+import '../data/commerce_catalog.dart';
 import '../data/crop_catalog.dart';
 import '../data/mock_data.dart';
 import '../data/local/app_database.dart';
@@ -265,6 +266,7 @@ class SessionService extends GetxService {
     recent.clear();
     plots.clear();
     cropPlans.clear();
+    commerceLedger.clear();
     todoCount.value = 0;
     await clearPinLock();
     await _prefs.remove(_kActivated);
@@ -297,6 +299,34 @@ class SessionService extends GetxService {
   final createdToday = 0.obs;
   final surveyedToday = 0.obs;
   final cropsToday = 0.obs;
+
+  /// Villages ajoutés par le technicien (en plus de [MockData.villages]).
+  final extraVillages = <String>[].obs;
+
+  /// Coopératives / GIE proposés (démarrage = MockData.orgs).
+  final cooperatives = <String>[...MockData.orgs].obs;
+
+  /// Journal local ventes / charges / récoltes / destinations (onglet Production).
+  final commerceLedger = <CommerceEntry>[].obs;
+
+  List<String> get villages {
+    final all = {...MockData.villages, ...extraVillages};
+    final list = all.toList()..sort();
+    return list;
+  }
+
+  void addVillage(String name) {
+    final v = name.trim();
+    if (v.isEmpty) return;
+    if (MockData.villages.contains(v) || extraVillages.contains(v)) return;
+    extraVillages.add(v);
+  }
+
+  void addCooperative(String name) {
+    final v = name.trim();
+    if (v.isEmpty || cooperatives.contains(v)) return;
+    cooperatives.add(v);
+  }
 
   /// True seulement après [loadDemoCatalog] (seed local) — faux pour un boot API.
   final usingDemoCatalog = false.obs;
@@ -401,6 +431,31 @@ class SessionService extends GetxService {
   Future<void> restoreProducers() async {
     applyServerProducers(await Get.find<ProducerRepository>().cached());
     await hydrateLocalProducers();
+    await hydrateCommerce();
+  }
+
+  /// Réinjecte le journal Drift (`LocalCommerce`) en mémoire.
+  Future<void> hydrateCommerce() async {
+    if (!Get.isRegistered<AppDatabase>()) return;
+    try {
+      final rows = await Get.find<AppDatabase>().allCommerce();
+      commerceLedger.assignAll([
+        for (final r in rows)
+          CommerceEntry(
+            kind: r.kind,
+            label: r.label,
+            producerName: r.producerName,
+            producerCode: r.producerCode,
+            amount: r.amount,
+            qty: r.qty,
+            unit: r.unit,
+            category: r.category,
+            at: r.at,
+          ),
+      ]);
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.hydrateCommerce] $e');
+    }
   }
 
   /// Réinjecte les fiches Drift (`LocalProducers`) absentes de la mémoire.
@@ -520,9 +575,14 @@ class SessionService extends GetxService {
   Future<ApiException?> refreshProducers() async {
     try {
       applyServerProducers(await Get.find<ProducerRepository>().fetch());
+      await hydrateLocalProducers();
+      await hydrateCommerce();
       return null;
     } on ApiException catch (e) {
       debugPrint("[ERROR][SessionService.refreshProducers] ${e}");
+      // Hors ligne : on réhydrate quand même le journal Drift local.
+      await hydrateLocalProducers();
+      await hydrateCommerce();
       return e;
     }
   }
@@ -973,6 +1033,105 @@ class SessionService extends GetxService {
   /// File d'attente locale : vente ou charge (M2/M3, saisie rapide).
   void queueCommerce(IconData icon, String label) {
     pending.add(PendingItem(icon, label));
+  }
+
+  void recordCommerce(CommerceEntry entry, {IconData? icon}) {
+    commerceLedger.insert(0, entry);
+    queueCommerce(
+      icon ??
+          (entry.kind == 'expense'
+              ? Symbols.payments_rounded
+              : entry.kind == 'harvest'
+                  ? Symbols.agriculture_rounded
+                  : Symbols.shopping_bag_rounded),
+      entry.label,
+    );
+    unawaited(_persistCommerce(entry));
+  }
+
+  Future<void> _persistCommerce(CommerceEntry entry) async {
+    if (!Get.isRegistered<AppDatabase>()) return;
+    try {
+      await Get.find<AppDatabase>().insertCommerce(LocalCommerceCompanion.insert(
+        kind: entry.kind,
+        label: entry.label,
+        producerName: entry.producerName,
+        producerCode: drift.Value(entry.producerCode),
+        amount: drift.Value(entry.amount),
+        qty: drift.Value(entry.qty),
+        unit: drift.Value(entry.unit),
+        category: drift.Value(entry.category),
+        at: entry.at,
+      ));
+    } catch (e) {
+      debugPrint('[ERROR][SessionService._persistCommerce] $e');
+    }
+    // Sync API quand la route existera ; 404 → outbox `skipped`.
+    if (Get.isRegistered<OutboxService>()) {
+      try {
+        await Get.find<OutboxService>().enqueueGeneric(
+          entity: 'commerce',
+          operation: 'create',
+          payload: {
+            'path': '/commerce/entries',
+            'body': {
+              'kind': entry.kind,
+              'label': entry.label,
+              'producerName': entry.producerName,
+              'producerCode': entry.producerCode,
+              'amount': entry.amount,
+              'qty': entry.qty,
+              'unit': entry.unit,
+              'category': entry.category,
+              'at': entry.at.toIso8601String(),
+            },
+          },
+        );
+      } catch (e) {
+        debugPrint('[ERROR][SessionService._persistCommerce.outbox] $e');
+      }
+    }
+  }
+
+  double get salesTotal => commerceLedger
+      .where((e) => e.kind == 'sale')
+      .fold(0.0, (a, e) => a + e.amount);
+
+  double get expensesTotal => commerceLedger
+      .where((e) => e.kind == 'expense')
+      .fold(0.0, (a, e) => a + e.amount);
+
+  List<CommerceEntry> get harvests =>
+      commerceLedger.where((e) => e.kind == 'harvest').toList();
+
+  /// Totaux ventes / charges pour une fenêtre [from, to) (graphique période).
+  ({double sales, double expenses}) commerceTotalsIn(
+      DateTime from, DateTime to) {
+    var sales = 0.0;
+    var expenses = 0.0;
+    for (final e in commerceLedger) {
+      if (e.at.isBefore(from) || !e.at.isBefore(to)) continue;
+      if (e.kind == 'sale') sales += e.amount;
+      if (e.kind == 'expense') expenses += e.amount;
+    }
+    return (sales: sales, expenses: expenses);
+  }
+
+  /// Buckets semaine (7 jours) ou mois (30 jours) — index 0 = plus ancien.
+  List<({DateTime day, double sales, double expenses})> commerceSeries({
+    required String period,
+  }) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final n = period == 'month' ? 30 : 7;
+    final out = <({DateTime day, double sales, double expenses})>[];
+    for (var i = n - 1; i >= 0; i--) {
+      final day = today.subtract(Duration(days: i));
+      final next = day.add(const Duration(days: 1));
+      final t = commerceTotalsIn(day, next);
+      out.add((day: day, sales: t.sales, expenses: t.expenses));
+    }
+    return out;
   }
 
   /// Envoie la parcelle si une route write existe ; sinon outbox (voir [sendPlot]).

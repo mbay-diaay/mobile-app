@@ -6,7 +6,6 @@ import 'package:get/get.dart';
 import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
-import '../../services/auth_service.dart';
 import '../../services/network_service.dart';
 import '../../services/session_service.dart';
 import '../shell/shell.dart';
@@ -81,38 +80,43 @@ abstract final class CaptureTour {
     if (Get.isRegistered<ShellController>()) {
       Get.find<ShellController>().go(2);
     }
-    await ready('07-carte');
+    await ready('07-production');
 
     if (Get.isRegistered<ShellController>()) {
       Get.find<ShellController>().go(3);
     }
-    await ready('08-a-completer');
+    await ready('08-carte');
 
     if (Get.isRegistered<ShellController>()) {
       Get.find<ShellController>().go(4);
     }
-    await ready('09-profil');
+    await ready('09-a-completer');
+
+    if (Get.isRegistered<ShellController>()) {
+      Get.find<ShellController>().go(5);
+    }
+    await ready('10-profil');
 
     Get.offAllNamed(Routes.producer, arguments: producer);
-    await ready('10-fiche-producteur');
+    await ready('11-fiche-producteur');
 
     Get.offAllNamed(Routes.newProducer);
-    await ready('11-nouveau-producteur');
+    await ready('12-nouveau-producteur');
 
     Get.offAllNamed(Routes.producerSpace, arguments: producer);
-    await ready('12-espace-producteur');
+    await ready('13-espace-producteur');
 
     Get.offAllNamed(Routes.sync);
-    await ready('13-sync');
+    await ready('14-sync');
 
     Get.offAllNamed(Routes.crops);
-    await ready('14-cultures');
+    await ready('15-cultures');
 
     Get.offAllNamed(Routes.cropCalendar);
-    await ready('15-calendrier');
+    await ready('16-calendrier');
 
     Get.offAllNamed(Routes.shell);
-    await ready('16-accueil-final');
+    await ready('17-accueil-final');
 
     // ignore: avoid_print
     print('CAPTURE_DONE');

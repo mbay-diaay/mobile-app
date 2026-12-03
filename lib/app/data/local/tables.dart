@@ -33,3 +33,17 @@ class OutboxEntries extends Table {
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
 }
+
+/// Journal local ventes / charges / récoltes / destinations (MO production).
+class LocalCommerce extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get kind => text()(); // sale | expense | harvest | destination
+  TextColumn get label => text()();
+  TextColumn get producerName => text()();
+  TextColumn get producerCode => text().withDefault(const Constant(''))();
+  RealColumn get amount => real().withDefault(const Constant(0.0))();
+  RealColumn get qty => real().withDefault(const Constant(0.0))();
+  TextColumn get unit => text().withDefault(const Constant(''))();
+  TextColumn get category => text().withDefault(const Constant(''))();
+  DateTimeColumn get at => dateTime()();
+}
