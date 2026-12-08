@@ -5,7 +5,7 @@ Surcharge : `flutter run --dart-define=API_URL=http://10.0.2.2:3000/v1` (émulat
 
 **Contrat** : [application-mobile](https://www.mbaydiaay.com/application-mobile) · [OpenAPI](https://api.mbaydiaay.com/v1/docs).  
 **Auth** : `docs/AUTHENTIFICATION_TECHNICIEN.md` · `docs/AUTHENTIFICATION_PRODUCTEUR.md`.  
-**Store / Aldrich** : `docs/STORE_ET_ALDRICH.md`.
+**Store / ownership Aldrich** : `docs/STORE_ET_ALDRICH.md` (POST /producers prod, Mapbox token, deploy doc auth, Review).
 
 ---
 
@@ -28,13 +28,15 @@ Surcharge : `flutter run --dart-define=API_URL=http://10.0.2.2:3000/v1` (émulat
 
 ---
 
-## Limites encore ouvertes
+## Limites encore ouvertes (**owner Aldrich / Produit**)
 
-1. Pas de `POST /producers` classique — write = dossiers ou outbox.
-2. Carte : pas de fond Mapbox (attente token Aldrich).
-3. Doc publique auth encore sur `activate`.
-4. Store : keystore + compte Review validé coop.
-5. Photos ops / pièces dossiers : dépendent des droits et du format multipart serveur.
+Détail et preuves : `docs/STORE_ET_ALDRICH.md`.
+
+1. **`POST /producers` absent d’OpenAPI prod** (08/12) — mobile outbox + dossiers ; Aldrich expose la route **ou** confirme dossiers seuls.
+2. **Token Mapbox** — `MapboxConfig` + `--dart-define=MAPBOX_TOKEN` ; sans token = GPS session.
+3. **Doc auth publique** — source front corrigée ; **deploy site** = Aldrich/front.
+4. **Store** — keystore + compte Review validé coop (Produit + seed Aldrich).
+5. Photos ops / pièces dossiers : droits + multipart serveur.
 
 ---
 

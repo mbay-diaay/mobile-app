@@ -8,6 +8,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
+import '../../core/mapbox_config.dart';
 import '../../data/mock_data.dart' show Plot;
 import '../../routes/app_routes.dart';
 import '../../services/session_service.dart';
@@ -190,7 +191,9 @@ class _MapTabState extends State<MapTab> {
               ),
               const SizedBox(height: 6),
               Text(
-                'Parcelles session (lat/lng) projetées · fond offline. Tuiles Mapbox = suite Aldrich.',
+                MapboxConfig.enabled
+                    ? 'Tuiles Mapbox prêtes (MAPBOX_TOKEN) · plots GPS session.'
+                    : 'Parcelles session (lat/lng) · GPS. Tuiles Mapbox : token Aldrich via --dart-define=MAPBOX_TOKEN (voir docs/STORE_ET_ALDRICH.md).',
                 style: jakarta(11, color: AppColors.muted),
               ),
             ]),

@@ -56,11 +56,9 @@ Alias : `/auth/technician/register`, `/auth/technician/sign-in`.
 - Compte inactif tant que la coop n’a pas approuvé (`/scoops/{id}/registrations/.../approve` côté web).
 - Message pending : privilégier le texte API (`REGISTRATION_PENDING` / `FORBIDDEN`).
 
-## Points ouverts (Phase 3 / Aldrich)
+## Points ouverts (hors mobile — voir `STORE_ET_ALDRICH.md`)
 
-- Doc publique https://www.mbaydiaay.com/docs/authentification-mobile.html encore sur l’ancien `activate`.
-- `/auth/logout` : révocation refresh côté serveur encore limitée.
-- PIN oublié : pas de parcours.
-- App Review : compte déjà validé + code 5 chiffres dans les notes.
-- Permissions UI depuis matrice `/me` : partiel.
-- Carte mobile : fond encore mock.
+- Doc publique : **source front corrigée** ; deploy `mbaydiaay.com/docs/authentification-mobile.html` = **Aldrich/front**.
+- `/auth/logout` : révocation refresh côté serveur encore limitée (**Aldrich**).
+- App Review : compte déjà validé coop + code 5 chiffres (**Aldrich** seed + Produit notes).
+- Token Mapbox tuiles (**Aldrich/infra**) — sans token : GPS + plots session.
