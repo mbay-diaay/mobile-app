@@ -51,9 +51,6 @@ class ApiException implements Exception {
         'FORBIDDEN' => message.isEmpty
             ? "Vous n'avez pas accès à cette information."
             : message,
-        'REGISTRATION_PENDING' => message.isEmpty
-            ? 'Votre inscription attend la validation de la coopérative.'
-            : message,
         'NOT_FOUND' => message.isEmpty
             ? 'Cette fonction n’est pas encore disponible sur le serveur.'
             : message,

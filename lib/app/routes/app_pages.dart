@@ -30,6 +30,8 @@ import '../modules/survey/survey_done.dart';
 import '../modules/sync/fix.dart';
 import '../modules/sync/success.dart';
 import '../modules/sync/sync.dart';
+import '../modules/account/account_settings.dart';
+import '../modules/producer_app/producer_planning.dart';
 import '../modules/tech/tech_field_pages.dart';
 import 'app_routes.dart';
 import 'slide_push_transition.dart';
@@ -199,6 +201,46 @@ abstract final class AppPages {
       name: Routes.techDossiers,
       page: () => const TechDossiersPage(),
       transition: Transition.cupertino,
+    ),
+    GetPage(
+      name: Routes.techAssist,
+      page: () => const TechAssistPlanPage(),
+      transition: Transition.downToUp,
+    ),
+    GetPage(
+      name: Routes.techAgro,
+      page: () => const TechAgroBrowsePage(),
+      transition: Transition.cupertino,
+    ),
+    GetPage(
+      name: Routes.techPerimeter,
+      page: () => const TechPerimeterPage(),
+      transition: Transition.cupertino,
+    ),
+    GetPage(
+      name: Routes.producerCampaigns,
+      page: () => const ProducerCampaignsPage(),
+      transition: Transition.downToUp,
+    ),
+    GetPage(
+      name: Routes.producerPlans,
+      page: () => const ProducerPlansPage(),
+      transition: Transition.downToUp,
+    ),
+    GetPage(
+      name: Routes.producerStats,
+      page: () => const ProducerStatsPage(),
+      transition: Transition.cupertino,
+    ),
+    GetPage(
+      name: Routes.producerDossier,
+      page: () => const ProducerDossierPage(),
+      transition: Transition.downToUp,
+    ),
+    GetPage(
+      name: Routes.accountSettings,
+      page: () => const AccountSettingsPage(),
+      transition: Transition.downToUp,
     ),
     GetPage(
         name: Routes.sync,

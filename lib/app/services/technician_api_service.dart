@@ -2,12 +2,14 @@ import 'package:get/get.dart';
 
 import 'api_client.dart';
 
-/// Routes technicien hors annuaire (dossiers, prix, opérations) — spec application-mobile.
+/// Routes technicien hors annuaire (dossiers, prix, opérations, agro) — spec application-mobile.
 class TechnicianApiService extends GetxService {
   TechnicianApiService({ApiClient? client})
       : _client = client ?? Get.find<ApiClient>();
 
   final ApiClient _client;
+
+  // ── Dossiers ──────────────────────────────────────────────
 
   Future<List<Map<String, dynamic>>> dossiers({
     int page = 1,
@@ -24,6 +26,11 @@ class TechnicianApiService extends GetxService {
     return _items(data);
   }
 
+  Future<Map<String, dynamic>> dossier(String id) async {
+    final data = await _client.get('/dossiers/$id');
+    return Map<String, dynamic>.from(data as Map);
+  }
+
   Future<Map<String, dynamic>> createDossier({
     required String scoopId,
     required Map<String, dynamic> draft,
@@ -35,10 +42,28 @@ class TechnicianApiService extends GetxService {
     return Map<String, dynamic>.from(data as Map);
   }
 
+  Future<Map<String, dynamic>> updateDossier(
+    String id,
+    Map<String, dynamic> draft,
+  ) async {
+    final data = await _client.put('/dossiers/$id', body: {'draft': draft});
+    return Map<String, dynamic>.from(data as Map? ?? {});
+  }
+
   Future<Map<String, dynamic>> submitDossier(String id) async {
     final data = await _client.post('/dossiers/$id/submit', body: {});
     return Map<String, dynamic>.from(data as Map? ?? {});
   }
+
+  Future<void> uploadDossierDocument(String id, String filePath) async {
+    await _client.postFile('/dossiers/$id/documents', filePath);
+  }
+
+  Future<void> deleteDossierDocument(String id, String documentId) async {
+    await _client.request('DELETE', '/dossiers/$id/documents/$documentId');
+  }
+
+  // ── Prix ──────────────────────────────────────────────────
 
   Future<List<Map<String, dynamic>>> prices({int page = 1}) async {
     final data = await _client.get('/commercial/prices', query: {
@@ -63,6 +88,8 @@ class TechnicianApiService extends GetxService {
         .post('/commercial/prices/$id/cancel', body: {'reason': reason});
   }
 
+  // ── Opérations ────────────────────────────────────────────
+
   Future<List<Map<String, dynamic>>> operations({int page = 1}) async {
     final data = await _client.get('/agronomy/operations', query: {
       'page': page,
@@ -82,6 +109,26 @@ class TechnicianApiService extends GetxService {
     return Map<String, dynamic>.from(data as Map);
   }
 
+  Future<Map<String, dynamic>> patchOperation(
+      String id, Map<String, dynamic> body) async {
+    final data = await _client.patch('/agronomy/operations/$id', body: body);
+    return Map<String, dynamic>.from(data as Map? ?? {});
+  }
+
+  Future<void> deleteOperation(String id) async {
+    await _client.request('DELETE', '/agronomy/operations/$id');
+  }
+
+  Future<void> uploadOperationPhoto(String id, String filePath) async {
+    await _client.putFile('/agronomy/operations/$id/photos', filePath);
+  }
+
+  Future<void> deleteOperationPhoto(String id, int slot) async {
+    await _client.request('DELETE', '/agronomy/operations/$id/photos/$slot');
+  }
+
+  // ── Aide planification ────────────────────────────────────
+
   Future<Map<String, dynamic>> createAssistedCampaign({
     required String producerId,
     required String name,
@@ -94,6 +141,85 @@ class TechnicianApiService extends GetxService {
       'startDate': startDate,
       'endDate': endDate,
     });
+    return Map<String, dynamic>.from(data as Map);
+  }
+
+  Future<Map<String, dynamic>> createAssistedPlan(
+      Map<String, dynamic> body) async {
+    final data = await _client.post('/agronomy/plans', body: body);
+    return Map<String, dynamic>.from(data as Map);
+  }
+
+  Future<Map<String, dynamic>> patchAssistedPlan(
+      String id, Map<String, dynamic> body) async {
+    final data = await _client.patch('/agronomy/plans/$id', body: body);
+    return Map<String, dynamic>.from(data as Map? ?? {});
+  }
+
+  // ── Lectures agro + alertes + périmètre ───────────────────
+
+  Future<List<Map<String, dynamic>>> agroCampaigns() async {
+    return _items(await _client.get('/agronomy/campaigns', query: {
+      'page': 1,
+      'limit': 50,
+    }));
+  }
+
+  Future<List<Map<String, dynamic>>> agroCalendars() async {
+    return _items(await _client.get('/agronomy/calendars', query: {
+      'page': 1,
+      'limit': 50,
+    }));
+  }
+
+  Future<List<Map<String, dynamic>>> agroPlans() async {
+    return _items(await _client.get('/agronomy/plans', query: {
+      'page': 1,
+      'limit': 50,
+    }));
+  }
+
+  Future<List<Map<String, dynamic>>> agroRotation() async {
+    return _items(await _client.get('/agronomy/rotation'));
+  }
+
+  Future<List<Map<String, dynamic>>> agroProduction() async {
+    return _items(await _client.get('/agronomy/production'));
+  }
+
+  Future<List<Map<String, dynamic>>> alerts() async {
+    return _items(await _client.get('/alerts'));
+  }
+
+  Future<Map<String, dynamic>> producersStats() async {
+    final data = await _client.get('/producers/stats');
+    return Map<String, dynamic>.from(data as Map? ?? {});
+  }
+
+  Future<Map<String, dynamic>> statsOverview() async {
+    final data = await _client.get('/stats/overview');
+    return Map<String, dynamic>.from(data as Map? ?? {});
+  }
+
+  Future<List<Map<String, dynamic>>> scoops() async {
+    return _items(await _client.get('/scoops', query: {'page': 1, 'limit': 50}));
+  }
+
+  Future<Map<String, dynamic>> scoop(String id) async {
+    final data = await _client.get('/scoops/$id');
+    return Map<String, dynamic>.from(data as Map);
+  }
+
+  Future<List<Map<String, dynamic>>> organisations({String? scoopId}) async {
+    return _items(await _client.get('/organisations', query: {
+      'page': 1,
+      'limit': 50,
+      if (scoopId != null) 'scoopId': scoopId,
+    }));
+  }
+
+  Future<Map<String, dynamic>> organisation(String id) async {
+    final data = await _client.get('/organisations/$id');
     return Map<String, dynamic>.from(data as Map);
   }
 

@@ -67,6 +67,11 @@ class ProducerMeService extends GetxService {
     return Map<String, dynamic>.from(data as Map);
   }
 
+  Future<void> patchCampaignStatus(String id, String status) async {
+    await _client
+        .patch('/me/campaigns/$id/status', body: {'status': status});
+  }
+
   Future<List<Map<String, dynamic>>> plans({String? campaignScope}) async {
     final data = await _client.get('/me/plans', query: {
       if (campaignScope != null && campaignScope.isNotEmpty)
@@ -80,9 +85,41 @@ class ProducerMeService extends GetxService {
     return Map<String, dynamic>.from(data as Map);
   }
 
+  Future<Map<String, dynamic>> patchPlan(
+      String id, Map<String, dynamic> body) async {
+    final data = await _client.patch('/me/plans/$id', body: body);
+    return Map<String, dynamic>.from(data as Map? ?? {});
+  }
+
   Future<Map<String, dynamic>> stats() async {
     final data = await _client.get('/me/stats');
     return Map<String, dynamic>.from(data as Map);
+  }
+
+  /// Dossiers du producteur (même contrat `/dossiers`, périmètre serveur).
+  Future<List<Map<String, dynamic>>> dossiers() async {
+    final data = await _client.get('/dossiers', query: {'page': 1, 'limit': 50});
+    return _items(data);
+  }
+
+  Future<Map<String, dynamic>> createDossier({
+    required String scoopId,
+    required Map<String, dynamic> draft,
+  }) async {
+    final data = await _client.post('/dossiers', body: {
+      'scoopId': scoopId,
+      'draft': draft,
+    });
+    return Map<String, dynamic>.from(data as Map);
+  }
+
+  Future<Map<String, dynamic>> submitDossier(String id) async {
+    final data = await _client.post('/dossiers/$id/submit', body: {});
+    return Map<String, dynamic>.from(data as Map? ?? {});
+  }
+
+  Future<void> uploadDossierDocument(String id, String filePath) async {
+    await _client.postFile('/dossiers/$id/documents', filePath);
   }
 
   List<Map<String, dynamic>> _items(dynamic data) {

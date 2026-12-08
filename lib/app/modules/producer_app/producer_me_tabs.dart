@@ -5,6 +5,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
+import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
 import '../../services/producer_me_service.dart';
 import '../../widgets/animations.dart';
@@ -132,6 +133,44 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
                   title: 'Mes crédits',
                   onTap: () => Get.to(() => const ProducerCreditsPage()),
                 ),
+                const SizedBox(height: 10),
+                Row(children: [
+                  Expanded(
+                    child: _ActionTile(
+                      icon: Symbols.calendar_month_rounded,
+                      title: 'Campagnes',
+                      onTap: () => Get.toNamed(Routes.producerCampaigns),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _ActionTile(
+                      icon: Symbols.agriculture_rounded,
+                      title: 'Plans',
+                      forest: true,
+                      onTap: () => Get.toNamed(Routes.producerPlans),
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 10),
+                Row(children: [
+                  Expanded(
+                    child: _ActionTile(
+                      icon: Symbols.bar_chart_rounded,
+                      title: 'Stats',
+                      onTap: () => Get.toNamed(Routes.producerStats),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _ActionTile(
+                      icon: Symbols.folder_rounded,
+                      title: 'Dossier',
+                      forest: true,
+                      onTap: () => Get.toNamed(Routes.producerDossier),
+                    ),
+                  ),
+                ]),
               ],
             ],
           ),

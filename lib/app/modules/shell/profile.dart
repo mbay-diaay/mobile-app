@@ -79,6 +79,12 @@ class ProfileTab extends StatelessWidget {
           children: [
             _Group(children: [
               row(_Setting(
+                icon: Symbols.manage_accounts_rounded,
+                title: 'Mon compte API',
+                sub: 'PATCH /me · préférences · branding',
+                onTap: () => Get.toNamed(Routes.accountSettings),
+              )),
+              row(_Setting(
                 icon: Symbols.pin_rounded,
                 title: 'profile.pin'.tr,
                 sub: '4 chiffres',

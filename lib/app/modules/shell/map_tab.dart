@@ -1,51 +1,131 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
+import '../../data/mock_data.dart' show Plot;
 import '../../routes/app_routes.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
-import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
 import '../../widgets/map_canvas.dart';
 import 'shell.dart';
 
-/// 13 · Carte des parcelles
-class MapTab extends StatelessWidget {
+/// 13 · Carte — contours issus des parcelles session (lat/lng) + GPS appareil.
+class MapTab extends StatefulWidget {
   const MapTab({super.key});
 
+  @override
+  State<MapTab> createState() => _MapTabState();
+}
+
+class _MapTabState extends State<MapTab> {
   static const _view = Size(324, 704);
-  static const _plots = [
-    PlotShape(
-        [Offset(30, 200), Offset(120, 180), Offset(135, 260), Offset(45, 282)],
-        fill: Color(0x730F3D2A), stroke: AppColors.forest),
-    PlotShape([
-      Offset(160, 215),
-      Offset(260, 205),
-      Offset(270, 300),
-      Offset(172, 312)
-    ], fill: Color(0x730F3D2A), stroke: AppColors.forest),
-    PlotShape(
-        [Offset(50, 340), Offset(150, 328), Offset(160, 415), Offset(62, 432)],
-        fill: Color(0x592E6DE0), stroke: AppColors.blue),
-    PlotShape([
-      Offset(182, 350),
-      Offset(275, 340),
-      Offset(285, 435),
-      Offset(192, 445)
-    ], fill: Color(0x4DFF6B6B), stroke: AppColors.red, dashed: true),
-    PlotShape(
-        [Offset(80, 470), Offset(210, 480), Offset(200, 545), Offset(70, 535)],
-        fill: Color(0x730F3D2A), stroke: AppColors.forest),
-  ];
+  Position? _pos;
+  String? _gpsLabel;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_locate());
+  }
+
+  Future<void> _locate() async {
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied ||
+          perm == LocationPermission.deniedForever) {
+        setState(() => _gpsLabel = 'GPS refusé');
+        return;
+      }
+      final p = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 8),
+        ),
+      );
+      if (!mounted) return;
+      setState(() {
+        _pos = p;
+        _gpsLabel =
+            'GPS ±${p.accuracy.round()} m · ${p.latitude.toStringAsFixed(5)}, ${p.longitude.toStringAsFixed(5)}';
+      });
+    } catch (_) {
+      if (mounted) setState(() => _gpsLabel = 'GPS indisponible');
+    }
+  }
+
+  List<PlotShape> _shapesFromSession(SessionService s) {
+    final plots = <Plot>[];
+    for (final list in s.plots.values) {
+      plots.addAll(list);
+    }
+    final withGps = plots.where((p) => p.lat != null && p.lng != null).toList();
+    if (withGps.isEmpty) {
+      // Pas de points API : conserver un plan de travail lisible + marqueur GPS.
+      return const [
+        PlotShape(
+            [Offset(30, 200), Offset(120, 180), Offset(135, 260), Offset(45, 282)],
+            fill: Color(0x730F3D2A),
+            stroke: AppColors.forest),
+      ];
+    }
+
+    final lats = withGps.map((p) => p.lat!).toList();
+    final lngs = withGps.map((p) => p.lng!).toList();
+    if (_pos != null) {
+      lats.add(_pos!.latitude);
+      lngs.add(_pos!.longitude);
+    }
+    final minLat = lats.reduce((a, b) => a < b ? a : b);
+    final maxLat = lats.reduce((a, b) => a > b ? a : b);
+    final minLng = lngs.reduce((a, b) => a < b ? a : b);
+    final maxLng = lngs.reduce((a, b) => a > b ? a : b);
+    final dLat = (maxLat - minLat).abs() < 1e-6 ? 0.002 : (maxLat - minLat);
+    final dLng = (maxLng - minLng).abs() < 1e-6 ? 0.002 : (maxLng - minLng);
+
+    Offset project(double lat, double lng) {
+      final x = ((lng - minLng) / dLng) * (_view.width - 40) + 20;
+      final y = (1 - (lat - minLat) / dLat) * (_view.height - 80) + 40;
+      return Offset(x, y);
+    }
+
+    final shapes = <PlotShape>[];
+    for (final p in withGps) {
+      final c = project(p.lat!, p.lng!);
+      final r = 18.0;
+      shapes.add(PlotShape([
+        Offset(c.dx - r, c.dy - r),
+        Offset(c.dx + r, c.dy - r),
+        Offset(c.dx + r, c.dy + r),
+        Offset(c.dx - r, c.dy + r),
+      ], fill: const Color(0x730F3D2A), stroke: AppColors.forest));
+    }
+    if (_pos != null) {
+      final c = project(_pos!.latitude, _pos!.longitude);
+      shapes.add(PlotShape([
+        Offset(c.dx - 8, c.dy),
+        Offset(c.dx, c.dy - 8),
+        Offset(c.dx + 8, c.dy),
+        Offset(c.dx, c.dy + 8),
+      ], fill: AppColors.lime, stroke: AppColors.maroon));
+    }
+    return shapes;
+  }
 
   @override
   Widget build(BuildContext context) {
     final s = Get.find<SessionService>();
     final bottom = ShellView.bottomInset(context);
+    final shapes = _shapesFromSession(s);
     return StatusBarStyle(
       dark: false,
       child: Stack(children: [
@@ -54,10 +134,10 @@ class MapTab extends StatelessWidget {
           child: InteractiveViewer(
             minScale: 1,
             maxScale: 3,
-            child: const AnimatedPlots(
-                shapes: _plots,
+            child: AnimatedPlots(
+                shapes: shapes,
                 viewBox: _view,
-                duration: Duration(milliseconds: 1600)),
+                duration: const Duration(milliseconds: 1600)),
           ),
         ),
         SafeArea(
@@ -97,39 +177,22 @@ class MapTab extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 8),
-              Wrap(spacing: 6, runSpacing: 6, children: [
-                for (final (i, c) in [
-                  const Chip2(
-                      label: 'Hors ligne',
-                      icon: Symbols.offline_pin_rounded,
-                      bg: AppColors.lime,
-                      fg: AppColors.forest,
-                      size: 10),
-                  const Chip2(
-                      label: 'Validée',
-                      dot: _Swatch(AppColors.forest),
-                      bg: Colors.white,
-                      fg: AppColors.ink,
-                      size: 10),
-                  const Chip2(
-                      label: 'Relevée',
-                      dot: _Swatch(AppColors.blue),
-                      bg: Colors.white,
-                      fg: AppColors.ink,
-                      size: 10),
-                  const Chip2(
-                      label: 'À reprendre',
-                      dot: _Swatch(AppColors.red),
-                      bg: Colors.white,
-                      fg: AppColors.ink,
-                      size: 10),
-                ].indexed)
-                  FadeSlideIn(
-                      delay: Motion.stagger(i, base: 150),
-                      scale: .6,
-                      offset: const Offset(0, -10),
-                      child: c),
-              ]),
+              FadeSlideIn(
+                delay: Motion.stagger(0, base: 150),
+                child: Chip2(
+                  label: _gpsLabel ?? 'GPS…',
+                  icon: Symbols.my_location_rounded,
+                  bg: Colors.white,
+                  fg: AppColors.ink,
+                  size: 10,
+                  onTap: _locate,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Parcelles session (lat/lng) projetées · fond offline. Tuiles Mapbox = suite Aldrich.',
+                style: jakarta(11, color: AppColors.muted),
+              ),
             ]),
           ),
         ),
@@ -137,81 +200,50 @@ class MapTab extends StatelessWidget {
           right: 14,
           top: MediaQuery.paddingOf(context).top + 150,
           child: Column(children: [
-            for (final (i, icon) in const [
-              Symbols.my_location_rounded,
-              Symbols.layers_rounded
-            ].indexed) ...[
-              if (i > 0) const SizedBox(height: 6),
-              FadeSlideIn(
-                delay: Motion.stagger(i, base: 400),
-                offset: const Offset(40, 0),
-                child: Pressable(
-                  onTap: () => showToast(
-                      i == 0
-                          ? 'Position GPS : ± 3 m'
-                          : 'Fond de carte : satellite (hors ligne)',
-                      icon: icon),
-                  child: Container(
-                    width: 42,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(14),
-                      boxShadow: const [
-                        BoxShadow(
-                            color: Color(0x26000000),
-                            blurRadius: 12,
-                            offset: Offset(0, 4))
-                      ],
-                    ),
-                    child: Icon(icon, size: 22),
+            FadeSlideIn(
+              delay: Motion.stagger(0, base: 400),
+              offset: const Offset(40, 0),
+              child: Pressable(
+                onTap: _locate,
+                child: Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
                   ),
+                  child: const Icon(Symbols.my_location_rounded,
+                      color: AppColors.forest),
                 ),
               ),
-            ],
+            ),
+            const SizedBox(height: 6),
+            FadeSlideIn(
+              delay: Motion.stagger(1, base: 400),
+              offset: const Offset(40, 0),
+              child: Pressable(
+                onTap: () => Get.toNamed(Routes.survey),
+                child: Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: AppColors.lime,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(Symbols.add_location_alt_rounded,
+                      color: AppColors.forest),
+                ),
+              ),
+            ),
           ]),
         ),
         Positioned(
-          left: 14,
-          right: 14,
-          bottom: bottom,
-          child: FadeSlideIn(
-            delay: const Duration(milliseconds: 500),
-            offset: const Offset(0, 60),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                      color: AppColors.forest.withValues(alpha: .35),
-                      blurRadius: 24,
-                      offset: const Offset(0, 10))
-                ],
-              ),
-              child: SwipeCta(
-                label: 'Glissez pour relever une parcelle',
-                icon: Symbols.location_on_rounded,
-                // La page s'empile par-dessus : on ne l'attend pas, la poignée repart une fois recouverte.
-                onConfirm: () {
-                  Get.toNamed(Routes.survey);
-                },
-              ),
-            ),
-          ),
+          left: 0,
+          right: 0,
+          bottom: bottom - 20,
+          child: const SizedBox.shrink(),
         ),
       ]),
     );
   }
-}
-
-class _Swatch extends StatelessWidget {
-  const _Swatch(this.color);
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) => Container(
-      width: 9,
-      height: 9,
-      decoration:
-          BoxDecoration(color: color, borderRadius: BorderRadius.circular(3)));
 }

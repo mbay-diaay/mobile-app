@@ -15,6 +15,7 @@ import 'app/services/locale_service.dart';
 import 'app/services/local_producer_auth.dart';
 import 'app/services/network_service.dart';
 import 'app/services/outbox_service.dart';
+import 'app/services/account_service.dart';
 import 'app/services/producer_me_service.dart';
 import 'app/services/producer_repository.dart';
 import 'app/services/producers_service.dart';
@@ -36,6 +37,7 @@ Future<void> main() async {
   Get.put(ProducersService(), permanent: true);
   Get.put(ProducerMeService(), permanent: true);
   Get.put(TechnicianApiService(), permanent: true);
+  Get.put(AccountService(), permanent: true);
   Get.put(OutboxService(), permanent: true);
   final session = Get.find<SessionService>();
   final role = session.appRole.value;

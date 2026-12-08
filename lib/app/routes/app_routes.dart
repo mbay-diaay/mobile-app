@@ -31,4 +31,12 @@ abstract final class Routes {
   static const techPrices = '/tech/prices';
   static const techOperations = '/tech/operations';
   static const techDossiers = '/tech/dossiers';
+  static const techAssist = '/tech/assist';
+  static const techAgro = '/tech/agro';
+  static const techPerimeter = '/tech/perimeter';
+  static const producerCampaigns = '/producer-app/campaigns';
+  static const producerPlans = '/producer-app/plans';
+  static const producerStats = '/producer-app/stats';
+  static const producerDossier = '/producer-app/dossier';
+  static const accountSettings = '/account/settings';
 }

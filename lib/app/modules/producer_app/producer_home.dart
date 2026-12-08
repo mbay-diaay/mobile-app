@@ -1359,6 +1359,13 @@ class _ProfileTab extends GetView<ProducerHomeController> {
             ]),
             const SizedBox(height: 8),
             _Group(children: [
+              if (!c.isSeed)
+                row(_Setting(
+                  icon: Symbols.manage_accounts_rounded,
+                  title: 'Mon compte API',
+                  sub: 'PATCH /me · préférences',
+                  onTap: () => Get.toNamed(Routes.accountSettings),
+                )),
               row(_Setting(
                 icon: Symbols.edit_note_rounded,
                 title: 'prod.home.correction'.tr,

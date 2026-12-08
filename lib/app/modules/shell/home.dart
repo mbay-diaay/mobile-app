@@ -304,9 +304,51 @@ class _HomeOffline extends StatelessWidget {
                 onTap: () => Get.toNamed(Routes.techDossiers),
               ),
             ),
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(
+                child: FadeSlideIn(
+                  delay: Motion.stagger(9, base: 200),
+                  child: _SmallCard(
+                    icon: Symbols.handshake_rounded,
+                    bg: AppColors.sage,
+                    fg: AppColors.forest,
+                    title: 'Aide plan',
+                    sub: 'plan.assist',
+                    onTap: () => Get.toNamed(Routes.techAssist),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FadeSlideIn(
+                  delay: Motion.stagger(10, base: 200),
+                  child: _SmallCard(
+                    icon: Symbols.warning_rounded,
+                    bg: AppColors.amberIconBg,
+                    fg: AppColors.amberIcon,
+                    title: 'Agro',
+                    sub: 'Alertes',
+                    onTap: () => Get.toNamed(Routes.techAgro),
+                  ),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 10),
+            FadeSlideIn(
+              delay: Motion.stagger(11, base: 200),
+              child: _SmallCard(
+                icon: Symbols.analytics_rounded,
+                bg: AppColors.blueSoft,
+                fg: AppColors.blueInk,
+                title: 'Périmètre',
+                sub: 'Stats · SCOOP · GIE',
+                onTap: () => Get.toNamed(Routes.techPerimeter),
+              ),
+            ),
             const SizedBox(height: 14),
             FadeSlideIn(
-              delay: Motion.stagger(9, base: 200),
+              delay: Motion.stagger(12, base: 200),
               child: Row(children: [
                 Expanded(
                     child: Text('home.recent'.tr,
@@ -531,6 +573,45 @@ class _HomeOnline extends StatelessWidget {
                 title: 'Dossiers',
                 sub: 'Recensement API',
                 onTap: () => Get.toNamed(Routes.techDossiers),
+              ),
+            ),
+            const SizedBox(height: 10),
+            FadeSlideIn(
+              delay: const Duration(milliseconds: 570),
+              child: Row(children: [
+                Expanded(
+                  child: _SmallCard(
+                    icon: Symbols.handshake_rounded,
+                    bg: AppColors.sage,
+                    fg: AppColors.forest,
+                    title: 'Aide plan',
+                    sub: 'plan.assist',
+                    onTap: () => Get.toNamed(Routes.techAssist),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _SmallCard(
+                    icon: Symbols.warning_rounded,
+                    bg: AppColors.amberIconBg,
+                    fg: AppColors.amberIcon,
+                    title: 'Agro',
+                    sub: 'Alertes',
+                    onTap: () => Get.toNamed(Routes.techAgro),
+                  ),
+                ),
+              ]),
+            ),
+            const SizedBox(height: 10),
+            FadeSlideIn(
+              delay: const Duration(milliseconds: 575),
+              child: _SmallCard(
+                icon: Symbols.analytics_rounded,
+                bg: AppColors.blueSoft,
+                fg: AppColors.blueInk,
+                title: 'Périmètre',
+                sub: 'Stats · SCOOP · GIE',
+                onTap: () => Get.toNamed(Routes.techPerimeter),
               ),
             ),
             const SizedBox(height: 14),
