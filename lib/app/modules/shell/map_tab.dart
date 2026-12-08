@@ -1,23 +1,23 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:get/get.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
-import '../../core/mapbox_config.dart';
 import '../../data/mock_data.dart' show Plot;
 import '../../routes/app_routes.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/layout.dart';
-import '../../widgets/map_canvas.dart';
 import 'shell.dart';
 
-/// 13 · Carte — contours issus des parcelles session (lat/lng) + GPS appareil.
+/// 13 · Carte Leaflet (`flutter_map`) + tuiles OSM + GPS / parcelles session.
 class MapTab extends StatefulWidget {
   const MapTab({super.key});
 
@@ -26,17 +26,18 @@ class MapTab extends StatefulWidget {
 }
 
 class _MapTabState extends State<MapTab> {
-  static const _view = Size(324, 704);
+  static const _defaultCenter = LatLng(14.7167, -17.4677); // Dakar
+  final _map = MapController();
   Position? _pos;
   String? _gpsLabel;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_locate());
+    unawaited(_locate(move: true));
   }
 
-  Future<void> _locate() async {
+  Future<void> _locate({bool move = false}) async {
     try {
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) {
@@ -59,86 +60,86 @@ class _MapTabState extends State<MapTab> {
         _gpsLabel =
             'GPS ±${p.accuracy.round()} m · ${p.latitude.toStringAsFixed(5)}, ${p.longitude.toStringAsFixed(5)}';
       });
+      if (move) {
+        _map.move(LatLng(p.latitude, p.longitude), 15);
+      }
     } catch (_) {
       if (mounted) setState(() => _gpsLabel = 'GPS indisponible');
     }
   }
 
-  List<PlotShape> _shapesFromSession(SessionService s) {
-    final plots = <Plot>[];
+  List<Plot> _plotsWithGps(SessionService s) {
+    final out = <Plot>[];
     for (final list in s.plots.values) {
-      plots.addAll(list);
+      for (final p in list) {
+        if (p.lat != null && p.lng != null) out.add(p);
+      }
     }
-    final withGps = plots.where((p) => p.lat != null && p.lng != null).toList();
-    if (withGps.isEmpty) {
-      // Pas de points API : conserver un plan de travail lisible + marqueur GPS.
-      return const [
-        PlotShape(
-            [Offset(30, 200), Offset(120, 180), Offset(135, 260), Offset(45, 282)],
-            fill: Color(0x730F3D2A),
-            stroke: AppColors.forest),
-      ];
-    }
+    return out;
+  }
 
-    final lats = withGps.map((p) => p.lat!).toList();
-    final lngs = withGps.map((p) => p.lng!).toList();
-    if (_pos != null) {
-      lats.add(_pos!.latitude);
-      lngs.add(_pos!.longitude);
+  LatLng get _center {
+    if (_pos != null) return LatLng(_pos!.latitude, _pos!.longitude);
+    final s = Get.find<SessionService>();
+    final plots = _plotsWithGps(s);
+    if (plots.isNotEmpty) {
+      return LatLng(plots.first.lat!, plots.first.lng!);
     }
-    final minLat = lats.reduce((a, b) => a < b ? a : b);
-    final maxLat = lats.reduce((a, b) => a > b ? a : b);
-    final minLng = lngs.reduce((a, b) => a < b ? a : b);
-    final maxLng = lngs.reduce((a, b) => a > b ? a : b);
-    final dLat = (maxLat - minLat).abs() < 1e-6 ? 0.002 : (maxLat - minLat);
-    final dLng = (maxLng - minLng).abs() < 1e-6 ? 0.002 : (maxLng - minLng);
-
-    Offset project(double lat, double lng) {
-      final x = ((lng - minLng) / dLng) * (_view.width - 40) + 20;
-      final y = (1 - (lat - minLat) / dLat) * (_view.height - 80) + 40;
-      return Offset(x, y);
-    }
-
-    final shapes = <PlotShape>[];
-    for (final p in withGps) {
-      final c = project(p.lat!, p.lng!);
-      final r = 18.0;
-      shapes.add(PlotShape([
-        Offset(c.dx - r, c.dy - r),
-        Offset(c.dx + r, c.dy - r),
-        Offset(c.dx + r, c.dy + r),
-        Offset(c.dx - r, c.dy + r),
-      ], fill: const Color(0x730F3D2A), stroke: AppColors.forest));
-    }
-    if (_pos != null) {
-      final c = project(_pos!.latitude, _pos!.longitude);
-      shapes.add(PlotShape([
-        Offset(c.dx - 8, c.dy),
-        Offset(c.dx, c.dy - 8),
-        Offset(c.dx + 8, c.dy),
-        Offset(c.dx, c.dy + 8),
-      ], fill: AppColors.lime, stroke: AppColors.maroon));
-    }
-    return shapes;
+    return _defaultCenter;
   }
 
   @override
   Widget build(BuildContext context) {
     final s = Get.find<SessionService>();
     final bottom = ShellView.bottomInset(context);
-    final shapes = _shapesFromSession(s);
+    final plots = _plotsWithGps(s);
     return StatusBarStyle(
       dark: false,
       child: Stack(children: [
-        const MapGridBackground(),
         Positioned.fill(
-          child: InteractiveViewer(
-            minScale: 1,
-            maxScale: 3,
-            child: AnimatedPlots(
-                shapes: shapes,
-                viewBox: _view,
-                duration: const Duration(milliseconds: 1600)),
+          child: FlutterMap(
+            mapController: _map,
+            options: MapOptions(
+              initialCenter: _center,
+              initialZoom: 13,
+              minZoom: 5,
+              maxZoom: 19,
+              interactionOptions: const InteractionOptions(
+                flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+              ),
+            ),
+            children: [
+              TileLayer(
+                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                userAgentPackageName: 'sn.mbaydiaay.mobile',
+                maxNativeZoom: 19,
+              ),
+              MarkerLayer(markers: [
+                for (final p in plots)
+                  Marker(
+                    point: LatLng(p.lat!, p.lng!),
+                    width: 36,
+                    height: 36,
+                    child: const Icon(Symbols.agriculture_rounded,
+                        color: AppColors.forest, size: 28),
+                  ),
+                if (_pos != null)
+                  Marker(
+                    point: LatLng(_pos!.latitude, _pos!.longitude),
+                    width: 40,
+                    height: 40,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: AppColors.lime,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: AppColors.forest, width: 2),
+                      ),
+                      child: const Icon(Symbols.my_location_rounded,
+                          color: AppColors.forest, size: 20),
+                    ),
+                  ),
+              ]),
+            ],
           ),
         ),
         SafeArea(
@@ -186,14 +187,12 @@ class _MapTabState extends State<MapTab> {
                   bg: Colors.white,
                   fg: AppColors.ink,
                   size: 10,
-                  onTap: _locate,
+                  onTap: () => _locate(move: true),
                 ),
               ),
               const SizedBox(height: 6),
               Text(
-                MapboxConfig.enabled
-                    ? 'Tuiles Mapbox prêtes (MAPBOX_TOKEN) · plots GPS session.'
-                    : 'Parcelles session (lat/lng) · GPS. Tuiles Mapbox : token Aldrich via --dart-define=MAPBOX_TOKEN (voir docs/STORE_ET_ALDRICH.md).',
+                'Leaflet · OpenStreetMap · ${plots.length} parcelle(s) GPS',
                 style: jakarta(11, color: AppColors.muted),
               ),
             ]),
@@ -207,7 +206,7 @@ class _MapTabState extends State<MapTab> {
               delay: Motion.stagger(0, base: 400),
               offset: const Offset(40, 0),
               child: Pressable(
-                onTap: _locate,
+                onTap: () => _locate(move: true),
                 child: Container(
                   width: 42,
                   height: 42,

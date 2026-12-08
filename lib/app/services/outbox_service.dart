@@ -114,8 +114,14 @@ class OutboxService extends GetxService {
         } catch (e) {
           debugPrint('[ERROR][OutboxService.flush] $e');
           final msg = e.toString();
-          // Routes absentes en prod : ne pas rejouer à l’infini.
-          if (msg.contains('NOT_FOUND') || msg.contains('404')) {
+          // Création fiche = dossiers (choix A) : on rejoue les erreurs.
+          // Seules les routes commerce legacy encore absentes restent skipped.
+          final isProducerCreate =
+              entry.entity == 'producer' && entry.operation == 'create';
+          final isLegacyMissing = !isProducerCreate &&
+              (msg.contains('NOT_FOUND') || msg.contains('404')) &&
+              (msg.contains('/commerce/') || msg.contains('commerce'));
+          if (isLegacyMissing) {
             await _db.markOutbox(entry.id, status: 'skipped', error: msg);
           } else {
             await _db.markOutbox(
@@ -143,6 +149,7 @@ class OutboxService extends GetxService {
   Future<void> _dispatch(OutboxEntry entry) async {
     final payload = jsonDecode(entry.payloadJson) as Map<String, dynamic>;
     if (entry.entity == 'producer' && entry.operation == 'create') {
+      // Choix A : POST /dossiers (+ submit), jamais POST /producers.
       final svc = Get.find<ProducersService>();
       final created = await svc.create(
         firstName: payload['firstName'] as String? ??
@@ -154,35 +161,46 @@ class OutboxService extends GetxService {
         village: payload['village'] as String?,
         phone: payload['phone'] as String?,
         cni: payload['cni'] as String?,
+        org: payload['org'] as String?,
       );
-      if (created == null || created['id'] == null) {
-        throw StateError('Création producteur sans id serveur');
+      final dossierId =
+          created?['dossierId']?.toString() ?? created?['id']?.toString();
+      if (dossierId == null) {
+        throw StateError('Création dossier sans id serveur');
       }
-      final remoteId = created['id'].toString();
       if (Get.isRegistered<SessionService>()) {
         Get.find<SessionService>().reconcileProducerCreate(
           payload: payload,
-          remoteId: remoteId,
-          code: created['code']?.toString() ??
+          remoteId: dossierId,
+          code: created?['code']?.toString() ??
               payload['clientCode']?.toString(),
         );
       }
-      // Photos CNI persistées hors ligne → upload après create.
       for (final side in ['cniFrontPath', 'cniBackPath']) {
         final path = payload[side] as String?;
         if (path == null || path.isEmpty) continue;
         if (!File(path).existsSync()) continue;
-        await svc.uploadPhoto(remoteId, path);
+        await svc.uploadDossierDocument(dossierId, path);
       }
       return;
     }
     if (entry.entity == 'producer_photo' && entry.operation == 'upload') {
+      // Legacy : photo sur fiche déjà liée.
       final producerId = payload['producerId'] as String?;
       final path = payload['path'] as String?;
       if (producerId == null || path == null) {
         throw StateError('Photo CNI incomplete');
       }
       await Get.find<ProducersService>().uploadPhoto(producerId, path);
+      return;
+    }
+    if (entry.entity == 'dossier_document' && entry.operation == 'upload') {
+      final dossierId = payload['dossierId'] as String?;
+      final path = payload['path'] as String?;
+      if (dossierId == null || path == null) {
+        throw StateError('Pièce dossier incomplete');
+      }
+      await Get.find<ProducersService>().uploadDossierDocument(dossierId, path);
       return;
     }
     final path = payload['path'] as String?;

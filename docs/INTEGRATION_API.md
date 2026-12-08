@@ -5,7 +5,7 @@ Surcharge : `flutter run --dart-define=API_URL=http://10.0.2.2:3000/v1` (émulat
 
 **Contrat** : [application-mobile](https://www.mbaydiaay.com/application-mobile) · [OpenAPI](https://api.mbaydiaay.com/v1/docs).  
 **Auth** : `docs/AUTHENTIFICATION_TECHNICIEN.md` · `docs/AUTHENTIFICATION_PRODUCTEUR.md`.  
-**Store / ownership Aldrich** : `docs/STORE_ET_ALDRICH.md` (POST /producers prod, Mapbox token, deploy doc auth, Review).
+**Store / ownership** : `docs/STORE_ET_ALDRICH.md` (création = dossiers **option A** · Leaflet/OSM · store = Produit).
 
 ---
 
@@ -24,19 +24,19 @@ Surcharge : `flutter run --dart-define=API_URL=http://10.0.2.2:3000/v1` (émulat
 | Périmètre | producers/stats, stats/overview, scoops, orgs | Écran Périmètre |
 | Permissions | matrice `/me` | `PermissionGate` |
 | Compte | PATCH /me, prefs, branding, settings publics | Écran Mon compte |
-| Carte | GPS réel + plots lat/lng session | Hors mock dur ; tuiles Mapbox = Aldrich |
+| Carte | Leaflet (`flutter_map`) + OSM + GPS / plots | Pas de Mapbox |
 
 ---
 
-## Limites encore ouvertes (**owner Aldrich / Produit**)
+## Limites encore ouvertes
 
-Détail et preuves : `docs/STORE_ET_ALDRICH.md`.
+Détail : `docs/STORE_ET_ALDRICH.md`.
 
-1. **`POST /producers` absent d’OpenAPI prod** (08/12) — mobile outbox + dossiers ; Aldrich expose la route **ou** confirme dossiers seuls.
-2. **Token Mapbox** — `MapboxConfig` + `--dart-define=MAPBOX_TOKEN` ; sans token = GPS session.
-3. **Doc auth publique** — source front corrigée ; **deploy site** = Aldrich/front.
-4. **Store** — keystore + compte Review validé coop (Produit + seed Aldrich).
-5. Photos ops / pièces dossiers : droits + multipart serveur.
+1. ~~`POST /producers`~~ → **option A actée** : création = dossiers seulement (mobile à jour).
+2. ~~Mapbox~~ → **Leaflet + OSM** (mobile à jour).
+3. **Doc auth publique** — source front corrigée ; deploy / PR site.
+4. **Store / Review** — pris en charge Produit.
+5. Write plots/crops API (si besoin) ; photos multipart selon droits serveur.
 
 ---
 

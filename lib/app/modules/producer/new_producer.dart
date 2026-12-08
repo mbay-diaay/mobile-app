@@ -214,8 +214,8 @@ class NewProducerController extends GetxController {
     String? serverCode;
     String? serverId;
 
-    // Création : `POST /producers` absent d’OpenAPI prod → outbox locale.
-    // Autres erreurs API : dialogue réessayer ; Annuler = rester sur le formulaire.
+    // Création : uniquement `POST /dossiers` (+ submit). Jamais `/producers`.
+    // Hors ligne → outbox dossier ; erreurs métier → dialogue réessayer.
     final producersApi = Get.find<ProducersService>();
     var photoFailed = false;
     final createPayload = <String, dynamic>{
@@ -223,6 +223,7 @@ class NewProducerController extends GetxController {
       'lastName': lastName,
       'village': village.value,
       'phone': phone.text,
+      'org': org.value,
       if (cni.text.trim().isNotEmpty) 'cni': cni.text.trim(),
     };
     // Persiste les CNI hors cache temporaire (sinon perdues hors ligne).
@@ -258,9 +259,10 @@ class NewProducerController extends GetxController {
           village: village.value,
           phone: phone.text,
           cni: cni.text.trim().isEmpty ? null : cni.text.trim(),
+          org: org.value,
         );
       } on ApiException catch (e) {
-        if (e.code == 'NOT_FOUND' || e.isNetwork) {
+        if (e.isNetwork || e.code == 'NETWORK') {
           await enqueueLocal();
         } else {
           final created = await runWithRetry(() async {
@@ -270,8 +272,9 @@ class NewProducerController extends GetxController {
               village: village.value,
               phone: phone.text,
               cni: cni.text.trim().isEmpty ? null : cni.text.trim(),
+              org: org.value,
             );
-          }, title: 'Fiche non enregistrée');
+          }, title: 'Dossier non enregistré');
           if (!created) {
             saving.value = false;
             return;
@@ -281,20 +284,22 @@ class NewProducerController extends GetxController {
       if (remote != null) {
         synced = true;
         serverCode = remote!['code'] as String?;
-        serverId = remote!['id'] as String?;
-        for (final path in [frontPath ?? cniFront.value, backPath ?? cniBack.value]) {
+        serverId = (remote!['dossierId'] ?? remote!['id']) as String?;
+        for (final path in [
+          frontPath ?? cniFront.value,
+          backPath ?? cniBack.value
+        ]) {
           if (serverId == null || path == null) continue;
           final sent = await runWithRetry(
-              () => producersApi.uploadPhoto(serverId!, path),
-              title: 'Photo non envoyée');
+              () => producersApi.uploadDossierDocument(serverId!, path),
+              title: 'Pièce non envoyée');
           if (!sent) {
             photoFailed = true;
-            // Garde en outbox pour un prochain flush.
             if (Get.isRegistered<OutboxService>()) {
               await Get.find<OutboxService>().enqueueGeneric(
-                entity: 'producer_photo',
+                entity: 'dossier_document',
                 operation: 'upload',
-                payload: {'producerId': serverId, 'path': path},
+                payload: {'dossierId': serverId, 'path': path},
               );
             }
           }
@@ -321,10 +326,10 @@ class NewProducerController extends GetxController {
     );
     saving.value = false;
     Get.offNamed(Routes.success, arguments: {
-      'title': 'Fiche enregistrée',
+      'title': synced ? 'Dossier soumis' : 'Fiche enregistrée',
       'sub': synced
-          ? '${p.name} · ${p.code} · statut « recensé ».\nEnregistrée sur le serveur.${photoFailed ? '\nUne photo de CNI n\'a pas été envoyée.' : ''}'
-          : '${p.name} · ${p.code} · statut « recensé ».\nElle partira au prochain envoi.',
+          ? '${p.name} · ${p.code}.\nDossier envoyé à la coopérative pour validation.${photoFailed ? '\nUne pièce CNI n\'a pas été jointe.' : ''}'
+          : '${p.name} · ${p.code}.\nHors ligne : le dossier partira au prochain envoi.',
       'cta': 'Relever sa parcelle',
       'route': Routes.survey,
       'args': p,

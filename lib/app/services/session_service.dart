@@ -16,6 +16,7 @@ import 'api_client.dart';
 import 'auth_service.dart';
 import 'outbox_service.dart';
 import 'producer_repository.dart';
+import 'producers_service.dart';
 import 'secure_storage.dart';
 
 /// Profil choisi à l’ouverture de l’app (une seule appli, deux parcours).
@@ -736,7 +737,7 @@ class SessionService extends GetxService {
     return updated;
   }
 
-  /// Tente `POST /producers` (absent sur OpenAPI prod) ; sinon file outbox locale.
+  /// Création serveur = `POST /dossiers` (+ submit). Jamais `POST /producers`.
   Future<void> _pushCreate(Producer p, String first, String last) async {
     final payload = <String, dynamic>{
       'firstName': first,
@@ -744,37 +745,37 @@ class SessionService extends GetxService {
       if (ProducerRepository.apiPhone(p.phone == '—' ? null : p.phone) != null)
         'phone': ProducerRepository.apiPhone(p.phone),
       if (p.village.isNotEmpty) 'village': p.village,
+      if (p.org.isNotEmpty) 'org': p.org,
       'status': 'recensé',
+      'clientCode': p.code,
     };
     try {
-      final data = await Get.find<ApiClient>().post('/producers', body: payload)
-          as Map<String, dynamic>;
+      final svc = Get.find<ProducersService>();
+      final data = await svc.create(
+        firstName: first,
+        lastName: last.isEmpty ? first : last,
+        village: p.village.isEmpty ? null : p.village,
+        phone: p.phone == '—' ? null : p.phone,
+        org: p.org.isEmpty ? null : p.org,
+      );
+      final dossierId = data?['dossierId']?.toString() ?? data?['id']?.toString();
       final sent = p.copyWith(
-          code: (data['code'] ?? p.code).toString(),
-          remoteId: data['id']?.toString(),
-          isNew: false);
+        remoteId: dossierId,
+        isNew: false,
+      );
       _replace(p, sent);
       await persistLocalProducer(sent, first: first, last: last);
       pending.removeWhere((x) =>
           x.label.endsWith('· ${p.name}') &&
           (x.label.startsWith('Nouvelle fiche')));
-      if (sent.code != p.code && plots.containsKey(p.code)) {
-        plots[sent.code] = plots.remove(p.code)!;
-      }
-      for (final pl in List<Plot>.of(plots[sent.code] ?? const <Plot>[])) {
-        await _pushPlot(sent, pl);
-      }
     } on ApiException catch (e) {
       debugPrint('[ERROR][SessionService._pushCreate] $e');
-      // Route absente (prod) ou réseau : garder en attente + outbox.
-      lastSyncError.value = e.code == 'NOT_FOUND'
-          ? 'Création producteur pas encore disponible sur le serveur — fiche gardée en local.'
-          : e.userMessage;
-      if (Get.isRegistered<OutboxService>()) {
-        unawaited(Get.find<OutboxService>().enqueueProducerCreate({
-          ...payload,
-          'clientCode': p.code,
-        }));
+      // Réseau / erreur métier : outbox dossier — pas de POST /producers.
+      lastSyncError.value = e.userMessage;
+      if (e.isNetwork || e.code == 'NETWORK') {
+        if (Get.isRegistered<OutboxService>()) {
+          unawaited(Get.find<OutboxService>().enqueueProducerCreate(payload));
+        }
       }
     }
   }

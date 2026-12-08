@@ -3,7 +3,7 @@ import 'package:get/get.dart';
 import 'api_client.dart';
 import 'network_service.dart';
 
-/// Appels API producteurs alignés OpenAPI prod.
+/// Appels API producteurs — création **uniquement** via `POST /dossiers` (choix A Aldrich).
 class ProducersService extends GetxService {
   ProducersService({ApiClient? client})
       : _client = client ?? Get.find<ApiClient>();
@@ -17,31 +17,83 @@ class ProducersService extends GetxService {
     return online && _client.accessToken != null;
   }
 
-  /// Crée un producteur. **Absent** de OpenAPI prod → `NOT_FOUND` attendu.
+  /// Crée un **brouillon de dossier** puis le soumet.
+  /// Pas de `POST /producers` (absent prod ; stratégie dossiers seule).
+  ///
+  /// Retourne `{ id: dossierId, dossierId, status }` — la fiche producteur
+  /// n’apparaît dans l’annuaire qu’après validation coop.
   Future<Map<String, dynamic>?> create({
     required String firstName,
     required String lastName,
     String? village,
     String? phone,
     String? cni,
+    String? org,
+    String? sex,
+    int? age,
     String status = 'recensé',
   }) async {
     if (!canReachServer) {
       throw const ApiException('NETWORK', 'Réseau indisponible');
     }
-    final body = <String, dynamic>{
+    final scoopId = await _scoopId();
+    if (scoopId == null || scoopId.isEmpty) {
+      throw const ApiException(
+        'BAD_REQUEST',
+        'Coopérative introuvable sur le profil — impossible de créer le dossier.',
+      );
+    }
+    final draft = <String, dynamic>{
       'firstName': firstName,
       'lastName': lastName,
       'status': status,
       if (village != null && village.isNotEmpty) 'village': village,
       if (phone != null && phone.isNotEmpty) 'phone': _normalizePhone(phone),
       if (cni != null && cni.trim().isNotEmpty) 'cni': cni.trim(),
+      if (org != null && org.isNotEmpty) 'organisation': org,
+      if (sex != null && sex.isNotEmpty) 'sex': sex,
+      if (age != null && age > 0) 'age': age,
+      'createdFrom': 'mobile-tech',
+      'at': DateTime.now().toIso8601String(),
     };
-    final data = await _client.post('/producers', body: body);
-    return data is Map<String, dynamic> ? data : null;
+    final created = await _client.post('/dossiers', body: {
+      'scoopId': scoopId,
+      'draft': draft,
+    });
+    final map = created is Map<String, dynamic>
+        ? created
+        : Map<String, dynamic>.from(created as Map? ?? {});
+    final dossierId = map['id']?.toString();
+    if (dossierId == null || dossierId.isEmpty) {
+      throw const ApiException(
+          'BAD_REQUEST', 'Le serveur n’a pas renvoyé l’id du dossier.');
+    }
+    try {
+      await _client.post('/dossiers/$dossierId/submit', body: {});
+    } on ApiException {
+      // Brouillon créé : la soumission pourra être relancée depuis l’écran Dossiers.
+    }
+    return {
+      'id': dossierId,
+      'dossierId': dossierId,
+      'code': map['code'],
+      'status': map['status'] ?? 'soumis',
+    };
   }
 
-  /// `PATCH /producers/{id}` — `UpdateProducerDto`.
+  Future<String?> _scoopId() async {
+    try {
+      final me = await _client.get('/me');
+      if (me is Map && me['scoopId'] != null) return me['scoopId'].toString();
+    } catch (_) {}
+    return null;
+  }
+
+  /// Joindre une pièce au dossier (remplace l’ancien upload photo create).
+  Future<void> uploadDossierDocument(String dossierId, String filePath) =>
+      _client.postFile('/dossiers/$dossierId/documents', filePath);
+
+  /// `PATCH /producers/{id}` — `UpdateProducerDto` (fiche déjà existante).
   Future<void> update(
     String producerId, {
     String? firstName,
@@ -74,11 +126,10 @@ class ProducersService extends GetxService {
         'motif': motif,
       });
 
-  /// Photo producteur : `PUT /producers/{id}/photo` (multipart).
+  /// Photo producteur : `PUT /producers/{id}/photo` (multipart) — fiche déjà liée.
   Future<void> uploadPhoto(String producerId, String filePath) =>
       _client.putFile('/producers/$producerId/photo', filePath);
 
-  /// Ancien chemin CNI — redirige vers la photo producteur (contrat prod).
   Future<void> uploadCniPhoto(String producerId, String filePath) =>
       uploadPhoto(producerId, filePath);
 
