@@ -19,6 +19,7 @@ import '../../widgets/buttons.dart';
 import '../../widgets/confirm_sheet.dart';
 import '../../widgets/floating_nav.dart';
 import '../../widgets/layout.dart';
+import 'producer_me_tabs.dart';
 
 /// Shell producteur — 5 onglets (Accueil, Parcelles, Calendrier, Alertes, Profil).
 class ProducerHomeController extends GetxController {
@@ -133,10 +134,42 @@ class ProducerHomeView extends GetView<ProducerHomeController> {
                 child: KeyedSubtree(
                   key: ValueKey(i),
                   child: switch (i) {
-                    0 => _HomeTab(bottom: bottom),
-                    1 => _PlotsTab(bottom: bottom),
-                    2 => _CalendarTab(bottom: bottom),
-                    3 => _AlertsTab(bottom: bottom),
+                    0 => c.isSeed
+                        ? _HomeTab(bottom: bottom)
+                        : ProducerMeHomeTab(bottom: bottom),
+                    1 => c.isSeed
+                        ? _PlotsTab(bottom: bottom)
+                        : _ApiMeShortcutTab(
+                            bottom: bottom,
+                            title: 'Parcelles & crédits',
+                            subtitle:
+                                'Les parcelles arrivent via la fiche liée. Consultez aussi vos crédits API.',
+                            actionLabel: 'Voir mes crédits',
+                            onAction: () =>
+                                Get.to(() => const ProducerCreditsPage()),
+                          ),
+                    2 => c.isSeed
+                        ? _CalendarTab(bottom: bottom)
+                        : _ApiMeShortcutTab(
+                            bottom: bottom,
+                            title: 'Ventes',
+                            subtitle:
+                                'Saisie et suivi (à valider / validée / refusée) via /me/sales.',
+                            actionLabel: 'Ouvrir mes ventes',
+                            onAction: () =>
+                                Get.to(() => const ProducerSalesPage()),
+                          ),
+                    3 => c.isSeed
+                        ? _AlertsTab(bottom: bottom)
+                        : _ApiMeShortcutTab(
+                            bottom: bottom,
+                            title: 'Charges',
+                            subtitle:
+                                'Enregistrez et annulez vos charges via /me/expenses.',
+                            actionLabel: 'Ouvrir mes charges',
+                            onAction: () =>
+                                Get.to(() => const ProducerExpensesPage()),
+                          ),
                     _ => _ProfileTab(bottom: bottom),
                   },
                 ),
@@ -194,6 +227,62 @@ String _initials(String name) {
   if (parts.isEmpty) return 'P';
   if (parts.length == 1) return parts.first[0].toUpperCase();
   return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+}
+
+/// Onglets shell hors seed : raccourcis vers les écrans `/me/*`.
+class _ApiMeShortcutTab extends StatelessWidget {
+  const _ApiMeShortcutTab({
+    required this.bottom,
+    required this.title,
+    required this.subtitle,
+    required this.actionLabel,
+    required this.onAction,
+  });
+
+  final double bottom;
+  final String title;
+  final String subtitle;
+  final String actionLabel;
+  final VoidCallback onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(children: [
+      DarkHeader(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 18),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: display(26, color: Colors.white)),
+          const SizedBox(height: 4),
+          Text(subtitle, style: jakarta(12.5, color: AppColors.white(.7))),
+        ]),
+      ),
+      Expanded(
+        child: ListView(
+          padding: EdgeInsets.fromLTRB(16, 16, 16, bottom),
+          children: [
+            Pressable(
+              onTap: onAction,
+              child: Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: AppColors.lime,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(children: [
+                  Expanded(
+                    child: Text(actionLabel,
+                        style: jakarta(15, weight: FontWeight.w800)),
+                  ),
+                  const Sym(Symbols.arrow_forward_rounded,
+                      color: AppColors.forest),
+                ]),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ]);
+  }
 }
 
 // ───────────────────────────── Accueil

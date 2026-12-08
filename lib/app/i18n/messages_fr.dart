@@ -33,30 +33,38 @@ const Map<String, String> messagesFr = {
   // Nouveau / déjà inscrit
   'intent.title': 'Bienvenue',
   'intent.leadTech':
-      'Activez votre compte avec le code du gestionnaire, ou reconnectez-vous.',
+      'Inscrivez-vous (validation coopérative), ou connectez-vous avec votre code.',
   'intent.leadProd':
       'Créez votre espace producteur, ou reconnectez-vous avec votre téléphone.',
   'intent.first': 'Je suis nouveau',
   'intent.returning': 'J’ai déjà un compte',
   'intent.firstTechSub':
-      'Code à 5 chiffres remis par le gestionnaire, puis votre mot de passe.',
+      'Inscription : téléphone, coopérative et code à 5 chiffres.',
   'intent.returningTechSub':
-      'Téléphone et mot de passe choisis à la première connexion.',
-  'intent.firstProdSub': 'Inscription avec votre numéro de téléphone.',
-  'intent.returningProdSub': 'Connexion avec téléphone et mot de passe.',
+      'Connexion : téléphone et code à 5 chiffres (après validation coop).',
+  'intent.firstProdSub':
+      'Inscription : téléphone, coopérative et code à 5 chiffres.',
+  'intent.returningProdSub':
+      'Connexion : téléphone et code à 5 chiffres.',
   'intent.footer': 'Vous pourrez revenir en arrière pour changer de rôle.',
 
   // Auth technicien
   'auth.tech.first': 'Première connexion',
-  'auth.tech.password': 'Connexion à votre compte',
+  'auth.tech.register': 'Inscription',
+  'auth.tech.password': 'Connexion',
   'auth.tech.email': 'Compte e-mail (test)',
   'auth.tech.reconnect': 'Reconnexion',
   'auth.tech.seed': 'Accès seed local · Fatou Sarr (PIN 1234)',
   'auth.tech.byPhone': 'Connexion par téléphone',
   'auth.tech.byEmail': 'Compte e-mail (test)',
   'auth.tech.swipeActivate': 'Glissez pour activer',
+  'auth.tech.swipeRegister': 'Glissez pour m’inscrire',
   'auth.tech.swipeLogin': 'Glissez pour vous connecter',
   'auth.tech.swipeOtp': 'Glissez pour recevoir le code',
+  'auth.tech.hintRegister':
+      'Choisissez un code à 5 chiffres. La coopérative valide avant la 1ʳᵉ connexion.',
+  'auth.tech.hintLogin':
+      'Téléphone + code à 5 chiffres (après validation de votre inscription).',
 
   // Auth producteur
   'auth.prod.title': 'Espace producteur',
@@ -69,9 +77,9 @@ const Map<String, String> messagesFr = {
   'auth.prod.login': 'Connexion',
   'auth.prod.register': 'Créer mon compte',
   'auth.prod.phone': 'Téléphone',
-  'auth.prod.password': 'Mot de passe',
+  'auth.prod.password': 'Code à 5 chiffres',
   'auth.prod.hintLogin':
-      'Téléphone et mot de passe choisis à l’inscription.',
+      'Téléphone et code à 5 chiffres choisis à l’inscription.',
 
   // Shell technicien
   'shell.home': 'Accueil',

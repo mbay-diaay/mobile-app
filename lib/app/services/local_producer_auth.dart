@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:get/get.dart';
 
 import 'api_client.dart';
@@ -13,10 +12,10 @@ import 'secure_storage.dart';
 class LocalProducerAuth extends GetxService {
   static const _kVault = 'local_producer_accounts_v1';
 
-  LocalProducerAuth({FlutterSecureStorage? storage})
+  LocalProducerAuth({AppSecureStorage? storage})
       : _secure = storage ?? appSecureStorage;
 
-  final FlutterSecureStorage _secure;
+  final AppSecureStorage _secure;
 
   Future<Map<String, Map<String, String>>> _load() async {
     try {

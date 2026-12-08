@@ -26,8 +26,8 @@ Le dépôt `mbay-diaay-producer` est conservé en proto/archive au cas où une 2
 
 | Parcours | Auth |
 |---|---|
-| **Technicien** | Téléphone + code 5 chiffres (1ʳᵉ fois) puis téléphone + mot de passe — [AUTHENTIFICATION_TECHNICIEN.md](./AUTHENTIFICATION_TECHNICIEN.md) |
-| **Producteur** | Inscription + connexion téléphone — [AUTHENTIFICATION_PRODUCTEUR.md](./AUTHENTIFICATION_PRODUCTEUR.md) (`/auth/producer/*` encore à livrer côté API) |
+| **Technicien** | Inscription (sexe + coop + code 5) → validation coop → `POST /auth/phone/sign-in` + `device` — [AUTHENTIFICATION_TECHNICIEN.md](./AUTHENTIFICATION_TECHNICIEN.md) |
+| **Producteur** | Même schéma + espace `/me/*` — [AUTHENTIFICATION_PRODUCTEUR.md](./AUTHENTIFICATION_PRODUCTEUR.md) |
 
 Swagger API : https://api.mbaydiaay.com/v1/docs
 
@@ -37,7 +37,8 @@ La base chargée pour la phase doit coller au MCD et couvrir au minimum : coopé
 
 ## Priorité immédiate (technicien)
 
-1. Auth téléphone branchée sur l’API prod (`/auth/technician/activate`, `/auth/technician/sign-in`, refresh, `/me`).  
-2. Nettoyage sécurité (PIN dans le trousseau, pas SharedPreferences).  
-3. **Drift + outbox** : `lib/app/data/local/` + `OutboxService.flush()` à la synchro (créations producteurs hors ligne).  
-4. Parcours producteur intégré dans la même app (`role_gate` + `producer_app/` ; endpoints `/auth/producer/*` encore à livrer côté API).
+1. ~~Auth téléphone API~~ (`/auth/register` + `sex`, `/auth/phone/sign-in` + `device`, refresh, `/me`).  
+2. Nettoyage sécurité (PIN dans le trousseau ; prefs macOS debug seulement).  
+3. **Drift + outbox** : créations producteurs hors ligne.  
+4. Parcours producteur `/me/*` + modules tech dossiers/prix/ops (déc. 2026).  
+5. Phase 3 : carte réelle, permissions UI `/me`, photos ops, store Review.

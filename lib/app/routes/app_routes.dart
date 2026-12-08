@@ -28,4 +28,7 @@ abstract final class Routes {
   static const correctionRequest = '/producer/correction';
   static const quickSale = '/commerce/sale';
   static const quickExpense = '/commerce/expense';
+  static const techPrices = '/tech/prices';
+  static const techOperations = '/tech/operations';
+  static const techDossiers = '/tech/dossiers';
 }

@@ -2,8 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-
 import 'secure_storage.dart';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
@@ -34,6 +32,13 @@ class ApiException implements Exception {
         'INVALID_ACTIVATION' => 'Numéro ou code invalide, ou code expiré.',
         'ACTIVATION_LOCKED' =>
           'Trop d\'essais : demandez un nouveau code à votre gestionnaire.',
+        'REGISTRATION_PENDING' ||
+        'PENDING_APPROVAL' ||
+        'ACCOUNT_PENDING' =>
+          'Votre inscription attend la validation de la coopérative.',
+        'REGISTRATION_REFUSED' ||
+        'ACCOUNT_REFUSED' =>
+          'Votre inscription a été refusée. Contactez votre coopérative.',
         'RATE_LIMITED' => 'Trop de tentatives. Patientez un instant.',
         'DEVICE_REVOKED' =>
           'Cet appareil a été révoqué. Contactez votre gestionnaire.',
@@ -43,7 +48,12 @@ class ApiException implements Exception {
         'UNAUTHENTICATED' ||
         'UNAUTHORIZED' =>
           'Session expirée. Reconnectez-vous.',
-        'FORBIDDEN' => "Vous n'avez pas accès à cette information.",
+        'FORBIDDEN' => message.isEmpty
+            ? "Vous n'avez pas accès à cette information."
+            : message,
+        'REGISTRATION_PENDING' => message.isEmpty
+            ? 'Votre inscription attend la validation de la coopérative.'
+            : message,
         'NOT_FOUND' => message.isEmpty
             ? 'Cette fonction n’est pas encore disponible sur le serveur.'
             : message,
@@ -60,7 +70,7 @@ class ApiException implements Exception {
 /// Client HTTP de l'API Mbay Diaay : en-tête `Authorization`, jetons conservés dans le
 /// stockage sécurisé de l'appareil, renouvellement automatique de la session sur 401.
 class ApiClient extends GetxService {
-  ApiClient({String? baseUrl, FlutterSecureStorage? storage})
+  ApiClient({String? baseUrl, AppSecureStorage? storage})
       : _baseUrl = baseUrl ?? ApiConfig.baseUrl,
         _storage = storage ?? appSecureStorage;
 
@@ -68,7 +78,7 @@ class ApiClient extends GetxService {
   static const _kRefresh = 'refresh_token';
 
   final String _baseUrl;
-  final FlutterSecureStorage _storage;
+  final AppSecureStorage _storage;
   String? _accessToken;
   String? _refreshToken;
   Future<bool>? _refreshing;

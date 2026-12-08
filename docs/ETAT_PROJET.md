@@ -28,12 +28,14 @@ Document de reprise + **brief direction** (copiable).
 | **API production** | **Opérationnelle** | `GET /v1/health` → ok ; 167 routes ; auth tech + lecture producteurs/parcelles OK |
 | **CI mobile** | Pipeline en place | analyze (sans infos fatales) + tests |
 
-### Ce qui bloque encore (pas du mobile)
+### Ce qui bloque encore
 
 1. **`POST /producers`** — créer une fiche depuis le terrain ne part pas encore au serveur (reste en local / file d’attente).
 2. **Écriture parcelles / cultures** — GPS et cultures restent sur le téléphone (API = lecture seule).
-3. **`/auth/producer/register` + `sign-in`** — parcours producteur = démo locale uniquement.
-4. **Store** — manque le keystore de signature Android / compte App Store + un technicien déjà activé pour la Review.
+3. **Write commerce** — ventes/charges/récoltes persistées localement ; sync API absente.
+4. **Carte mobile** — onglet remis, fond encore **mock** (pas Mapbox / GPS réel).
+5. **Store** — keystore Android / App Store + compte Review déjà **validé coop** + code 5 chiffres.
+6. **Doc publique auth** — page `authentification-mobile.html` encore sur `activate` (obsolète).
 
 ### Décision demandée à la direction
 
@@ -110,7 +112,7 @@ Cibles : iOS pods ≥ 15.0 · macOS ≥ 12.0.
 | Technicien e-mail (quand seed API OK) | `fatou.sarr@cradesc.example` / `Demonstration2026` / OTP `000000` |
 | Admin web (réf.) | `aissatou.ndiaye@cradesc.example` / `Demonstration2026` / OTP `000000` |
 | Technicien téléphone | Code 5 chiffres gestionnaire + MDP |
-| Producteur | Profil → « Aperçu espace producteur » (maquette 23) ; seed shell via « Compte seed » ; API `/auth/producer/*` absente |
+| Producteur | Inscription/connexion API + `/me/*` ; seed shell via « Compte seed » debug |
 
 API health : `GET https://api.mbaydiaay.com/v1/health`  
 Comptes : `mbay-diaay-api/docs/COMPTES_RECETTE.md` (prod : souvent `INVALID_CREDENTIALS`).
@@ -135,11 +137,12 @@ Comptes : `mbay-diaay-api/docs/COMPTES_RECETTE.md` (prod : souvent `INVALID_CRED
 
 ## 5. Pas fait / goulots
 
-1. Auth producteur **API** (Aldrich) — fallback local mobile en attendant  
-2. CRUD producers / plots / crops **sur prod** (Aldrich) — outbox + Drift OK côté mobile  
-3. Seed comptes démo prod (Aldrich)  
-4. **Store** : keystore Android + soumission AAB / iOS + compte technicien Review  
-5. ~~Sync réconciliation + LocalProducers / connectivity / dual-rôle / PR #1~~ → **fait**  
+1. ~~Auth producteur API~~ → **fait** (register + phone/sign-in + device + `/me/*`)  
+2. CRUD producers / plots / crops **sur prod** (Aldrich) — outbox + Drift OK ; dossiers API partiels  
+3. Seed comptes démo prod (Aldrich) + compte Review validé coop  
+4. **Store** : keystore Android + soumission AAB / iOS  
+5. Phase 3 polish : carte réelle, permissions UI `/me`, photos ops, lien formulaire → `/dossiers`  
+6. ~~Sync réconciliation + LocalProducers / connectivity / dual-rôle / PR #1~~ → **fait**  
 
 **Web** : Aldrich sur `main` (SIG en cours de polish).
 

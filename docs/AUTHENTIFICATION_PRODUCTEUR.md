@@ -1,37 +1,47 @@
-# Authentification producteur (même app)
+# Authentification producteur (mobile)
 
-| | |
-|---|---|
-| **App** | `mbay-diaay-mobile` — écran de rôle → parcours producteur |
-| **API cible** | `https://api.mbaydiaay.com/v1` |
-| **Principe** | Téléphone + mot de passe — **pas d’e-mail** |
+Même contrat que le technicien (déc. 2026) : **inscription** (sexe + coop + code 5 chiffres) puis **validation coop**, puis **téléphone + code 5 chiffres** avec bloc `device`.
 
-## Parcours
+Spec publique : [application-mobile](https://www.mbaydiaay.com/application-mobile).
+
+## Parcours mobile
 
 ```
-Splash
-├── Rôle mémorisé « producteur » ─► Accueil auth producteur
-├── Sinon ─► Choix de rôle (Technicien / Producteur)
-└── Producteur
-      ├── Inscription ─► POST /auth/producer/register → GET /me → Accueil producteur
-      ├── Connexion ─► POST /auth/producer/sign-in → GET /me → Accueil producteur
-      └── Déconnexion ─► logout + retour au choix de rôle
+Rôle Producteur
+├── Je suis nouveau → Inscription
+│     POST /auth/register {
+│       role: producteur, phone, password(=code5), scoopId,
+│       firstName, lastName, sex: F|H, organisationId?
+│     }
+│     → « en attente » → écran succès → Connexion
+└── J’ai déjà un compte → Connexion
+      POST /auth/phone/sign-in {
+        phone, password: code5,
+        device: { type, model, osVersion, appVersion, installationId,
+                  latitude?, longitude?, accuracyM? }
+      }
+      → jetons → GET /me (rôle producteur) → shell producteur (/me/*)
 ```
 
-## Endpoints (à livrer côté API — Aldrich / back)
+Seed debug : bouton « Accès seed · Aïssa Diop » (sans API).
 
-| Méthode | Route | Corps | Statut |
-|---|---|---|---|
-| POST | `/auth/producer/register` | `{phone, password, firstName, lastName, invitationCode?}` | **À créer** (fallback mobile `LocalProducerAuth`) |
-| POST | `/auth/producer/sign-in` | `{phone, password}` | **À créer** (même fallback local) |
-| POST | `/auth/refresh` | `{refreshToken}` | Existe |
-| GET | `/me` | — | Existe |
-| POST | `/auth/logout` | — | Existe |
+## Endpoints
 
-## Écrans
+| Méthode | Route | Notes |
+|---|---|---|
+| GET | `/public/registration/scoops` | Liste coop |
+| GET | `/public/registration/scoops/{id}/organisations` | GIE |
+| POST | `/auth/register` ou `/auth/producer/register` | Inscription (`sex` obligatoire) |
+| POST | `/auth/phone/sign-in` (alias `/auth/producer/sign-in`) | Connexion + `device` |
+| POST | `/devices/register` | Après jetons |
+| GET | `/me` | Profil |
+| GET | `/me/summary` · `/me/expenses` · `/me/sales` · `/me/credits` | Espace producteur |
 
-- `lib/app/modules/activation/role_gate.dart`
-- `lib/app/modules/producer_app/producer_welcome.dart`
-- `lib/app/modules/producer_app/producer_login.dart`
-- `lib/app/modules/producer_app/producer_register.dart`
-- `lib/app/modules/producer_app/producer_home.dart` — shell 5 onglets (Accueil, Parcelles, Calendrier, Alertes, Profil), catalogue `producer_catalog.dart`, design aligné technicien
+## Messages refus
+
+- Compte non validé coop → `FORBIDDEN` / `REGISTRATION_PENDING` (message API affiché).
+- Fiche non liée après validation → `NOT_LINKED` (404) sur `/me/*` → écran « en attente de liaison ».
+
+## Hors scope mobile (web coop)
+
+- Valider / refuser : `POST /scoops/{id}/registrations/{userId}/approve|refuse`

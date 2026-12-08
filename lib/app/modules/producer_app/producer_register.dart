@@ -1,14 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
+import '../../core/phone_sn.dart';
 import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
-import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
@@ -17,28 +20,66 @@ class ProducerRegisterController extends GetxController {
   final phone = TextEditingController();
   final first = TextEditingController();
   final last = TextEditingController();
-  final password = TextEditingController();
+  final code = TextEditingController();
   final confirm = TextEditingController();
-  final invite = TextEditingController();
   final hidden = true.obs;
   final busy = false.obs;
   final error = RxnString();
   final shake = 0.obs;
   final rev = 0.obs;
+  final doneMessage = RxnString();
 
-  final _phoneRe = RegExp(r'^\+?[\d\s.-]{9,20}$');
-  bool _strong(String v) =>
-      v.length >= 8 &&
-      RegExp(r'[A-Za-z]').hasMatch(v) &&
-      RegExp(r'\d').hasMatch(v);
+  final scoops = <PublicScoop>[].obs;
+  final organisations = <PublicOrganisation>[].obs;
+  final scoopId = ''.obs;
+  final organisationId = ''.obs;
+  final loadingScoops = false.obs;
+  final sex = ''.obs;
+
+  final _codeRe = RegExp(r'^\d{5}$');
+
+  @override
+  void onInit() {
+    super.onInit();
+    unawaited(_loadScoops());
+  }
+
+  Future<void> _loadScoops() async {
+    loadingScoops.value = true;
+    try {
+      scoops.assignAll(await Get.find<AuthService>().listPublicScoops());
+      if (scoops.isNotEmpty) {
+        scoopId.value = scoops.first.id;
+        await _loadOrgs();
+      }
+    } on ApiException catch (e) {
+      error.value = e.userMessage;
+    } finally {
+      loadingScoops.value = false;
+    }
+  }
+
+  Future<void> _loadOrgs() async {
+    final id = scoopId.value;
+    if (id.isEmpty) return;
+    try {
+      organisations
+          .assignAll(await Get.find<AuthService>().listPublicOrganisations(id));
+      organisationId.value = '';
+    } catch (_) {
+      organisations.clear();
+    }
+  }
 
   bool get valid {
     rev.value;
-    return _phoneRe.hasMatch(phone.text.trim()) &&
+    return PhoneSn.isValid(phone.text) &&
         first.text.trim().isNotEmpty &&
         last.text.trim().isNotEmpty &&
-        _strong(password.text) &&
-        confirm.text == password.text;
+        (sex.value == 'F' || sex.value == 'H') &&
+        _codeRe.hasMatch(code.text) &&
+        confirm.text == code.text &&
+        scoopId.value.isNotEmpty;
   }
 
   void touch() {
@@ -46,42 +87,49 @@ class ProducerRegisterController extends GetxController {
     error.value = null;
   }
 
+  void onPhoneChanged(String v) {
+    final formatted = PhoneSn.format(v);
+    if (formatted != phone.text) {
+      phone.value = TextEditingValue(
+        text: formatted,
+        selection: TextSelection.collapsed(offset: formatted.length),
+      );
+    }
+    touch();
+  }
+
+  Future<void> chooseScoop(String? id) async {
+    scoopId.value = id ?? '';
+    await _loadOrgs();
+    touch();
+  }
+
   Future<void> submit() async {
-    if (!valid || busy.value) return;
+    if (!valid || busy.value) {
+      if (!PhoneSn.isValid(phone.text)) {
+        error.value = 'Numéro sénégalais invalide (ex. 77 123 45 67).';
+      } else if (!_codeRe.hasMatch(code.text) || confirm.text != code.text) {
+        error.value = 'Code à 5 chiffres, confirmé à l’identique.';
+      } else {
+        error.value = 'Complétez tous les champs obligatoires.';
+      }
+      shake.value++;
+      return;
+    }
     busy.value = true;
     error.value = null;
     try {
-      final auth = Get.find<AuthService>();
-      final user = await auth.registerProducer(
+      final pending = await Get.find<AuthService>().registerProducer(
         phone: phone.text,
-        password: password.text,
+        code: code.text,
         firstName: first.text,
         lastName: last.text,
-        invitationCode: invite.text,
+        scoopId: scoopId.value,
+        organisationId:
+            organisationId.value.isEmpty ? null : organisationId.value,
+        sex: sex.value,
       );
-      AuthUser me = user;
-      final api = Get.find<ApiClient>();
-      if (!api.isLocalSession) {
-        try {
-          me = await auth.me();
-        } on ApiException {
-          await auth.logout();
-          error.value = 'Impossible de vérifier le compte. Réessayez.';
-          shake.value++;
-          return;
-        }
-      }
-      if (me.role != AuthUser.producerRole) {
-        await auth.logout();
-        error.value = 'Ce compte n’est pas un compte producteur.';
-        shake.value++;
-        return;
-      }
-      final session = Get.find<SessionService>();
-      await session.setAppRole(AppRole.producer);
-      final resolved = me.name.isEmpty ? user : me;
-      await session.saveProducerUser(resolved);
-      Get.offAllNamed(Routes.producerHome, arguments: resolved);
+      doneMessage.value = pending.message;
     } on ApiException catch (e) {
       error.value = e.userMessage;
       shake.value++;
@@ -95,9 +143,8 @@ class ProducerRegisterController extends GetxController {
     phone.dispose();
     first.dispose();
     last.dispose();
-    password.dispose();
+    code.dispose();
     confirm.dispose();
-    invite.dispose();
     super.onClose();
   }
 }
@@ -146,7 +193,36 @@ class ProducerRegisterView extends GetView<ProducerRegisterController> {
           Expanded(
             child: RisingSheet(
               child: FillScroll(
-                child: Obx(() => Column(
+                child: Obx(() {
+                  if (c.doneMessage.value != null) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                              color: AppColors.sage,
+                              borderRadius: BorderRadius.circular(18)),
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('Demande envoyée',
+                                    style: jakarta(18,
+                                        weight: FontWeight.w800)),
+                                const SizedBox(height: 8),
+                                Text(c.doneMessage.value!,
+                                    style: jakarta(14, height: 1.4)),
+                              ]),
+                        ),
+                        const Spacer(),
+                        SwipeCta(
+                          label: 'Glissez pour vous connecter',
+                          onConfirm: () => Get.offNamed(Routes.producerLogin),
+                        ),
+                      ],
+                    );
+                  }
+                  return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         _label('TÉLÉPHONE *'),
@@ -158,7 +234,7 @@ class ProducerRegisterView extends GetView<ProducerRegisterController> {
                             '77 123 45 67',
                             Symbols.call_rounded,
                             keyboard: TextInputType.phone,
-                            onChanged: (_) => c.touch(),
+                            onChanged: c.onPhoneChanged,
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -186,13 +262,102 @@ class ProducerRegisterView extends GetView<ProducerRegisterController> {
                           )),
                         ]),
                         const SizedBox(height: 12),
-                        _label('MOT DE PASSE *'),
+                        _label('SEXE *'),
+                        const SizedBox(height: 8),
+                        Row(children: [
+                          for (final (label, value) in [
+                            ('Femme', 'F'),
+                            ('Homme', 'H'),
+                          ]) ...[
+                            if (value == 'H') const SizedBox(width: 10),
+                            Expanded(
+                              child: GestureDetector(
+                                onTap: () {
+                                  c.sex.value = value;
+                                  c.touch();
+                                },
+                                child: AnimatedContainer(
+                                  duration: Motion.fast,
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 14),
+                                  decoration: BoxDecoration(
+                                    color: c.sex.value == value
+                                        ? AppColors.forest
+                                        : Colors.white,
+                                    borderRadius: BorderRadius.circular(16),
+                                    border: Border.all(
+                                        color: AppColors.forest, width: 1.5),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(label,
+                                      style: jakarta(14,
+                                          weight: FontWeight.w700,
+                                          color: c.sex.value == value
+                                              ? Colors.white
+                                              : AppColors.forest)),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ]),
+                        const SizedBox(height: 12),
+                        _label('COOPÉRATIVE *'),
+                        const SizedBox(height: 8),
+                        if (c.loadingScoops.value)
+                          const Center(
+                              child: CircularProgressIndicator(
+                                  color: AppColors.forest))
+                        else if (c.scoops.isEmpty)
+                          Text('Aucune coopérative ouverte.',
+                              style: jakarta(13, color: AppColors.coral))
+                        else
+                          DropdownButtonFormField<String>(
+                            value: c.scoopId.value.isEmpty
+                                ? null
+                                : c.scoopId.value,
+                            decoration: _dec(),
+                            items: [
+                              for (final s in c.scoops)
+                                DropdownMenuItem(
+                                    value: s.id, child: Text(s.name)),
+                            ],
+                            onChanged: c.chooseScoop,
+                          ),
+                        if (c.organisations.length > 1) ...[
+                          const SizedBox(height: 12),
+                          _label('GIE (FACULTATIF)'),
+                          const SizedBox(height: 8),
+                          DropdownButtonFormField<String>(
+                            value: c.organisationId.value.isEmpty
+                                ? null
+                                : c.organisationId.value,
+                            decoration: _dec(),
+                            items: [
+                              const DropdownMenuItem(
+                                  value: '', child: Text('Aucun')),
+                              for (final o in c.organisations)
+                                DropdownMenuItem(
+                                    value: o.id, child: Text(o.name)),
+                            ],
+                            onChanged: (v) {
+                              c.organisationId.value = v ?? '';
+                              c.touch();
+                            },
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                        _label('CODE À 5 CHIFFRES *'),
                         const SizedBox(height: 8),
                         _field(
-                          c.password,
-                          '8 car. · lettre + chiffre',
-                          Symbols.lock_rounded,
+                          c.code,
+                          '48291',
+                          Symbols.pin_rounded,
                           obscure: c.hidden.value,
+                          keyboard: TextInputType.number,
+                          formatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                            LengthLimitingTextInputFormatter(5),
+                          ],
                           onChanged: (_) => c.touch(),
                           trailing: GestureDetector(
                             onTap: c.hidden.toggle,
@@ -205,34 +370,36 @@ class ProducerRegisterView extends GetView<ProducerRegisterController> {
                           ),
                         ),
                         const SizedBox(height: 12),
-                        _label('CONFIRMER *'),
+                        _label('CONFIRMER LE CODE *'),
                         const SizedBox(height: 8),
-                        _field(c.confirm, 'Retapez le mot de passe',
+                        _field(c.confirm, 'Retapez le code',
                             Symbols.lock_rounded,
-                            obscure: true, onChanged: (_) => c.touch()),
-                        const SizedBox(height: 12),
-                        _label('CODE INVITATION SCOOP'),
-                        const SizedBox(height: 8),
-                        _field(c.invite, 'Facultatif', Symbols.vpn_key_rounded,
+                            obscure: true,
+                            keyboard: TextInputType.number,
+                            formatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                              LengthLimitingTextInputFormatter(5),
+                            ],
                             onChanged: (_) => c.touch()),
                         const SizedBox(height: 14),
                         _Banner(
                           message: c.error.value,
                           hint:
-                              'Téléphone + mot de passe. Le code d’invitation SCOOP est facultatif.',
+                              'Après inscription, la coopérative valide votre demande avant la première connexion.',
                         ),
                         const Spacer(),
                         FadeSlideIn(
                           delay: Motion.stagger(3),
                           child: SwipeCta(
-                            label: 'Glissez pour créer mon compte',
-                            busyLabel: 'Création…',
+                            label: 'Glissez pour m’inscrire',
+                            busyLabel: 'Envoi…',
                             onConfirm:
                                 c.valid && !c.busy.value ? c.submit : null,
                           ),
                         ),
                       ],
-                    )),
+                    );
+                }),
               ),
             ),
           ),
@@ -245,45 +412,53 @@ class ProducerRegisterView extends GetView<ProducerRegisterController> {
       style: jakarta(11,
           weight: FontWeight.w700, color: AppColors.muted, tracking: 0.08));
 
+  InputDecoration _dec() => InputDecoration(
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16),
+            borderSide: BorderSide.none),
+      );
+
   Widget _field(
     TextEditingController ctl,
     String? hint,
     IconData icon, {
-    TextInputType? keyboard,
     bool obscure = false,
-    Widget? trailing,
+    TextInputType? keyboard,
+    List<TextInputFormatter>? formatters,
     ValueChanged<String>? onChanged,
-  }) {
-    return Container(
-      height: 56,
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.sage),
-      ),
-      child: Row(children: [
-        Sym(icon, size: 22, color: AppColors.forest),
-        const SizedBox(width: 10),
-        Expanded(
-          child: TextField(
-            controller: ctl,
-            keyboardType: keyboard,
-            obscureText: obscure,
-            onChanged: onChanged,
-            style: jakarta(15, weight: FontWeight.w600),
-            decoration: InputDecoration(
-              hintText: hint,
-              hintStyle: jakarta(14, color: AppColors.muted),
-              border: InputBorder.none,
-              isDense: true,
+    Widget? trailing,
+  }) =>
+      Container(
+        height: 56,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.forest, width: 1.5),
+        ),
+        child: Row(children: [
+          Sym(icon, size: 20, color: AppColors.forest),
+          const SizedBox(width: 10),
+          Expanded(
+            child: TextField(
+              controller: ctl,
+              obscureText: obscure,
+              keyboardType: keyboard,
+              inputFormatters: formatters,
+              onChanged: onChanged,
+              style: jakarta(15, weight: FontWeight.w700),
+              decoration: InputDecoration(
+                border: InputBorder.none,
+                hintText: hint,
+                hintStyle: jakarta(14, color: AppColors.muted),
+              ),
             ),
           ),
-        ),
-        if (trailing != null) trailing,
-      ]),
-    );
-  }
+          if (trailing != null) trailing,
+        ]),
+      );
 }
 
 class _Banner extends StatelessWidget {
@@ -294,24 +469,15 @@ class _Banner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bad = message != null;
-    return AnimatedContainer(
-      duration: Motion.medium,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+    return Container(
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
           color: bad ? AppColors.redSoft : AppColors.sage,
-          borderRadius: BorderRadius.circular(16)),
-      child: Row(children: [
-        Sym(bad ? Symbols.error_rounded : Symbols.info_rounded,
-            size: 20, color: bad ? AppColors.redInk : AppColors.forest),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(bad ? message! : hint,
-              style: jakarta(12,
-                  weight: FontWeight.w600,
-                  color: bad ? AppColors.redInk : AppColors.forest,
-                  height: 1.35)),
-        ),
-      ]),
+          borderRadius: BorderRadius.circular(14)),
+      child: Text(message ?? hint,
+          style: jakarta(12,
+              color: bad ? AppColors.redInk : AppColors.inkSoft,
+              weight: bad ? FontWeight.w700 : FontWeight.w500)),
     );
   }
 }

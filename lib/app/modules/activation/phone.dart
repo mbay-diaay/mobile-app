@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -6,6 +9,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
+import '../../core/phone_sn.dart';
 import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
@@ -13,52 +17,49 @@ import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
-import "package:flutter/foundation.dart";
 
-/// 01 · Activation · connexion du technicien.
-/// - `first` : première connexion = téléphone + code à 5 chiffres + mot de passe à choisir.
-/// - `password` : téléphone + mot de passe (aucun code par e-mail).
-/// - `email` : ancien parcours de test (e-mail + mot de passe, puis code à l'étape 02).
+/// - `first` : inscription (téléphone + code 5 chiffres + coopérative).
+/// - `password` : connexion (téléphone + code 5 chiffres).
+/// - `email` : parcours test e-mail + OTP.
 enum LoginMode { first, password, email }
 
-/// Formes acceptées par l'API (mêmes règles côté serveur).
-final _phoneRe = RegExp(r'^\+?[\d\s.-]{9,20}$');
 final _codeRe = RegExp(r'^\d{5}$');
-
-/// Forme d'adresse simple ; `GetUtils.isEmail` refuse les domaines de plus de 5 lettres (« .example »).
-final _emailRe = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]{2,}$');
-
-/// Mot de passe : 8 caractères au moins, une lettre et un chiffre.
-bool _isStrongPassword(String value) =>
-    value.length >= 8 &&
-    RegExp(r'[A-Za-z]').hasMatch(value) &&
-    RegExp(r'\d').hasMatch(value);
 
 class PhoneController extends GetxController {
   final mode = LoginMode.first.obs;
-
-  /// Session expirée : reconnexion par mot de passe, les données du téléphone sont gardées.
   bool reconnect = false;
+  bool modeLocked = false;
 
   final phone = TextEditingController();
   final code = TextEditingController();
-  final password = TextEditingController();
   final confirm = TextEditingController();
+  final first = TextEditingController();
+  final last = TextEditingController();
   final email = TextEditingController();
+  final password = TextEditingController();
+
   final phoneFocus = FocusNode();
   final codeFocus = FocusNode();
-  final passFocus = FocusNode();
   final confirmFocus = FocusNode();
+  final firstFocus = FocusNode();
+  final lastFocus = FocusNode();
   final emailFocus = FocusNode();
-  final hidden = true.obs;
+  final passFocus = FocusNode();
 
-  /// Incrémenté à chaque frappe pour recalculer [valid].
+  final hidden = true.obs;
   final revision = 0.obs;
   final error = RxnString();
   final shake = 0.obs;
+  final busy = false.obs;
+  final pendingMessage = RxnString();
 
-  /// Mode imposé par l’écran « nouveau / déjà inscrit » (pas de bascule UI).
-  bool modeLocked = false;
+  final scoops = <PublicScoop>[].obs;
+  final organisations = <PublicOrganisation>[].obs;
+  final scoopId = ''.obs;
+  final organisationId = ''.obs;
+  final loadingScoops = false.obs;
+  /// `F` | `H` — obligatoire à l’inscription (spec application-mobile).
+  final sex = ''.obs;
 
   @override
   void onInit() {
@@ -77,29 +78,78 @@ class PhoneController extends GetxController {
         modeLocked = true;
       }
     }
+    ever(mode, (m) {
+      if (m == LoginMode.first) unawaited(_loadScoops());
+    });
+    if (mode.value == LoginMode.first) unawaited(_loadScoops());
+  }
+
+  Future<void> _loadScoops() async {
+    if (loadingScoops.value) return;
+    loadingScoops.value = true;
+    try {
+      scoops.assignAll(await Get.find<AuthService>().listPublicScoops());
+      if (scoops.isNotEmpty && scoopId.value.isEmpty) {
+        scoopId.value = scoops.first.id;
+        await _loadOrgs();
+      }
+    } on ApiException catch (e) {
+      error.value = e.userMessage;
+    } catch (e) {
+      debugPrint('[ERROR][Phone._loadScoops] $e');
+      error.value = 'Impossible de charger les coopératives.';
+    } finally {
+      loadingScoops.value = false;
+    }
+  }
+
+  Future<void> _loadOrgs() async {
+    final id = scoopId.value;
+    if (id.isEmpty) {
+      organisations.clear();
+      organisationId.value = '';
+      return;
+    }
+    try {
+      organisations
+          .assignAll(await Get.find<AuthService>().listPublicOrganisations(id));
+      organisationId.value = '';
+    } catch (e) {
+      debugPrint('[ERROR][Phone._loadOrgs] $e');
+      organisations.clear();
+    }
+  }
+
+  Future<void> chooseScoop(String? id) async {
+    scoopId.value = id ?? '';
+    await _loadOrgs();
+    revision.value++;
   }
 
   bool get valid {
     revision.value;
     switch (mode.value) {
       case LoginMode.first:
-        return _phoneRe.hasMatch(phone.text.trim()) &&
+        return PhoneSn.isValid(phone.text) &&
             _codeRe.hasMatch(code.text) &&
-            _isStrongPassword(password.text) &&
-            confirm.text == password.text;
+            confirm.text == code.text &&
+            first.text.trim().isNotEmpty &&
+            last.text.trim().isNotEmpty &&
+            (sex.value == 'F' || sex.value == 'H') &&
+            scoopId.value.isNotEmpty;
       case LoginMode.password:
-        return _phoneRe.hasMatch(phone.text.trim()) && password.text.length >= 8;
+        return PhoneSn.isValid(phone.text) && _codeRe.hasMatch(code.text);
       case LoginMode.email:
-        return _emailRe.hasMatch(email.text.trim()) && password.text.length >= 8;
+        return email.text.contains('@') && password.text.length >= 8;
     }
   }
 
   void setMode(LoginMode next) {
     if (mode.value == next) return;
     mode.value = next;
-    // Changer de mode = nouvelle tentative, plus un état « reconnexion ».
     reconnect = false;
     error.value = null;
+    pendingMessage.value = null;
     revision.value++;
   }
 
@@ -108,8 +158,27 @@ class PhoneController extends GetxController {
     error.value = null;
   }
 
+  void onPhoneChanged(String v) {
+    final formatted = PhoneSn.format(v);
+    if (formatted != phone.text) {
+      phone.value = TextEditingValue(
+        text: formatted,
+        selection: TextSelection.collapsed(offset: formatted.length),
+      );
+    }
+    onChanged();
+  }
+
   void _unfocusAll() {
-    for (final node in [phoneFocus, codeFocus, passFocus, confirmFocus, emailFocus]) {
+    for (final node in [
+      phoneFocus,
+      codeFocus,
+      confirmFocus,
+      firstFocus,
+      lastFocus,
+      emailFocus,
+      passFocus
+    ]) {
       node.unfocus();
     }
   }
@@ -119,7 +188,6 @@ class PhoneController extends GetxController {
     shake.value++;
   }
 
-  /// Accès seed local (sans API) pour explorer l’app tant que la prod refuse les comptes démo.
   Future<void> enterLocalSeed() async {
     _unfocusAll();
     final session = Get.find<SessionService>();
@@ -145,25 +213,31 @@ class PhoneController extends GetxController {
   }
 
   Future<void> submit() async {
+    if (busy.value) return;
     if (!valid) {
-      revision.value;
       if (mode.value == LoginMode.first) {
-        if (!_phoneRe.hasMatch(phone.text.trim())) {
-          _fail('Indiquez un numéro de téléphone valide.');
+        if (!PhoneSn.isValid(phone.text)) {
+          _fail('Numéro sénégalais invalide (ex. 77 123 45 67).');
         } else if (!_codeRe.hasMatch(code.text)) {
-          _fail('Le code d’activation doit contenir 5 chiffres.');
-        } else if (!_isStrongPassword(password.text)) {
-          _fail(
-              'Mot de passe : 8 caractères min., au moins une lettre et un chiffre (ex. Darlyn355).');
-        } else if (confirm.text != password.text) {
-          _fail('Les deux mots de passe ne correspondent pas.');
+          _fail('Le code doit contenir exactement 5 chiffres.');
+        } else if (confirm.text != code.text) {
+          _fail('Les deux codes ne correspondent pas.');
+        } else if (first.text.trim().isEmpty || last.text.trim().isEmpty) {
+          _fail('Indiquez votre prénom et votre nom.');
+        } else if (sex.value != 'F' && sex.value != 'H') {
+          _fail('Indiquez votre sexe.');
+        } else if (scoopId.value.isEmpty) {
+          _fail('Choisissez votre coopérative.');
         }
+      } else if (mode.value == LoginMode.password) {
+        _fail('Téléphone sénégalais et code à 5 chiffres requis.');
       } else {
-        _fail('Complétez le téléphone et le mot de passe.');
+        _fail('Complétez l’e-mail et le mot de passe.');
       }
       return;
     }
     _unfocusAll();
+    busy.value = true;
     final auth = Get.find<AuthService>();
     try {
       if (mode.value == LoginMode.email) {
@@ -172,24 +246,43 @@ class PhoneController extends GetxController {
         Get.toNamed(Routes.smsCode, arguments: challenge);
         return;
       }
-      final user = mode.value == LoginMode.first
-          ? await auth.activateTechnician(
-              phone: phone.text, code: code.text, password: password.text)
-          : await auth.signInTechnician(
-              phone: phone.text, password: password.text);
+      if (mode.value == LoginMode.first) {
+        final pending = await auth.registerAccount(
+          role: AuthUser.technicianRole,
+          firstName: first.text,
+          lastName: last.text,
+          phone: phone.text,
+          code: code.text,
+          scoopId: scoopId.value,
+          organisationId:
+              organisationId.value.isEmpty ? null : organisationId.value,
+          sex: sex.value,
+        );
+        pendingMessage.value = pending.message;
+        error.value = null;
+        mode.value = LoginMode.password;
+        confirm.clear();
+        code.clear();
+        revision.value++;
+        return;
+      }
+      final user =
+          await auth.signInTechnician(phone: phone.text, code: code.text);
       await _finish(auth, user);
     } on ApiException catch (e) {
-      debugPrint("[ERROR][Phone.submit] ${e}");
+      debugPrint('[ERROR][Phone.submit] $e');
       _fail(e.userMessage);
+    } finally {
+      busy.value = false;
     }
   }
 
-  /// Suite d'une connexion réussie : profil, contrôle du rôle, puis PIN ou retour à l'accueil.
   Future<void> _finish(AuthService auth, AuthUser fromLogin) async {
     final me = await auth.me();
     if (me.role != AuthUser.technicianRole) {
       await Get.find<ApiClient>().clearTokens();
-      _fail('Ce parcours est réservé aux techniciens. Choisissez « Producteur » au démarrage.');
+      _fail(
+          'Ce parcours est réservé aux techniciens. Choisissez « Producteur » au démarrage.');
       return;
     }
     final session = Get.find<SessionService>();
@@ -200,14 +293,13 @@ class PhoneController extends GetxController {
         Get.offAllNamed(Routes.shell);
         return;
       }
-      // Autre technicien : on ferme sa session et on vide le téléphone avant tout nouvel accès.
       await auth.logout();
       await session.revoke();
       reconnect = false;
-      password.clear();
+      code.clear();
       revision.value++;
       _fail(
-          "Ce téléphone était utilisé par un autre compte : il a été réinitialisé. Reconnectez-vous.");
+          'Ce téléphone était utilisé par un autre compte : il a été réinitialisé. Reconnectez-vous.');
       return;
     }
     session.signIn(TestAccount.fromUser(me, scoop: me.scoopName ?? ''),
@@ -219,14 +311,18 @@ class PhoneController extends GetxController {
   void onClose() {
     phone.dispose();
     code.dispose();
-    password.dispose();
     confirm.dispose();
+    first.dispose();
+    last.dispose();
     email.dispose();
+    password.dispose();
     phoneFocus.dispose();
     codeFocus.dispose();
-    passFocus.dispose();
     confirmFocus.dispose();
+    firstFocus.dispose();
+    lastFocus.dispose();
     emailFocus.dispose();
+    passFocus.dispose();
     super.onClose();
   }
 }
@@ -235,19 +331,17 @@ class PhoneView extends GetView<PhoneController> {
   const PhoneView({super.key});
 
   String _title(LoginMode mode) {
-    if (controller.reconnect) return 'Reconnexion';
+    if (controller.reconnect) return 'auth.tech.reconnect'.tr;
     return switch (mode) {
-      LoginMode.first => 'Première connexion',
-      LoginMode.password => 'Connexion à votre compte',
-      LoginMode.email => 'Compte e-mail (test)',
+      LoginMode.first => 'auth.tech.register'.tr,
+      LoginMode.password => 'auth.tech.password'.tr,
+      LoginMode.email => 'auth.tech.email'.tr,
     };
   }
 
   String _hint(LoginMode mode) => switch (mode) {
-        LoginMode.first =>
-          'Code gestionnaire (une fois). Mot de passe : 8 car. min., une lettre et un chiffre.',
-        LoginMode.password =>
-          'Utilisez le mot de passe choisi à votre première connexion.',
+        LoginMode.first => 'auth.tech.hintRegister'.tr,
+        LoginMode.password => 'auth.tech.hintLogin'.tr,
         LoginMode.email => 'Un code de vérification arrive par e-mail.',
       };
 
@@ -317,130 +411,292 @@ class PhoneView extends GetView<PhoneController> {
               child: FillScroll(
                 child: Obx(() {
                   final mode = controller.mode.value;
+                  final c = controller;
                   return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (!controller.modeLocked &&
-                            !controller.reconnect &&
+                        if (!c.modeLocked &&
+                            !c.reconnect &&
                             mode != LoginMode.email) ...[
-                          _ModeSwitch(controller: controller),
+                          _ModeSwitch(controller: c),
                           const SizedBox(height: 18),
+                        ],
+                        if (c.pendingMessage.value != null) ...[
+                          _Banner(
+                              message: null,
+                              hint: c.pendingMessage.value!,
+                              success: true),
+                          const SizedBox(height: 14),
                         ],
                         if (mode == LoginMode.email) ...[
                           const _FieldLabel('E-MAIL'),
                           const SizedBox(height: 10),
                           Shake(
-                              trigger: controller.shake.value,
+                              trigger: c.shake.value,
                               child: _Field(
-                                controller: controller.email,
-                                focus: controller.emailFocus,
+                                controller: c.email,
+                                focus: c.emailFocus,
                                 hint: 'prenom.nom@cradesc.example',
                                 icon: Symbols.alternate_email_rounded,
                                 keyboard: TextInputType.emailAddress,
-                                onChanged: controller.onChanged,
-                                onSubmitted: controller.passFocus.requestFocus,
+                                onChanged: c.onChanged,
+                                onSubmitted: c.passFocus.requestFocus,
                               )),
+                          const SizedBox(height: 16),
+                          const _FieldLabel('MOT DE PASSE'),
+                          const SizedBox(height: 10),
+                          _Field(
+                            controller: c.password,
+                            focus: c.passFocus,
+                            hint: 'Mot de passe',
+                            icon: Symbols.lock_rounded,
+                            obscure: c.hidden.value,
+                            onChanged: c.onChanged,
+                            onSubmitted: c.submit,
+                            trailing: GestureDetector(
+                              onTap: c.hidden.toggle,
+                              child: Sym(
+                                  c.hidden.value
+                                      ? Symbols.visibility_rounded
+                                      : Symbols.visibility_off_rounded,
+                                  size: 22,
+                                  color: AppColors.muted),
+                            ),
+                          ),
                         ] else ...[
+                          if (mode == LoginMode.first) ...[
+                            Row(children: [
+                              Expanded(
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      const _FieldLabel('PRÉNOM'),
+                                      const SizedBox(height: 10),
+                                      _Field(
+                                        controller: c.first,
+                                        focus: c.firstFocus,
+                                        hint: 'Seydou',
+                                        icon: Symbols.badge_rounded,
+                                        onChanged: c.onChanged,
+                                        onSubmitted:
+                                            c.lastFocus.requestFocus,
+                                      ),
+                                    ]),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      const _FieldLabel('NOM'),
+                                      const SizedBox(height: 10),
+                                      _Field(
+                                        controller: c.last,
+                                        focus: c.lastFocus,
+                                        hint: 'Diop',
+                                        icon: Symbols.badge_rounded,
+                                        onChanged: c.onChanged,
+                                        onSubmitted:
+                                            c.phoneFocus.requestFocus,
+                                      ),
+                                    ]),
+                              ),
+                            ]),
+                            const SizedBox(height: 16),
+                            const _FieldLabel('SEXE'),
+                            const SizedBox(height: 10),
+                            Row(children: [
+                              for (final (label, value) in [
+                                ('Femme', 'F'),
+                                ('Homme', 'H'),
+                              ]) ...[
+                                if (value == 'H') const SizedBox(width: 10),
+                                Expanded(
+                                  child: GestureDetector(
+                                    onTap: () {
+                                      c.sex.value = value;
+                                      c.onChanged();
+                                    },
+                                    child: AnimatedContainer(
+                                      duration: Motion.fast,
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 14),
+                                      decoration: BoxDecoration(
+                                        color: c.sex.value == value
+                                            ? AppColors.forest
+                                            : Colors.white,
+                                        borderRadius: BorderRadius.circular(16),
+                                        border: Border.all(
+                                            color: AppColors.forest, width: 2),
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: Text(label,
+                                          style: jakarta(14,
+                                              weight: FontWeight.w700,
+                                              color: c.sex.value == value
+                                                  ? Colors.white
+                                                  : AppColors.forest)),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ]),
+                            const SizedBox(height: 16),
+                          ],
                           const _FieldLabel('TÉLÉPHONE'),
                           const SizedBox(height: 10),
                           Shake(
-                              trigger: controller.shake.value,
+                              trigger: c.shake.value,
                               child: _Field(
-                                controller: controller.phone,
-                                focus: controller.phoneFocus,
+                                controller: c.phone,
+                                focus: c.phoneFocus,
                                 hint: '77 123 45 67',
                                 icon: Symbols.call_rounded,
                                 keyboard: TextInputType.phone,
-                                onChanged: controller.onChanged,
-                                onSubmitted: () => (mode == LoginMode.first
-                                        ? controller.codeFocus
-                                        : controller.passFocus)
-                                    .requestFocus(),
+                                onChanged: () {},
+                                onText: c.onPhoneChanged,
+                                onSubmitted: c.codeFocus.requestFocus,
                               )),
-                        ],
-                        if (mode == LoginMode.first) ...[
+                          if (mode == LoginMode.first) ...[
+                            const SizedBox(height: 16),
+                            const _FieldLabel('COOPÉRATIVE'),
+                            const SizedBox(height: 10),
+                            if (c.loadingScoops.value)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 12),
+                                child: Center(
+                                    child: CircularProgressIndicator(
+                                        color: AppColors.forest)),
+                              )
+                            else if (c.scoops.isEmpty)
+                              Text('Aucune coopérative ouverte à l’inscription.',
+                                  style: jakarta(13, color: AppColors.coral))
+                            else
+                              DropdownButtonFormField<String>(
+                                value: c.scoopId.value.isEmpty
+                                    ? null
+                                    : c.scoopId.value,
+                                decoration: _dropdownDec(),
+                                items: [
+                                  for (final s in c.scoops)
+                                    DropdownMenuItem(
+                                        value: s.id, child: Text(s.name)),
+                                ],
+                                onChanged: c.chooseScoop,
+                              ),
+                            if (c.organisations.length > 1) ...[
+                              const SizedBox(height: 16),
+                              const _FieldLabel('GIE (FACULTATIF)'),
+                              const SizedBox(height: 10),
+                              DropdownButtonFormField<String>(
+                                value: c.organisationId.value.isEmpty
+                                    ? null
+                                    : c.organisationId.value,
+                                decoration: _dropdownDec(),
+                                items: [
+                                  const DropdownMenuItem(
+                                      value: '', child: Text('Aucun')),
+                                  for (final o in c.organisations)
+                                    DropdownMenuItem(
+                                        value: o.id, child: Text(o.name)),
+                                ],
+                                onChanged: (v) {
+                                  c.organisationId.value = v ?? '';
+                                  c.onChanged();
+                                },
+                              ),
+                            ],
+                          ],
                           const SizedBox(height: 16),
-                          const _FieldLabel('CODE À 5 CHIFFRES'),
+                          _FieldLabel(mode == LoginMode.first
+                              ? 'CODE À 5 CHIFFRES'
+                              : 'CODE DE CONNEXION'),
                           const SizedBox(height: 10),
                           _Field(
-                            controller: controller.code,
-                            focus: controller.codeFocus,
-                            hint: '12345',
+                            controller: c.code,
+                            focus: c.codeFocus,
+                            hint: '48291',
                             icon: Symbols.pin_rounded,
                             keyboard: TextInputType.number,
+                            obscure: c.hidden.value,
                             formatters: [
                               FilteringTextInputFormatter.digitsOnly,
                               LengthLimitingTextInputFormatter(5),
                             ],
-                            onChanged: controller.onChanged,
-                            onSubmitted: controller.passFocus.requestFocus,
+                            onChanged: c.onChanged,
+                            onSubmitted: mode == LoginMode.first
+                                ? c.confirmFocus.requestFocus
+                                : c.submit,
+                            trailing: GestureDetector(
+                              onTap: c.hidden.toggle,
+                              child: Sym(
+                                  c.hidden.value
+                                      ? Symbols.visibility_rounded
+                                      : Symbols.visibility_off_rounded,
+                                  size: 22,
+                                  color: AppColors.muted),
+                            ),
                           ),
-                        ],
-                        const SizedBox(height: 16),
-                        _FieldLabel(mode == LoginMode.first
-                            ? 'NOUVEAU MOT DE PASSE'
-                            : 'MOT DE PASSE'),
-                        const SizedBox(height: 10),
-                        _Field(
-                          controller: controller.password,
-                          focus: controller.passFocus,
-                          hint: mode == LoginMode.first
-                              ? '8 caractères, une lettre et un chiffre'
-                              : '8 caractères minimum',
-                          icon: Symbols.lock_rounded,
-                          obscure: controller.hidden.value,
-                          onChanged: controller.onChanged,
-                          onSubmitted: mode == LoginMode.first
-                              ? controller.confirmFocus.requestFocus
-                              : controller.submit,
-                          trailing: GestureDetector(
-                            onTap: controller.hidden.toggle,
-                            child: Sym(
-                                controller.hidden.value
-                                    ? Symbols.visibility_rounded
-                                    : Symbols.visibility_off_rounded,
-                                size: 22,
-                                color: AppColors.muted),
-                          ),
-                        ),
-                        if (mode == LoginMode.first) ...[
-                          const SizedBox(height: 16),
-                          const _FieldLabel('CONFIRMER LE MOT DE PASSE'),
-                          const SizedBox(height: 10),
-                          _Field(
-                            controller: controller.confirm,
-                            focus: controller.confirmFocus,
-                            hint: 'Retapez le mot de passe',
-                            icon: Symbols.lock_rounded,
-                            obscure: controller.hidden.value,
-                            onChanged: controller.onChanged,
-                            onSubmitted: controller.submit,
-                          ),
+                          if (mode == LoginMode.first) ...[
+                            const SizedBox(height: 16),
+                            const _FieldLabel('CONFIRMER LE CODE'),
+                            const SizedBox(height: 10),
+                            _Field(
+                              controller: c.confirm,
+                              focus: c.confirmFocus,
+                              hint: 'Retapez le code',
+                              icon: Symbols.lock_rounded,
+                              keyboard: TextInputType.number,
+                              obscure: true,
+                              formatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                                LengthLimitingTextInputFormatter(5),
+                              ],
+                              onChanged: c.onChanged,
+                              onSubmitted: c.submit,
+                            ),
+                          ],
                         ],
                         const SizedBox(height: 14),
                         _Banner(
-                            message: controller.error.value,
-                            hint: _hint(mode)),
+                            message: c.error.value, hint: _hint(mode)),
                         const Spacer(),
                         const SizedBox(height: 8),
                         FadeSlideIn(
                           delay: const Duration(milliseconds: 600),
                           child: SwipeCta(
                             label: switch (mode) {
-                              LoginMode.first => 'Glissez pour activer',
+                              LoginMode.first => 'auth.tech.swipeRegister'.tr,
                               LoginMode.password =>
-                                'Glissez pour vous connecter',
-                              LoginMode.email =>
-                                'Glissez pour recevoir le code',
+                                'auth.tech.swipeLogin'.tr,
+                              LoginMode.email => 'auth.tech.swipeOtp'.tr,
                             },
-                            busyLabel: mode == LoginMode.email
-                                ? 'Envoi du code…'
+                            busyLabel: mode == LoginMode.first
+                                ? 'Envoi…'
                                 : 'Connexion…',
-                            // Toujours actif : si le formulaire est invalide,
-                            // [submit] affiche la raison (ex. MDP sans lettre).
-                            onConfirm: controller.submit,
+                            onConfirm: c.busy.value ? null : c.submit,
                           ),
                         ),
+                        if (kDebugMode) ...[
+                          const SizedBox(height: 12),
+                          TextButton(
+                            onPressed: c.enterLocalSeed,
+                            child: Text(
+                              'auth.tech.seed'.tr,
+                              style: jakarta(13,
+                                  weight: FontWeight.w700,
+                                  color: AppColors.forest),
+                            ),
+                          ),
+                          if (!c.modeLocked)
+                            TextButton(
+                              onPressed: () => c.setMode(LoginMode.email),
+                              child: Text('auth.tech.byEmail'.tr,
+                                  style: jakarta(12, color: AppColors.muted)),
+                            ),
+                        ],
                       ]);
                 }),
               ),
@@ -450,9 +706,18 @@ class PhoneView extends GetView<PhoneController> {
       ),
     );
   }
+
+  InputDecoration _dropdownDec() => InputDecoration(
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(20),
+            borderSide: BorderSide.none),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      );
 }
 
-/// Choix entre première connexion (code) et connexion habituelle (mot de passe).
 class _ModeSwitch extends StatelessWidget {
   const _ModeSwitch({required this.controller});
   final PhoneController controller;
@@ -472,7 +737,8 @@ class _ModeSwitch extends StatelessWidget {
                 borderRadius: BorderRadius.circular(14)),
             alignment: Alignment.center,
             child: Text(label,
-                style: jakarta(13,
+                textAlign: TextAlign.center,
+                style: jakarta(12,
                     weight: FontWeight.w700,
                     color: selected ? Colors.white : AppColors.forest)),
           ),
@@ -485,18 +751,19 @@ class _ModeSwitch extends StatelessWidget {
       decoration: BoxDecoration(
           color: AppColors.sage, borderRadius: BorderRadius.circular(18)),
       child: Row(children: [
-        option('Première connexion', LoginMode.first),
-        option('J\'ai un mot de passe', LoginMode.password),
+        option('S’inscrire', LoginMode.first),
+        option('J’ai un compte', LoginMode.password),
       ]),
     );
   }
 }
 
-/// Message d'erreur (rouge) ou d'aide (vert pâle).
 class _Banner extends StatelessWidget {
-  const _Banner({required this.message, required this.hint});
+  const _Banner(
+      {required this.message, required this.hint, this.success = false});
   final String? message;
   final String hint;
+  final bool success;
 
   @override
   Widget build(BuildContext context) {
@@ -505,11 +772,19 @@ class _Banner extends StatelessWidget {
       duration: Motion.medium,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-          color: bad ? AppColors.redSoft : AppColors.sage,
+          color: bad
+              ? AppColors.redSoft
+              : (success ? AppColors.sage : AppColors.sage),
           borderRadius: BorderRadius.circular(16)),
       child: Row(children: [
-        Sym(bad ? Symbols.error_rounded : Symbols.info_rounded,
-            size: 20, color: bad ? AppColors.redInk : AppColors.forest),
+        Sym(
+            bad
+                ? Symbols.error_rounded
+                : (success
+                    ? Symbols.check_circle_rounded
+                    : Symbols.info_rounded),
+            size: 20,
+            color: bad ? AppColors.redInk : AppColors.forest),
         const SizedBox(width: 10),
         Expanded(
           child: Text(message ?? hint,
@@ -532,7 +807,6 @@ class _FieldLabel extends StatelessWidget {
           weight: FontWeight.w700, tracking: .06, color: AppColors.muted));
 }
 
-/// Champ de saisie arrondi, bordure verte et halo citron au focus.
 class _Field extends StatelessWidget {
   const _Field({
     required this.controller,
@@ -541,6 +815,7 @@ class _Field extends StatelessWidget {
     required this.icon,
     required this.onChanged,
     required this.onSubmitted,
+    this.onText,
     this.keyboard,
     this.formatters,
     this.obscure = false,
@@ -553,6 +828,7 @@ class _Field extends StatelessWidget {
   final IconData icon;
   final VoidCallback onChanged;
   final VoidCallback onSubmitted;
+  final ValueChanged<String>? onText;
   final TextInputType? keyboard;
   final List<TextInputFormatter>? formatters;
   final bool obscure;
@@ -592,19 +868,23 @@ class _Field extends StatelessWidget {
               enableSuggestions: false,
               textInputAction:
                   obscure ? TextInputAction.done : TextInputAction.next,
-              onChanged: (_) => onChanged(),
+              onChanged: (v) {
+                if (onText != null) {
+                  onText!(v);
+                } else {
+                  onChanged();
+                }
+              },
               onSubmitted: (_) => onSubmitted(),
               style: jakarta(16, weight: FontWeight.w700),
               decoration: InputDecoration(
                 border: InputBorder.none,
-                isCollapsed: true,
                 hintText: hint,
-                hintStyle: jakarta(15,
-                    weight: FontWeight.w600, color: AppColors.faint),
+                hintStyle: jakarta(15, color: AppColors.muted),
               ),
             ),
           ),
-          if (trailing != null) ...[const SizedBox(width: 8), trailing!],
+          if (trailing != null) trailing!,
         ]),
       ),
     );

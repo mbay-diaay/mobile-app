@@ -1,11 +1,13 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
+import '../../core/phone_sn.dart';
 import '../../data/producer_seed.dart';
 import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
@@ -16,11 +18,8 @@ import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
 
 class ProducerLoginController extends GetxController {
-  // Champs vides en release ; seed prérempli seulement en debug.
-  final phone = TextEditingController(
-      text: kDebugMode ? ProducerSeed.phoneDisplay : '');
-  final password = TextEditingController(
-      text: kDebugMode ? ProducerSeed.password : '');
+  final phone = TextEditingController();
+  final password = TextEditingController();
   final phoneFocus = FocusNode();
   final passFocus = FocusNode();
   final hidden = true.obs;
@@ -29,11 +28,11 @@ class ProducerLoginController extends GetxController {
   final shake = 0.obs;
   final rev = 0.obs;
 
-  final _phoneRe = RegExp(r'^\+?[\d\s.-]{9,20}$');
+  final _codeRe = RegExp(r'^\d{5}$');
 
   bool get valid {
     rev.value;
-    return _phoneRe.hasMatch(phone.text.trim()) && password.text.length >= 8;
+    return PhoneSn.isValid(phone.text) && _codeRe.hasMatch(password.text);
   }
 
   void touch() {
@@ -41,12 +40,19 @@ class ProducerLoginController extends GetxController {
     error.value = null;
   }
 
+  void onPhoneChanged(String v) {
+    final formatted = PhoneSn.format(v);
+    if (formatted != phone.text) {
+      phone.value = TextEditingValue(
+        text: formatted,
+        selection: TextSelection.collapsed(offset: formatted.length),
+      );
+    }
+    touch();
+  }
+
   Future<void> enterSeed() async {
     if (kReleaseMode) return;
-    phone.text = ProducerSeed.phoneDisplay;
-    password.text = ProducerSeed.password;
-    rev.value++;
-    error.value = null;
     final session = Get.find<SessionService>();
     await session.setAppRole(AppRole.producer);
     await session.saveProducerUser(ProducerSeed.user);
@@ -54,27 +60,17 @@ class ProducerLoginController extends GetxController {
   }
 
   Future<void> submit() async {
-    if (!valid || busy.value) return;
+    if (!valid || busy.value) {
+      error.value = 'Téléphone sénégalais et code à 5 chiffres requis.';
+      shake.value++;
+      return;
+    }
     busy.value = true;
     error.value = null;
     try {
-      // Seed local : uniquement en debug (jamais en release / APK terrain).
-      if (kDebugMode && ProducerSeed.isSeedPhone(phone.text)) {
-        if (!ProducerSeed.matches(
-            phone: phone.text, password: password.text)) {
-          error.value = 'Mot de passe incorrect.';
-          shake.value++;
-          return;
-        }
-        final session = Get.find<SessionService>();
-        await session.setAppRole(AppRole.producer);
-        await session.saveProducerUser(ProducerSeed.user);
-        Get.offAllNamed(Routes.producerHome, arguments: ProducerSeed.user);
-        return;
-      }
       final auth = Get.find<AuthService>();
       final user =
-          await auth.signInProducer(phone: phone.text, password: password.text);
+          await auth.signInProducer(phone: phone.text, code: password.text);
       AuthUser me = user;
       final api = Get.find<ApiClient>();
       if (!api.isLocalSession) {
@@ -181,12 +177,12 @@ class ProducerLoginView extends GetView<ProducerLoginController> {
                             hint: '77 123 45 67',
                             icon: Symbols.call_rounded,
                             keyboard: TextInputType.phone,
-                            onChanged: (_) => c.touch(),
+                            onChanged: c.onPhoneChanged,
                             onSubmitted: c.passFocus.requestFocus,
                           ),
                         ),
                         const SizedBox(height: 16),
-                        Text('MOT DE PASSE',
+                        Text('CODE À 5 CHIFFRES',
                             style: jakarta(11,
                                 weight: FontWeight.w700,
                                 color: AppColors.muted,
@@ -195,9 +191,14 @@ class ProducerLoginView extends GetView<ProducerLoginController> {
                         _Field(
                           controller: c.password,
                           focus: c.passFocus,
-                          hint: '8 caractères minimum',
-                          icon: Symbols.lock_rounded,
+                          hint: '48291',
+                          icon: Symbols.pin_rounded,
                           obscure: c.hidden.value,
+                          keyboard: TextInputType.number,
+                          formatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                            LengthLimitingTextInputFormatter(5),
+                          ],
                           onChanged: (_) => c.touch(),
                           onSubmitted: c.submit,
                           trailing: GestureDetector(
@@ -263,6 +264,7 @@ class _Field extends StatelessWidget {
     this.trailing,
     this.onChanged,
     this.onSubmitted,
+    this.formatters,
   });
 
   final TextEditingController controller;
@@ -274,6 +276,7 @@ class _Field extends StatelessWidget {
   final Widget? trailing;
   final ValueChanged<String>? onChanged;
   final VoidCallback? onSubmitted;
+  final List<TextInputFormatter>? formatters;
 
   @override
   Widget build(BuildContext context) {
@@ -294,6 +297,7 @@ class _Field extends StatelessWidget {
             focusNode: focus,
             obscureText: obscure,
             keyboardType: keyboard,
+            inputFormatters: formatters,
             onChanged: onChanged,
             onSubmitted: (_) => onSubmitted?.call(),
             style: jakarta(15, weight: FontWeight.w600),

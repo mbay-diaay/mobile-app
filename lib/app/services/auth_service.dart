@@ -1,11 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 
+import '../core/phone_sn.dart';
 import 'api_client.dart';
 import 'device_service.dart';
 import 'local_producer_auth.dart';
-import "package:flutter/foundation.dart";
 
 /// Étape OTP en attente, renvoyée par `POST /auth/sign-in`.
 class SignInChallenge {
@@ -33,7 +34,7 @@ class SignInChallenge {
   }
 }
 
-/// Utilisateur connecté (`user` d'`otp/verify`, `GET /me`).
+/// Utilisateur connecté (`user` d'otp/verify, sign-in, `GET /me`).
 class AuthUser {
   const AuthUser(
       {required this.id,
@@ -66,27 +67,112 @@ class AuthUser {
 
   bool can(String permission) => permissions.contains(permission);
 
-  /// Rôle exigé pour le parcours technicien.
   static const technicianRole = 'technicien';
-
-  /// Rôle exigé pour le parcours producteur (même app).
   static const producerRole = 'producteur';
 }
 
-/// Authentification mobile technicien.
-/// Parcours principal : téléphone + code 5 chiffres (`activate`) ou téléphone + mot de passe (`sign-in`).
-/// Parcours test : e-mail + OTP. Erreurs : [ApiException] (`userMessage`).
+class PublicScoop {
+  const PublicScoop({required this.id, required this.name});
+  final String id;
+  final String name;
+
+  factory PublicScoop.fromJson(Map<String, dynamic> j) => PublicScoop(
+        id: (j['id'] ?? '') as String,
+        name: (j['name'] ?? '') as String,
+      );
+}
+
+class PublicOrganisation {
+  const PublicOrganisation(
+      {required this.id, required this.name, this.village});
+  final String id;
+  final String name;
+  final String? village;
+
+  factory PublicOrganisation.fromJson(Map<String, dynamic> j) =>
+      PublicOrganisation(
+        id: (j['id'] ?? '') as String,
+        name: (j['name'] ?? '') as String,
+        village: j['village'] as String?,
+      );
+}
+
+/// Réponse d’inscription : pas de jetons — validation coopérative requise.
+class RegisterPending {
+  const RegisterPending({required this.status, required this.message});
+  final String status;
+  final String message;
+
+  factory RegisterPending.fromJson(Map<String, dynamic> j) => RegisterPending(
+        status: (j['status'] ?? 'en attente') as String,
+        message: (j['message'] ??
+                'Inscription envoyée. Votre coopérative doit la valider.')
+            as String,
+      );
+}
+
+/// Auth mobile : inscription auto (tech/prod) + connexion téléphone + code 5 chiffres.
+/// E-mail OTP conservé en mode test. Seed producteur local en fallback debug.
 class AuthService extends GetxService {
   AuthService({ApiClient? client}) : _client = client ?? Get.find<ApiClient>() {
     device = DeviceService(_client);
   }
 
   final ApiClient _client;
-
-  /// Enregistrement de l'appareil : appelé après chaque connexion et à chaque lecture du profil.
   late final DeviceService device;
 
-  /// Étape 1 : e-mail + mot de passe → défi OTP.
+  Future<List<PublicScoop>> listPublicScoops() async {
+    final data =
+        await _client.get('/public/registration/scoops', auth: false) as List;
+    return [
+      for (final e in data)
+        PublicScoop.fromJson(Map<String, dynamic>.from(e as Map))
+    ];
+  }
+
+  Future<List<PublicOrganisation>> listPublicOrganisations(
+      String scoopId) async {
+    final data = await _client.get(
+      '/public/registration/scoops/${Uri.encodeComponent(scoopId)}/organisations',
+      auth: false,
+    ) as List;
+    return [
+      for (final e in data)
+        PublicOrganisation.fromJson(Map<String, dynamic>.from(e as Map))
+    ];
+  }
+
+  /// Inscription tech ou producteur → statut « en attente ».
+  Future<RegisterPending> registerAccount({
+    required String role,
+    required String firstName,
+    required String lastName,
+    required String phone,
+    required String code,
+    required String scoopId,
+    String? organisationId,
+    String? sex,
+    int? age,
+  }) async {
+    final data = await _client.post(
+      '/auth/register',
+      auth: false,
+      body: {
+        'role': role,
+        'firstName': firstName.trim(),
+        'lastName': lastName.trim(),
+        'phone': PhoneSn.forApi(phone),
+        'code': code.trim(),
+        'scoopId': scoopId,
+        if (organisationId != null && organisationId.isNotEmpty)
+          'organisationId': organisationId,
+        if (sex != null) 'sex': sex,
+        if (age != null) 'age': age,
+      },
+    );
+    return RegisterPending.fromJson(data as Map<String, dynamic>);
+  }
+
   Future<SignInChallenge> signIn(
       {required String email, required String password}) async {
     final data = await _client.post('/auth/sign-in',
@@ -94,7 +180,6 @@ class AuthService extends GetxService {
     return SignInChallenge.fromJson(data as Map<String, dynamic>);
   }
 
-  /// Étape 2 : code OTP → jetons (conservés) + utilisateur.
   Future<AuthUser> verifyOtp(
       {required String challengeId, required String code}) async {
     final data = await _client.post('/auth/otp/verify',
@@ -107,89 +192,72 @@ class AuthService extends GetxService {
     return AuthUser.fromJson(map['user'] as Map<String, dynamic>);
   }
 
-  /// Première connexion d'un technicien : téléphone + code temporaire à 5 chiffres (remis en main
-  /// propre par le gestionnaire) + mot de passe choisi. Renvoie directement les jetons.
-  Future<AuthUser> activateTechnician(
-      {required String phone,
-      required String code,
-      required String password}) async {
-    final data = await _client.post('/auth/technician/activate',
-        auth: false,
-        body: {'phone': phone.trim(), 'code': code, 'password': password});
-    return _keepSession(data as Map<String, dynamic>);
-  }
-
-  /// Connexions suivantes d'un technicien : téléphone + mot de passe, sans code par e-mail.
-  Future<AuthUser> signInTechnician(
-      {required String phone, required String password}) async {
-    final data = await _client.post('/auth/technician/sign-in',
-        auth: false, body: {'phone': phone.trim(), 'password': password});
-    return _keepSession(data as Map<String, dynamic>);
-  }
-
-  /// Inscription producteur — API si dispo, sinon compte local (Keychain).
-  Future<AuthUser> registerProducer({
+  /// Connexion téléphone + code 5 chiffres + bloc device (spec Aldrich).
+  Future<AuthUser> signInByPhone({
     required String phone,
-    required String password,
-    required String firstName,
-    required String lastName,
-    String? invitationCode,
+    required String code,
   }) async {
-    try {
-      final data = await _client.post(
-        '/auth/producer/register',
+    final device = await DeviceService.buildSignInDevice(
+      installationId: _client.installationId,
+    );
+    final data = await _client.post('/auth/phone/sign-in',
         auth: false,
         body: {
-          'phone': phone.trim(),
-          'password': password,
-          'firstName': firstName.trim(),
-          'lastName': lastName.trim(),
-          if (invitationCode != null && invitationCode.isNotEmpty)
-            'invitationCode': invitationCode.trim(),
-        },
-      );
-      return await _keepSession(data as Map<String, dynamic>);
-    } on ApiException catch (e) {
-      if (!_isProducerApiMissing(e)) rethrow;
-      final local = Get.isRegistered<LocalProducerAuth>()
-          ? Get.find<LocalProducerAuth>()
-          : Get.put(LocalProducerAuth(), permanent: true);
-      final user = await local.register(
-        phone: phone,
-        password: password,
-        firstName: firstName,
-        lastName: lastName,
-      );
-      await _keepLocalProducerSession(user);
-      return user;
-    }
+          'phone': PhoneSn.forApi(phone),
+          'password': code.trim(),
+          'device': device,
+        });
+    return _keepSession(data as Map<String, dynamic>);
   }
 
-  /// Connexion producteur : téléphone + mot de passe (API ou vault local).
+  /// Connexion technicien (alias historique → `/auth/phone/sign-in`).
+  Future<AuthUser> signInTechnician(
+          {required String phone, required String code}) =>
+      signInByPhone(phone: phone, code: code);
+
+  /// Inscription producteur (même contrat que [registerAccount]).
+  Future<RegisterPending> registerProducer({
+    required String phone,
+    required String code,
+    required String firstName,
+    required String lastName,
+    required String scoopId,
+    String? organisationId,
+    String? sex,
+  }) {
+    return registerAccount(
+      role: AuthUser.producerRole,
+      firstName: firstName,
+      lastName: lastName,
+      phone: phone,
+      code: code,
+      scoopId: scoopId,
+      organisationId: organisationId,
+      sex: sex,
+    );
+  }
+
+  /// Connexion producteur API ; seed/local en secours debug si route absente.
   Future<AuthUser> signInProducer(
-      {required String phone, required String password}) async {
+      {required String phone, required String code}) async {
     try {
-      final data = await _client.post('/auth/producer/sign-in',
-          auth: false, body: {'phone': phone.trim(), 'password': password});
-      return await _keepSession(data as Map<String, dynamic>);
+      return await signInByPhone(phone: phone, code: code);
     } on ApiException catch (e) {
       if (!_isProducerApiMissing(e) && e.code != 'INVALID_CREDENTIALS') {
         rethrow;
       }
-      final local = Get.isRegistered<LocalProducerAuth>()
-          ? Get.find<LocalProducerAuth>()
-          : Get.put(LocalProducerAuth(), permanent: true);
-      // Si l’API répond INVALID_CREDENTIALS, on ne tombe pas en local
-      // (compte serveur connu mais MDP faux).
       if (e.code == 'INVALID_CREDENTIALS' && !_isProducerApiMissing(e)) {
         rethrow;
       }
-      final user = await local.signIn(phone: phone, password: password);
+      final local = Get.isRegistered<LocalProducerAuth>()
+          ? Get.find<LocalProducerAuth>()
+          : Get.put(LocalProducerAuth(), permanent: true);
+      final user = await local.signIn(phone: phone, password: code);
       if (user == null) {
         throw _isProducerApiMissing(e)
             ? const ApiException(
                 'NOT_FOUND',
-                'Aucun compte local pour ce numéro. Créez un compte ou attendez l’ouverture serveur.',
+                'Aucun compte local pour ce numéro. Inscrivez-vous ou utilisez le seed debug.',
                 status: 404,
               )
             : e;
@@ -214,7 +282,6 @@ class AuthService extends GetxService {
     await _client.setTokens(accessToken: token, refreshToken: token);
   }
 
-  /// Conserve les jetons de la réponse et renvoie l'utilisateur.
   Future<AuthUser> _keepSession(Map<String, dynamic> map) async {
     await _client.setTokens(
         accessToken: map['accessToken'] as String,
@@ -224,7 +291,6 @@ class AuthService extends GetxService {
         (map['user'] as Map<String, dynamic>?) ?? const {});
   }
 
-  /// Renvoie un code pour le même défi.
   Future<SignInChallenge> resendOtp(SignInChallenge c) async {
     final data = await _client
         .post('/auth/otp/resend', auth: false, body: {'challengeId': c.id});
@@ -236,21 +302,18 @@ class AuthService extends GetxService {
     );
   }
 
-  /// Profil, rôle, SCOOP et permissions effectives.
   Future<AuthUser> me() async {
     final user =
         AuthUser.fromJson(await _client.get('/me') as Map<String, dynamic>);
-    // Chaque ouverture de l'application met à jour la dernière activité de l'appareil.
     unawaited(device.register());
     return user;
   }
 
-  /// Déconnexion : prévient le serveur (sans bloquer hors ligne) puis jette les jetons.
   Future<void> logout() async {
     try {
       await _client.post('/auth/logout');
     } catch (e) {
-      debugPrint("[ERROR][AuthService.logout] ${e}");
+      debugPrint('[ERROR][AuthService.logout] $e');
     }
     await _client.clearTokens();
   }

@@ -3,10 +3,11 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:get/get.dart';
 
 import 'api_client.dart';
+import 'secure_storage.dart';
 
 /// Version de l'application envoyée à l'API (à garder alignée sur `version` de `pubspec.yaml`).
 const kAppVersion = '0.1.0';
@@ -59,7 +60,7 @@ class DeviceService {
   final resyncRequested = false.obs;
 
   /// Charge (ou génère puis garde) l'identifiant d'installation.
-  static Future<String> loadInstallationId(FlutterSecureStorage storage) async {
+  static Future<String> loadInstallationId(AppSecureStorage storage) async {
     try {
       final saved = await storage.read(key: _kInstallation);
       if (saved != null && saved.length >= 8) return saved;
@@ -71,6 +72,67 @@ class DeviceService {
       // Stockage indisponible : un identifiant pour cette exécution seulement.
       return newInstallationId();
     }
+  }
+
+  /// Bloc `device` pour `POST /auth/phone/sign-in` (spec application-mobile).
+  /// GPS optionnel : refus / indispo → connexion sans coordonnées.
+  static Future<Map<String, dynamic>> buildSignInDevice({
+    String? installationId,
+  }) async {
+    final id = installationId ??
+        (Get.isRegistered<ApiClient>()
+            ? Get.find<ApiClient>().installationId
+            : null) ??
+        await loadInstallationId(appSecureStorage);
+
+    String type = 'android';
+    String model = 'unknown';
+    String osVersion = 'unknown';
+    if (!kIsWeb) {
+      if (Platform.isIOS) {
+        type = 'ios';
+        model = 'iOS';
+        osVersion = Platform.operatingSystemVersion;
+      } else if (Platform.isAndroid) {
+        type = 'android';
+        model = 'Android';
+        osVersion = Platform.operatingSystemVersion;
+      } else if (Platform.isMacOS) {
+        // Debug desktop : l’API n’accepte que android|ios → on signale ios.
+        type = 'ios';
+        model = 'macOS-debug';
+        osVersion = Platform.operatingSystemVersion;
+      }
+    }
+
+    final body = <String, dynamic>{
+      'type': type,
+      'model': model,
+      'osVersion': osVersion,
+      'appVersion': kAppVersion,
+      'installationId': id,
+    };
+
+    try {
+      final permission = await Geolocator.checkPermission();
+      var perm = permission;
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.whileInUse ||
+          perm == LocationPermission.always) {
+        final pos = await Geolocator.getCurrentPosition(
+          locationSettings:
+              const LocationSettings(accuracy: LocationAccuracy.medium),
+        ).timeout(const Duration(seconds: 8));
+        body['latitude'] = pos.latitude;
+        body['longitude'] = pos.longitude;
+        body['accuracyM'] = pos.accuracy.round();
+      }
+    } catch (e) {
+      debugPrint('[WARN][DeviceService.buildSignInDevice.gps] $e');
+    }
+    return body;
   }
 
   /// Dit à l'API que cet appareil est utilisé. À appeler après la connexion et à chaque ouverture.

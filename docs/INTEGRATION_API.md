@@ -3,27 +3,28 @@
 API : `https://api.mbaydiaay.com/v1` (production).  
 Surcharge : `flutter run --dart-define=API_URL=http://10.0.2.2:3000/v1` (émulateur Android) ou `http://localhost:3000/v1` (simulateur iOS).
 
-**Contrat de référence prod** : [OpenAPI Swagger](https://api.mbaydiaay.com/v1/docs) · JSON `GET /v1/docs-json` (**167** paths, audit **30 nov. 2026**).  
-**Auth technicien** : [authentification-mobile.html](https://www.mbaydiaay.com/docs/authentification-mobile.html) · `docs/AUTHENTIFICATION_TECHNICIEN.md`.
+**Contrat de référence** : [application-mobile](https://www.mbaydiaay.com/application-mobile) · [OpenAPI Swagger](https://api.mbaydiaay.com/v1/docs).  
+**Auth** : `docs/AUTHENTIFICATION_TECHNICIEN.md` · `docs/AUTHENTIFICATION_PRODUCTEUR.md`.
 
 ---
 
-## Matrice contrat OpenAPI prod ↔ mobile (30/11)
+## Matrice contrat ↔ mobile (déc. 2026)
 
-| Domaine | OpenAPI prod | Mobile |
+| Domaine | API | Mobile |
 |---|---|---|
-| Auth technicien | `POST /auth/technician/activate`, `sign-in`, `refresh`, `logout` · `GET /me` | Branché |
-| Auth e-mail (test) | `sign-in` + `otp/*` | Conservé (mode test) |
-| Auth producteur | **absent** | Seed local + message 404 |
-| Annuaire | `GET /producers` (page/limit), `GET /producers/{id}` | Lecture + cache ; mapping `ProducerDto` |
-| Édition fiche | `PATCH /producers/{id}` (`UpdateProducerDto`) | Branché (fiches avec `remoteId`) |
-| Création fiche | **pas de `POST /producers`** | Local + outbox ; pas de faux succès serveur |
-| Parcelles | `GET /plots?producerId=` · `GET /plots/{id}` | Lecture branchée ; **pas** de POST write |
-| Cultures | dans `PlotDto.crops` (`sharePct`, saisons) | Lecture ; édition locale + outbox |
+| Auth register | `POST /auth/register` (+ `sex`, `scoopId`) | Branché tech + prod |
+| Auth sign-in | `POST /auth/phone/sign-in` + `device` | Branché (+ GPS opt.) |
+| Devices | `POST /devices/register` | Après jetons |
+| Auth e-mail (test) | `sign-in` + `otp/*` | Conservé (debug) |
+| Producteur `/me/*` | summary, expenses, sales, credits, campaigns, plans, stats | Branché (`ProducerMeService` + écrans) |
+| Annuaire | `GET /producers` · `PATCH` | Lecture + cache ; PATCH si `remoteId` |
+| Création fiche | **pas de `POST /producers`** | Local + outbox ; dossiers API en lecture + create brouillon |
+| Dossiers | `GET/POST /dossiers` · submit | UI liste + create API (`TechnicianApiService`) |
+| Prix marché | `GET/POST /commercial/prices` · cancel | UI technicien |
+| Agronomie | `/agronomy/operations` · upcoming · campaigns | UI liste + create assist |
+| Parcelles | `GET /plots?producerId=` | Lecture ; write local |
 | Corrections | `POST /producers/{id}/corrections` | Branché |
-| Photo | `PUT /producers/{id}/photo` (multipart) | Branché (remplace `/cni/photo`) |
-| Devices | `POST /devices/register` | Branché |
-| CNI reveal | `POST /producers/{id}/cni/reveal` | Pas encore UI terrain |
+| Photo | `PUT /producers/{id}/photo` | Branché |
 
 ---
 
@@ -31,27 +32,23 @@ Surcharge : `flutter run --dart-define=API_URL=http://10.0.2.2:3000/v1` (émulat
 
 | Domaine | Détail | Fichier |
 |---|---|---|
-| Client HTTP | Bearer, timeout 20 s, `ApiException.userMessage`, `NETWORK`, refresh sur 401 (pas de déco sur 429/5xx/réseau) | `services/api_client.dart` |
-| Session | Jetons `flutter_secure_storage` ; refresh refusé → reconnexion | `api_client.dart`, `main.dart` |
-| Connexion tech | activate / sign-in / me / PIN / download | `auth_service.dart`, `modules/activation/` |
-| Producteurs | `GET /producers` paginé + cache offline | `producer_repository.dart` |
-| Parcelles | `GET /plots?producerId=` | `session_service.dart` `loadPlots` |
-| Sync | Outbox Drift ; `markSent` seulement si flush N > 0 | `outbox_service.dart`, `sync.dart` |
+| Client HTTP | Bearer, timeout 20 s, `ApiException.userMessage`, refresh 401 | `services/api_client.dart` |
+| Device sign-in | `buildSignInDevice` + `POST /devices/register` | `device_service.dart` |
+| Auth | register / phone/sign-in / me / PIN | `auth_service.dart`, `modules/activation/` |
+| Producteur me | summary / expenses / sales / credits | `producer_me_service.dart`, `producer_me_tabs.dart` |
+| Tech terrain | dossiers / prix / opérations | `technician_api_service.dart`, `tech_field_pages.dart` |
+| Sync | Outbox Drift | `outbox_service.dart` |
 
 ---
 
-## Limites API prod (bloquantes terrain write)
+## Limites encore ouvertes
 
-1. **Pas de `POST /producers`** — nouvelle fiche reste locale / outbox en erreur `NOT_FOUND`.
-2. **Pas de write plots/crops** — relevé GPS et cultures restent sur l’appareil jusqu’à déploiement.
-3. **Pas de `/auth/producer/*`** — parcours producteur = seed / aperçu design.
-4. `/auth/logout` ne révoque toujours pas le refresh côté serveur (point ouvert doc auth).
-
----
-
-## Message Aldrich
-
-> Priorités API bloquantes mobile : (1) `POST /producers` (+ write plots/crops alignés `PlotDto`), (2) `/auth/producer/register` + `sign-in`, (3) reseeder comptes démo tech/prod. Sans ça, le terrain reste **lecture + PATCH/corrections + outbox locale**.
+1. **Pas de `POST /producers`** — nouvelle fiche reste locale / outbox en erreur tant que dossiers complets non liés au formulaire.
+2. **Pas de write plots/crops** côté API classique — relevé GPS / cultures locaux.
+3. **Commerce local** (`/commerce/entries`) — journal Drift ; producteur API utilise `/me/expenses|sales`.
+4. `/auth/logout` ne révoque pas toujours le refresh serveur.
+5. Doc publique `authentification-mobile.html` encore sur `activate` (owner Aldrich).
+6. Carte mobile mock ; permissions UI `/me` partielle.
 
 ---
 
@@ -59,13 +56,14 @@ Surcharge : `flutter run --dart-define=API_URL=http://10.0.2.2:3000/v1` (émulat
 
 - Technicien e-mail (si seed prod OK) : `fatou.sarr@cradesc.example` / `Demonstration2026` / OTP `000000`
 - Seed local app : Fatou Sarr, PIN `1234` (sans API)
+- Producteur seed : Aïssa Diop (debug)
 
 ---
 
-## Suite mobile (hors ce lot)
+## Suite (Phase 3 polish)
 
-- ~~Connectivité réelle (`connectivity_plus`)~~ → **fait**
-- Permissions UI depuis `GET /me`
-- Révélation CNI / téléphone (UI terrain)
-- Brancher write create/plots/crops dès qu’Aldrich déploie
-- Keystore + AAB / soumission stores
+- Carte réelle (Mapbox / GPS contours)
+- Permissions UI depuis matrice `/me`
+- Lier formulaire « Nouveau producteur » → brouillon `/dossiers` + submit
+- Photos opérations (≤4) + aide planification `plan.assist`
+- Store : compte Review déjà validé coop + code 5 chiffres

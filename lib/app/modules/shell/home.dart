@@ -262,9 +262,51 @@ class _HomeOffline extends StatelessWidget {
                 ),
               ),
             ]),
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(
+                child: FadeSlideIn(
+                  delay: Motion.stagger(6, base: 200),
+                  child: _SmallCard(
+                    icon: Symbols.sell_rounded,
+                    bg: AppColors.sage,
+                    fg: AppColors.forest,
+                    title: 'Prix marché',
+                    sub: 'Relevé',
+                    onTap: () => Get.toNamed(Routes.techPrices),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FadeSlideIn(
+                  delay: Motion.stagger(7, base: 200),
+                  child: _SmallCard(
+                    icon: Symbols.agriculture_rounded,
+                    bg: AppColors.amberIconBg,
+                    fg: AppColors.amberIcon,
+                    title: 'Opérations',
+                    sub: 'Culture',
+                    onTap: () => Get.toNamed(Routes.techOperations),
+                  ),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 10),
+            FadeSlideIn(
+              delay: Motion.stagger(8, base: 200),
+              child: _SmallCard(
+                icon: Symbols.folder_rounded,
+                bg: AppColors.forest,
+                fg: AppColors.lime,
+                title: 'Dossiers',
+                sub: 'Recensement API',
+                onTap: () => Get.toNamed(Routes.techDossiers),
+              ),
+            ),
             const SizedBox(height: 14),
             FadeSlideIn(
-              delay: Motion.stagger(6, base: 200),
+              delay: Motion.stagger(9, base: 200),
               child: Row(children: [
                 Expanded(
                     child: Text('home.recent'.tr,
@@ -452,11 +494,50 @@ class _HomeOnline extends StatelessWidget {
                 ),
               ]),
             ),
+            const SizedBox(height: 10),
+            FadeSlideIn(
+              delay: const Duration(milliseconds: 540),
+              child: Row(children: [
+                Expanded(
+                  child: _SmallCard(
+                    icon: Symbols.sell_rounded,
+                    bg: AppColors.sage,
+                    fg: AppColors.forest,
+                    title: 'Prix marché',
+                    sub: 'Relevé',
+                    onTap: () => Get.toNamed(Routes.techPrices),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _SmallCard(
+                    icon: Symbols.agriculture_rounded,
+                    bg: AppColors.blueSoft,
+                    fg: AppColors.blueInk,
+                    title: 'Opérations',
+                    sub: 'Culture',
+                    onTap: () => Get.toNamed(Routes.techOperations),
+                  ),
+                ),
+              ]),
+            ),
+            const SizedBox(height: 10),
+            FadeSlideIn(
+              delay: const Duration(milliseconds: 560),
+              child: _SmallCard(
+                icon: Symbols.folder_rounded,
+                bg: AppColors.forest,
+                fg: AppColors.lime,
+                title: 'Dossiers',
+                sub: 'Recensement API',
+                onTap: () => Get.toNamed(Routes.techDossiers),
+              ),
+            ),
             const SizedBox(height: 14),
             Obx(() => s.pending.isEmpty
                 ? const SizedBox.shrink()
                 : FadeSlideIn(
-                    delay: const Duration(milliseconds: 550),
+                    delay: const Duration(milliseconds: 580),
                     child: Pressable(
                       onTap: () => Get.toNamed(Routes.sync),
                       child: Container(

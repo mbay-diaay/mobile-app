@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:drift/drift.dart' as drift;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show Color, IconData;
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -88,7 +87,7 @@ class SessionService extends GetxService {
   static const _kProdEmail = 'producer_user_email';
   static const _kProdScoop = 'producer_user_scoop';
   late final SharedPreferences _prefs;
-  final FlutterSecureStorage _secure = appSecureStorage;
+  final AppSecureStorage _secure = appSecureStorage;
 
   /// Profil producteur persisté (cold start sans `Get.arguments`).
   final producerUser = Rxn<AuthUser>();
