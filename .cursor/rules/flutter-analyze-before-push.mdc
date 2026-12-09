@@ -1,0 +1,25 @@
+---
+description: Avant commit/push — flutter analyze --no-fatal-infos doit être à 0 issues
+alwaysApply: true
+---
+
+# Analyze CI avant commit / push
+
+**Problème** : la CI GitHub (`flutter analyze --no-fatal-infos`) échoue si des **infos** ou **warnings** restent (exit 1). Corriger seulement les `error` ne suffit pas.
+
+## Obligatoire
+
+- Avant tout **commit** ou **push** sur ce dépôt : lancer `./tools/check_analyze.sh` (équivalent CI : `flutter analyze --no-fatal-infos`).
+- **Ne push que si 0 issues** (infos, warnings et errors inclus).
+- Corriger les infos (`prefer_const_constructors`, etc.) — ne pas les ignorer, ne pas désactiver les règles dans `analysis_options.yaml` pour « passer ».
+- Si analyze échoue : corriger le code, re-lancer le script, puis seulement commit/push.
+
+## Interdit
+
+- Push avec des issues analyze encore ouvertes.
+- Baisser le seuil CI (retirer `--no-fatal-infos` côté local pour feindre le vert, ou `ignore:` de lints utiles) sans demande explicite.
+- Traiter les infos comme optionnelles.
+
+## Rappel
+
+Commande canonique : `./tools/check_analyze.sh` · doc : `docs/QA_LOCAL.md` · hook optionnel : `tools/git-hooks/pre-push`.

@@ -5,6 +5,8 @@ analyzer:
     - ios/**
   # Canal stable récent signale flutter/material.dart comme déprécié au profit
   # de material_ui — hors périmètre store ; on ignore pour garder la CI verte.
+  # Ne pas ignorer d'autres lints pour « passer » : la CI exige 0 issues
+  # (flutter analyze --no-fatal-infos) — corriger infos/warnings dans le code.
   errors:
     deprecated_member_use: ignore
 include: package:flutter_lints/flutter.yaml

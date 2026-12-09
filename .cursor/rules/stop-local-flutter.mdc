@@ -1,0 +1,26 @@
+---
+description: Toujours éteindre flutter run + mbay_diaay après un test local (pas de relance fantôme)
+alwaysApply: true
+---
+
+# Arrêt des sessions de test locales (macOS / Android)
+
+**Problème** : un `flutter run` laissé en arrière-plan **relance** `mbay_diaay` quand on ferme seulement la fenêtre de l’app. Ne pas laisser ce process vivant après un test.
+
+## Obligatoire
+
+- Quand un test local macOS/Android est **fini**, ou quand l’utilisateur dit d’**éteindre** / **stop** / **kill** :
+  1. Tuer **`flutter run`** (et la chaîne `flutter_tools` / `frontend_server` liée à ce projet).
+  2. Tuer l’**app** (`mbay_diaay` / binaire debug), pas seulement fermer la fenêtre.
+  3. Préférer : `./tools/stop_local.sh` (ou équivalent `pkill` ciblé).
+  4. **Re-vérifier ~3 s après** : aucun `flutter run`, aucun `mbay_diaay` ne doit survivre (`pgrep -lf 'mbay_diaay|flutter run'`).
+
+## Interdit
+
+- Laisser un shell background `flutter run` actif « au cas où ».
+- Enchaîner `open …/mbay_diaay.app` + `flutter run` **sans** plan d’arrêt en fin de session.
+- Relancer l’app après que l’utilisateur a demandé de l’éteindre.
+
+## Rappel
+
+Fermer la fenêtre ≠ arrêter Flutter. Seul un kill explicite de la chaîne empêche la relance.

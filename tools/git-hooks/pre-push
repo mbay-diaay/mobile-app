@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Pre-push : bloque le push si flutter analyze n'est pas propre (comme la CI).
+# Installation (optionnelle, non invasive) :
+#   git config core.hooksPath tools/git-hooks
+# Désactiver :
+#   git config --unset core.hooksPath
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+exec "$ROOT/tools/check_analyze.sh"

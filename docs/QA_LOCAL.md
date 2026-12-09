@@ -111,3 +111,14 @@ flutter test test/responsive_smoke_test.dart
 - Simulateur iPhone / émulateur Android (non connectés).
 - Store / Review (Produit).
 - Deploy doc auth (PR front).
+
+## Analyze (même critère que la CI)
+
+Avant commit / push :
+
+```bash
+./tools/check_analyze.sh
+# ≡ flutter analyze --no-fatal-infos  → doit afficher 0 issues
+```
+
+Hook git optionnel (ce clone seulement) : `git config core.hooksPath tools/git-hooks` (voir `tools/git-hooks/README.md`).
