@@ -16,8 +16,14 @@ import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
 import '../../widgets/ring_progress.dart';
 import '../lock/unlock.dart';
+import 'phone.dart';
 
 /// 04 · Activation · téléchargement réel de l’annuaire (plus de compteurs fictifs).
+///
+/// Piège historique : `done` était calculé hors `Obx` à partir de `loading`.
+/// Quand l’API finissait après l’animation (anneau déjà à 100 %), ni
+/// `AnimatedBuilder` ni `Obx` ne se reconstruisaient → CTA invisible à jamais
+/// (« Réseau actif · synchronisation… » figé).
 class DownloadController extends GetxController
     with GetSingleTickerProviderStateMixin {
   late final AnimationController progress;
@@ -26,11 +32,44 @@ class DownloadController extends GetxController
   final producerCount = 0.obs;
   final plotCount = 0.obs;
 
+  /// Sortie de secours si l’annuaire bloque (session invalide, timeout…).
+  final canExitToLogin = false.obs;
+
+  /// CTA visible même si le sync traîne (anneau à 100 % + watchdog).
+  final showContinue = false.obs;
+
+  Timer? _uiWatchdog;
+  Timer? _hardDeadline;
+  var _finished = false;
+
+  /// Budget sync réseau (court : l’utilisateur ne doit pas attendre 20 s+).
+  static const _budget = Duration(seconds: 18);
+
+  /// Dès que l’anneau atteint 100 %, on force l’UI « prêt » sous ce délai.
+  static const _afterRing = Duration(milliseconds: 1500);
+
   @override
   void onInit() {
     super.onInit();
     progress = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 1800));
+    progress.addStatusListener(_onProgressStatus);
+  }
+
+  void _onProgressStatus(AnimationStatus status) {
+    if (status != AnimationStatus.completed) return;
+    _uiWatchdog?.cancel();
+    _uiWatchdog = Timer(_afterRing, () {
+      if (isClosed || _finished) return;
+      // Anneau à 100 % depuis 1,5 s : ne plus cacher le CTA derrière loading.
+      showContinue.value = true;
+      if (loading.value) {
+        debugPrint(
+            '[Download] watchdog UI — sync encore en cours, CTA forcé');
+        error.value ??=
+            'Synchronisation lente. Vous pouvez continuer ; l’annuaire se complétera plus tard.';
+      }
+    });
   }
 
   @override
@@ -40,43 +79,116 @@ class DownloadController extends GetxController
   }
 
   Future<void> _run() async {
+    _finished = false;
     loading.value = true;
     error.value = null;
+    canExitToLogin.value = false;
+    showContinue.value = false;
+    _uiWatchdog?.cancel();
+    _hardDeadline?.cancel();
     progress.forward(from: 0);
+
     final session = Get.find<SessionService>();
+    final api = Get.find<ApiClient>();
     // Jamais de MockData ici : annuaire API / cache uniquement.
     session.usingDemoCatalog.value = false;
     unawaited(session.clearDemoSeedFlag());
+
+    // Sans JWT distant : on ne devrait pas être ici (ex. après inscription
+    // en attente). Évite une boucle « Préparation… » sans fin.
+    if (!api.hasRemoteJwt && !api.isLocalSession) {
+      debugPrint('[Download] pas de session API — sortie vers connexion');
+      _markReady(
+        err:
+            'Compte pas encore activé ou session manquante. Revenez à la connexion.',
+        exitLogin: true,
+      );
+      return;
+    }
+
+    // Filet absolu : même si Future.timeout rate / hang Dart bizarre.
+    _hardDeadline = Timer(_budget + const Duration(seconds: 2), () {
+      if (isClosed || _finished) return;
+      debugPrint('[Download] hard deadline — forcer fin UI');
+      _markReady(
+        err:
+            'Téléchargement trop long. Vous pourrez réessayer ou revenir à la connexion.',
+        exitLogin: true,
+      );
+    });
+
     try {
-      final err = await session.refreshProducers();
-      if (err != null && session.producers.isEmpty) {
-        error.value = err.userMessage;
-      }
-      producerCount.value = session.activeProducers.length;
-      // Estimation parcelles : une passe légère sur les fiches déjà syncées (max 8).
-      var plots = 0;
-      final sample = session.activeProducers
-          .where((p) => p.remoteId != null)
-          .take(8)
-          .toList();
-      for (final p in sample) {
-        try {
-          await session.loadPlots(p);
-          plots += session.plotsOf(p).length;
-        } on ApiException {
-          // Ignore : l’annuaire prime ; les parcelles se chargent à l’ouverture de fiche.
+      await _syncCatalog(session).timeout(_budget, onTimeout: () {
+        debugPrint('[Download] timeout ${_budget.inSeconds}s');
+        if (error.value == null) {
+          error.value =
+              'Téléchargement trop long. Vous pourrez réessayer ou revenir à la connexion.';
         }
-      }
-      plotCount.value = plots;
+        canExitToLogin.value = true;
+      });
     } catch (e) {
+      debugPrint('[ERROR][Download._run] $e');
       error.value =
           'Téléchargement incomplet. Vous pourrez réessayer plus tard.';
+      canExitToLogin.value = true;
     } finally {
-      loading.value = false;
-      if (progress.value < 1) {
-        await progress.animateTo(1,
-            duration: const Duration(milliseconds: 400), curve: Curves.easeOut);
+      if (!_finished) {
+        await _markReady();
       }
+    }
+  }
+
+  Future<void> _syncCatalog(SessionService session) async {
+    // Annuaire seul — les parcelles se chargent à l’ouverture des fiches.
+    // (Avant : jusqu’à 4 × GET /plots à 6 s → hang UX même avec budget 25 s.)
+    ApiException? err;
+    try {
+      err = await session
+          .refreshProducers()
+          .timeout(const Duration(seconds: 15), onTimeout: () {
+        debugPrint('[Download] refreshProducers timeout 15s');
+        return const ApiException(
+          'NETWORK',
+          'Délai dépassé sur l’annuaire',
+        );
+      });
+    } on TimeoutException {
+      err = const ApiException('NETWORK', 'Délai dépassé sur l’annuaire');
+    }
+
+    if (isClosed) return;
+
+    if (err != null && session.producers.isEmpty) {
+      error.value = err.userMessage;
+      canExitToLogin.value = true;
+    } else if (err != null) {
+      error.value =
+          'Annuaire partiel (${err.userMessage}). Vous pouvez continuer.';
+    }
+
+    producerCount.value = session.activeProducers.length;
+    // Pas d’attente plots ici : estimation 0, hydratation lazy ensuite.
+    plotCount.value = 0;
+  }
+
+  /// Termine l’état « sync » et garantit anneau à 100 % + CTA.
+  Future<void> _markReady({String? err, bool exitLogin = false}) async {
+    if (_finished && err == null) return;
+    _finished = true;
+    _hardDeadline?.cancel();
+    _uiWatchdog?.cancel();
+    if (err != null) error.value = err;
+    if (exitLogin) canExitToLogin.value = true;
+    loading.value = false;
+    showContinue.value = true;
+    await _ensureProgressDone();
+  }
+
+  Future<void> _ensureProgressDone() async {
+    if (isClosed) return;
+    if (progress.value < 1) {
+      await progress.animateTo(1,
+          duration: const Duration(milliseconds: 400), curve: Curves.easeOut);
     }
   }
 
@@ -93,8 +205,21 @@ class DownloadController extends GetxController
     );
   }
 
+  /// Sortie claire si l’étape 4 bloque (inscription en attente, erreur API…).
+  void exitToLogin() {
+    SessionService.safeOffAllNamed(
+      Routes.phone,
+      arguments: {'mode': LoginMode.password},
+    );
+  }
+
+  Future<void> retry() => _run();
+
   @override
   void onClose() {
+    _uiWatchdog?.cancel();
+    _hardDeadline?.cancel();
+    progress.removeStatusListener(_onProgressStatus);
     progress.dispose();
     super.onClose();
   }
@@ -115,11 +240,16 @@ class DownloadView extends GetView<DownloadController> {
               animation: controller.progress,
               builder: (_, __) {
                 final p = controller.progress.value;
-                final done = p >= 1 && !controller.loading.value;
+                // Obx DOIT lire loading / showContinue : sinon, fin d’API après
+                // l’animation → aucun rebuild → CTA jamais affiché.
                 return Obx(() {
+                  final loading = controller.loading.value;
+                  final showCta = controller.showContinue.value || !loading;
+                  final done = p >= 1 && showCta;
                   final nProd = controller.producerCount.value;
                   final nPlot = controller.plotCount.value;
                   final err = controller.error.value;
+                  final exitLogin = controller.canExitToLogin.value;
                   return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -188,10 +318,28 @@ class DownloadView extends GetView<DownloadController> {
                         AnimatedSwitcher(
                           duration: Motion.medium,
                           child: done
-                              ? SwipeCta(
-                                  key: const ValueKey('go'),
-                                  label: 'Glissez pour continuer',
-                                  onConfirm: controller.finish)
+                              ? Column(
+                                  key: ValueKey(exitLogin ? 'exit' : 'go'),
+                                  children: [
+                                    if (exitLogin) ...[
+                                      SwipeCta(
+                                          label: 'Glissez vers la connexion',
+                                          onConfirm: () async =>
+                                              controller.exitToLogin()),
+                                      const SizedBox(height: 12),
+                                      FlatButton(
+                                        label: 'Réessayer le téléchargement',
+                                        bg: Colors.transparent,
+                                        fg: AppColors.forest,
+                                        border: AppColors.sage,
+                                        onTap: controller.retry,
+                                      ),
+                                    ] else
+                                      SwipeCta(
+                                          label: 'Glissez pour continuer',
+                                          onConfirm: controller.finish),
+                                  ],
+                                )
                               : Row(
                                   key: const ValueKey('net'),
                                   mainAxisAlignment: MainAxisAlignment.center,
@@ -277,7 +425,7 @@ class _HeroCard extends StatelessWidget {
               Text(
                 done
                     ? (error
-                        ? 'Annuaire incomplet — réessayez plus tard depuis Accueil.'
+                        ? 'Annuaire incomplet — réessayez ou reconnectez-vous.'
                         : 'Données de votre SCOOP synchronisées.')
                     : 'Récupération de l’annuaire sur le serveur…',
                 style: jakarta(12, color: AppColors.white(.7), height: 1.4),

@@ -54,7 +54,9 @@ Future<void> main() async {
     final api = Get.find<ApiClient>();
     final session = Get.find<SessionService>();
     // Seed / session locale : JAMAIS d’expulsion (vérifier AVANT tout clearTokens amont).
-    if (api.protectSeedSession || session.isDemoSeed || api.isLocalSession) {
+    // Uniquement jeton `local:` — un flag démo orphelin ne doit pas re-seed
+    // et bloquer l’API après une vraie connexion.
+    if (api.isLocalSession) {
       debugPrint(
           '[SESSION] IGNORE onSessionExpired (seed/local) → ré-assert tokens');
       // Tokens seulement — pas de assignAll Rx pendant un frame de navigation.
@@ -91,7 +93,9 @@ Future<void> main() async {
         phone.reconnect = true;
         phone.modeLocked = true;
         phone.mode.value = LoginMode.password;
-        phone.error.value = 'Votre session a expiré. Reconnectez-vous.';
+        // Bandeau session distinct de l’erreur de saisie (ne disparaît pas à la frappe).
+        phone.sessionBanner.value = 'Votre session a expiré. Reconnectez-vous.';
+        phone.error.value = null;
       }
       return;
     }

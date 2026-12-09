@@ -37,6 +37,8 @@ class ProducerMeHomeTab extends StatefulWidget {
 
 class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
   Map<String, dynamic>? summary;
+  Map<String, dynamic>? stats;
+  List<Map<String, dynamic>> plans = const [];
   String? error;
   bool loading = true;
   bool notLinked = false;
@@ -58,6 +60,16 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
           ? Get.find<ProducerMeService>()
           : Get.put(ProducerMeService(), permanent: true);
       summary = await svc.summary();
+      try {
+        stats = await svc.stats();
+      } catch (_) {
+        stats = null;
+      }
+      try {
+        plans = await svc.plans();
+      } catch (_) {
+        plans = const [];
+      }
     } on ApiException catch (e) {
       if (e.code == 'NOT_LINKED' || e.status == 404) {
         notLinked = true;
@@ -82,7 +94,7 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Mon espace', style: display(28, color: Colors.white)),
           const SizedBox(height: 4),
-          Text('Charges, ventes et crédits de votre fiche.',
+          Text('Chiffre d’affaires, superficie et cultures en cours.',
               style: jakarta(12.5, color: AppColors.white(.7))),
         ]),
       ),
@@ -119,10 +131,59 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
                       ]),
                 ),
               ] else ...[
+                _heroMetrics(summary ?? const {}, stats),
+                const SizedBox(height: 14),
+                Row(children: [
+                  Text('Cultures en cours',
+                      style: jakarta(16, weight: FontWeight.w800)),
+                  const Spacer(),
+                  Pressable(
+                    onTap: () => Get.toNamed(Routes.producerCrops),
+                    child: Text('Tout voir',
+                        style: jakarta(12,
+                            weight: FontWeight.w700, color: AppColors.forest)),
+                  ),
+                ]),
+                const SizedBox(height: 8),
+                ..._cropFrame(),
+                const SizedBox(height: 10),
+                SwipeCta.dark(
+                  label: 'Glissez pour voir les cultures en cours',
+                  onConfirm: () async => Get.toNamed(Routes.producerCrops),
+                ),
+                const SizedBox(height: 14),
+                Text('Suivi', style: jakarta(16, weight: FontWeight.w800)),
+                const SizedBox(height: 8),
                 _kpiGrid(summary ?? const {}),
                 const SizedBox(height: 14),
                 Text('Actions', style: jakarta(16, weight: FontWeight.w800)),
                 const SizedBox(height: 8),
+                _ActionTile(
+                  icon: Symbols.account_balance_wallet_rounded,
+                  title: 'Mes finances',
+                  forest: true,
+                  onTap: () => Get.toNamed(Routes.producerFinances),
+                ),
+                const SizedBox(height: 10),
+                Row(children: [
+                  Expanded(
+                    child: _ActionTile(
+                      icon: Symbols.map_rounded,
+                      title: 'Carte GPS',
+                      onTap: () => Get.toNamed(Routes.producerPlotsMap),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _ActionTile(
+                      icon: Symbols.eco_rounded,
+                      title: 'Cultures',
+                      forest: true,
+                      onTap: () => Get.toNamed(Routes.producerCrops),
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 10),
                 Row(children: [
                   Expanded(
                     child: _ActionTile(
@@ -143,7 +204,7 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
                 ]),
                 const SizedBox(height: 10),
                 _ActionTile(
-                  icon: Symbols.account_balance_wallet_rounded,
+                  icon: Symbols.credit_card_rounded,
                   title: 'Mes crédits',
                   onTap: () => Get.to(() => const ProducerCreditsPage()),
                 ),
@@ -193,19 +254,210 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
     ]);
   }
 
+  Widget _heroMetrics(Map<String, dynamic> s, Map<String, dynamic>? st) {
+    final ca = (s['salesValidatedTotal'] as num?) ?? 0;
+    final pending = (s['salesPendingTotal'] as num?) ?? 0;
+    final area = _totalAreaHa(st);
+    return Column(children: [
+      Row(children: [
+        Expanded(
+          child: _HeroTile(
+            icon: Symbols.payments_rounded,
+            title: 'Chiffre d’affaires',
+            value: _fmtFcfaHome(ca),
+            sub: pending > 0
+                ? '+ ${_fmtFcfaHome(pending)} en attente'
+                : 'Ventes validées · détail',
+            lime: true,
+            onTap: () => Get.toNamed(Routes.producerFinances),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: _HeroTile(
+            icon: Symbols.square_foot_rounded,
+            title: 'Superficie',
+            value: area == null
+                ? '—'
+                : '${area.toStringAsFixed(2).replaceAll('.', ',')} ha',
+            sub: 'Carte / stats',
+            lime: false,
+            onTap: () => Get.toNamed(Routes.producerPlotsMap),
+          ),
+        ),
+      ]),
+      const SizedBox(height: 10),
+      _card(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Trame CA', style: jakarta(13, weight: FontWeight.w800)),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(_fmtFcfaHome(ca),
+                        style: jakarta(15, weight: FontWeight.w800)),
+                    Text('Validé',
+                        style: jakarta(11, color: AppColors.muted)),
+                  ]),
+            ),
+            Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(_fmtFcfaHome(pending),
+                        style: jakarta(15, weight: FontWeight.w800)),
+                    Text('En attente',
+                        style: jakarta(11, color: AppColors.muted)),
+                  ]),
+            ),
+            Pressable(
+              onTap: () => Get.toNamed(Routes.producerFinances),
+              child: Text('Détail',
+                  style: jakarta(12,
+                      weight: FontWeight.w700, color: AppColors.forest)),
+            ),
+          ]),
+        ]),
+      ),
+    ]);
+  }
+
+  double? _totalAreaHa(Map<String, dynamic>? st) {
+    if (st == null) return null;
+    double sum = 0;
+    var found = false;
+    for (final key in ['cooperative', 'personnelle', 'personal', 'all']) {
+      final scope = st[key];
+      if (scope is! Map) continue;
+      final ha = scope['areaHa'] ?? scope['ha'];
+      if (ha is num) {
+        sum += ha.toDouble();
+        found = true;
+      }
+    }
+    final top = st['areaHa'] ?? st['ha'];
+    if (top is num) {
+      sum = top.toDouble();
+      found = true;
+    }
+    return found ? sum : null;
+  }
+
+  List<Widget> _cropFrame() {
+    final fromPlans = <Widget>[];
+    for (final p in plans) {
+      final campaign = '${p['campaignName'] ?? p['campaign'] ?? ''}'.trim();
+      final status = '${p['status'] ?? p['state'] ?? 'en cours'}';
+      final lines = p['lines'];
+      final entries = <Map<String, dynamic>>[];
+      if (lines is List && lines.isNotEmpty) {
+        for (final line in lines) {
+          if (line is Map) entries.add(Map<String, dynamic>.from(line));
+        }
+      } else {
+        entries.add(p);
+      }
+      for (final line in entries) {
+        final crop =
+            '${line['crop'] ?? line['culture'] ?? line['name'] ?? p['crop'] ?? p['culture'] ?? p['name'] ?? ''}'
+                .trim();
+        if (crop.isEmpty) continue;
+        final ha = line['areaHa'] ??
+            line['ha'] ??
+            line['surfaceHa'] ??
+            p['areaHa'] ??
+            p['ha'] ??
+            p['surfaceHa'];
+        final merged = Map<String, dynamic>.from(p)..addAll(line);
+        fromPlans.add(Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: _CropRow(
+            crop: crop,
+            detail: [
+              if (ha is num)
+                '${ha.toStringAsFixed(2).replaceAll('.', ',')} ha',
+              if (campaign.isNotEmpty) campaign,
+              status,
+            ].join(' · '),
+            onTap: () => Get.toNamed(Routes.producerCrop, arguments: {
+              'crop': crop,
+              'ha': ha is num ? ha : null,
+              'status': status,
+              'campaign': campaign,
+              'plot': line['plotCode'] ??
+                  line['plot'] ??
+                  p['plotCode'] ??
+                  p['plot'],
+              'plan': merged,
+              'seed': false,
+            }),
+          ),
+        ));
+      }
+    }
+    if (fromPlans.isNotEmpty) return fromPlans;
+
+    final fromStats = <Widget>[];
+    for (final key in ['cooperative', 'personnelle', 'personal']) {
+      final scope = stats?[key];
+      if (scope is! Map) continue;
+      final byCrop = scope['byCrop'];
+      if (byCrop is! List) continue;
+      for (final e in byCrop) {
+        if (e is! Map) continue;
+        final crop = '${e['crop'] ?? e['name'] ?? ''}'.trim();
+        if (crop.isEmpty) continue;
+        final ha = e['areaHa'] ?? e['ha'];
+        final kg = e['expectedKg'] ?? e['kg'];
+        fromStats.add(Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: _CropRow(
+            crop: crop,
+            detail: [
+              if (ha is num)
+                '${ha.toStringAsFixed(2).replaceAll('.', ',')} ha',
+              if (kg is num) '${kg.round()} kg prévus',
+              key == 'cooperative' ? 'coop' : 'perso',
+            ].join(' · '),
+            onTap: () => Get.toNamed(Routes.producerCrop, arguments: {
+              'crop': crop,
+              'ha': ha is num ? ha : null,
+              'statsCrop': Map<String, dynamic>.from(e),
+              'seed': false,
+            }),
+          ),
+        ));
+      }
+    }
+    if (fromStats.isNotEmpty) return fromStats;
+
+    return [
+      EmptyState(
+        icon: Symbols.eco_rounded,
+        title: 'Aucune culture en cours',
+        subtitle:
+            'Vos plans de culture et surfaces apparaîtront ici dès qu’ils seront saisis.',
+        actionLabel: 'Voir les plans',
+        onAction: () => Get.toNamed(Routes.producerPlans),
+      ),
+    ];
+  }
+
   Widget _kpiGrid(Map<String, dynamic> s) {
     num n(String k) => (s[k] as num?) ?? 0;
     return Column(children: [
       Row(children: [
-        _kpi('Charges', '${n('expensesTotal').round()} F'),
+        _kpi('Charges', _fmtFcfaHome(n('expensesTotal'))),
         const SizedBox(width: 8),
-        _kpi('Ventes validées', '${n('salesValidatedTotal').round()} F'),
+        _kpi('Ventes en attente', _fmtFcfaHome(n('salesPendingTotal'))),
       ]),
       const SizedBox(height: 8),
       Row(children: [
-        _kpi('Ventes en attente', '${n('salesPendingTotal').round()} F'),
+        _kpi('Reste dû', _fmtFcfaHome(n('creditsDue'))),
         const SizedBox(width: 8),
-        _kpi('Reste dû', '${n('creditsDue').round()} F'),
+        _kpi('Ventes validées', _fmtFcfaHome(n('salesValidatedTotal'))),
       ]),
     ]);
   }
@@ -227,6 +479,120 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
             color: Colors.white, borderRadius: BorderRadius.circular(18)),
         child: child,
       );
+}
+
+String _fmtFcfaHome(num v) {
+  final n = v.round().toString();
+  final buf = StringBuffer();
+  for (var i = 0; i < n.length; i++) {
+    final fromEnd = n.length - i;
+    buf.write(n[i]);
+    if (fromEnd > 1 && fromEnd % 3 == 1) buf.write('\u202f');
+  }
+  return '$buf F';
+}
+
+class _HeroTile extends StatelessWidget {
+  const _HeroTile({
+    required this.icon,
+    required this.title,
+    required this.value,
+    required this.sub,
+    required this.lime,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String value;
+  final String sub;
+  final bool lime;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = lime ? AppColors.lime : AppColors.forest;
+    final fg = lime ? AppColors.forest : Colors.white;
+    final muted = lime
+        ? AppColors.forest.withValues(alpha: .7)
+        : AppColors.white(.7);
+    return Pressable(
+      onTap: onTap,
+      child: Container(
+        height: 140,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(24),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Sym(icon, size: 26, color: lime ? AppColors.forest : AppColors.lime, fill: true),
+            const Spacer(),
+            Text(title,
+                style: jakarta(12, weight: FontWeight.w700, color: muted)),
+            const SizedBox(height: 2),
+            Text(value,
+                style: jakarta(18, weight: FontWeight.w800, color: fg, height: 1.1)),
+            Text(sub, style: jakarta(11, color: muted)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CropRow extends StatelessWidget {
+  const _CropRow({
+    required this.crop,
+    required this.detail,
+    required this.onTap,
+  });
+
+  final String crop;
+  final String detail;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Pressable(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Row(children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: AppColors.sage,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            alignment: Alignment.center,
+            child: const Sym(Symbols.eco_rounded,
+                size: 22, color: AppColors.forest, fill: true),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(crop, style: jakarta(14, weight: FontWeight.w800)),
+                const SizedBox(height: 2),
+                Text(detail, style: jakarta(11, color: AppColors.muted)),
+              ],
+            ),
+          ),
+          const Sym(Symbols.chevron_right_rounded,
+              size: 20, color: AppColors.muted),
+        ]),
+      ),
+    );
+  }
 }
 
 class _ActionTile extends StatelessWidget {

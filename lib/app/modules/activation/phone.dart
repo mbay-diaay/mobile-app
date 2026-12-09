@@ -16,12 +16,16 @@ import '../../services/auth_service.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
+import '../../widgets/choice_sheet.dart';
 import '../../widgets/layout.dart';
 
 /// - `first` : inscription (téléphone + code 5 chiffres + coopérative).
 /// - `password` : connexion (téléphone + code 5 chiffres).
 /// - `email` : parcours test e-mail + OTP.
 enum LoginMode { first, password, email }
+
+/// Ton du bandeau métier (attente ≠ erreur rouge).
+enum AuthBannerTone { info, waiting, error }
 
 final _codeRe = RegExp(r'^\d{5}$');
 
@@ -50,11 +54,21 @@ class PhoneController extends GetxController {
   bool _focusDisposed = false;
 
   final hidden = true.obs;
+  /// Masquage indépendant du champ « confirmer le code » (inscription).
+  final confirmHidden = true.obs;
   final revision = 0.obs;
   final error = RxnString();
   final shake = 0.obs;
   final busy = false.obs;
   final pendingMessage = RxnString();
+
+  /// Bandeau session expirée — distinct de [error], ne disparaît pas à la frappe.
+  final sessionBanner = RxnString();
+
+  /// CTA métier sous le bandeau d’erreur (« Réessayer », « Changer de coop »…).
+  final errorActionLabel = RxnString();
+  VoidCallback? errorAction;
+  final bannerTone = AuthBannerTone.info.obs;
 
   final scoops = <PublicScoop>[].obs;
   final organisations = <PublicOrganisation>[].obs;
@@ -65,6 +79,24 @@ class PhoneController extends GetxController {
   /// `F` | `H` — obligatoire à l’inscription (spec application-mobile).
   final sex = ''.obs;
 
+  String? get selectedScoopName {
+    final id = scoopId.value;
+    if (id.isEmpty) return null;
+    for (final s in scoops) {
+      if (s.id == id) return s.name;
+    }
+    return null;
+  }
+
+  String? get selectedOrgName {
+    final id = organisationId.value;
+    if (id.isEmpty) return null;
+    for (final o in organisations) {
+      if (o.id == id) return o.name;
+    }
+    return null;
+  }
+
   @override
   void onInit() {
     super.onInit();
@@ -74,7 +106,7 @@ class PhoneController extends GetxController {
         reconnect = true;
         mode.value = LoginMode.password;
         modeLocked = true;
-        error.value = 'Votre session a expiré. Reconnectez-vous.';
+        sessionBanner.value = 'Votre session a expiré. Reconnectez-vous.';
       }
       final m = args['mode'];
       if (m is LoginMode) {
@@ -97,11 +129,16 @@ class PhoneController extends GetxController {
         scoopId.value = scoops.first.id;
         await _loadOrgs();
       }
+      _clearBusinessError();
     } on ApiException catch (e) {
-      error.value = e.userMessage;
+      _applyApiError(e, retry: _loadScoops);
     } catch (e) {
       debugPrint('[ERROR][Phone._loadScoops] $e');
-      error.value = 'Impossible de charger les coopératives.';
+      _fail(
+        'Impossible de charger les coopératives.',
+        actionLabel: 'Réessayer',
+        action: _loadScoops,
+      );
     } finally {
       loadingScoops.value = false;
     }
@@ -130,6 +167,37 @@ class PhoneController extends GetxController {
     revision.value++;
   }
 
+  Future<void> openScoopSheet() async {
+    if (loadingScoops.value) return;
+    if (scoops.isEmpty) {
+      await _loadScoops();
+      if (scoops.isEmpty) return;
+    }
+    final id = await showChoiceSheet(
+      title: 'Choisir une coopérative',
+      selectedId: scoopId.value.isEmpty ? null : scoopId.value,
+      emptyHint: 'Aucune coopérative ouverte à l’inscription.',
+      items: [
+        for (final s in scoops) ChoiceItem(id: s.id, label: s.name),
+      ],
+    );
+    if (id != null) await chooseScoop(id);
+  }
+
+  Future<void> openOrgSheet() async {
+    final id = await showChoiceSheet(
+      title: 'Choisir un GIE (facultatif)',
+      selectedId: organisationId.value,
+      items: [
+        const ChoiceItem(id: '', label: 'Aucun'),
+        for (final o in organisations) ChoiceItem(id: o.id, label: o.name),
+      ],
+    );
+    if (id == null) return;
+    organisationId.value = id;
+    onChanged();
+  }
+
   bool get valid {
     revision.value;
     switch (mode.value) {
@@ -155,8 +223,9 @@ class PhoneController extends GetxController {
     mode.value = next;
     reconnect = false;
     modeLocked = false;
-    error.value = null;
+    sessionBanner.value = null;
     pendingMessage.value = null;
+    _clearBusinessError();
     revision.value++;
   }
 
@@ -167,7 +236,15 @@ class PhoneController extends GetxController {
 
   void onChanged() {
     revision.value++;
+    // Ne pas effacer sessionBanner : bandeau session ≠ erreur de saisie.
+    _clearBusinessError();
+  }
+
+  void _clearBusinessError() {
     error.value = null;
+    errorActionLabel.value = null;
+    errorAction = null;
+    bannerTone.value = AuthBannerTone.info;
   }
 
   void onPhoneChanged(String v) {
@@ -203,9 +280,82 @@ class PhoneController extends GetxController {
     }
   }
 
-  void _fail(String message) {
+  void _fail(
+    String message, {
+    AuthBannerTone tone = AuthBannerTone.error,
+    bool shakeIt = true,
+    String? actionLabel,
+    VoidCallback? action,
+  }) {
     error.value = message;
-    shake.value++;
+    bannerTone.value = tone;
+    errorActionLabel.value = actionLabel;
+    errorAction = action;
+    if (shakeIt) {
+      HapticFeedback.heavyImpact();
+      shake.value++;
+    }
+  }
+
+  void _applyApiError(ApiException e, {Future<void> Function()? retry}) {
+    debugPrint('[ERROR][Phone] $e');
+    final waiting = e.code == 'REGISTRATION_PENDING' ||
+        e.code == 'PENDING_APPROVAL' ||
+        e.code == 'ACCOUNT_PENDING';
+    if (waiting) {
+      _fail(
+        e.userMessage,
+        tone: AuthBannerTone.waiting,
+        shakeIt: false,
+        actionLabel:
+            mode.value == LoginMode.first ? 'Changer de coop' : 'Compris',
+        action: mode.value == LoginMode.first
+            ? openScoopSheet
+            : _clearBusinessError,
+      );
+      return;
+    }
+    if (e.code == 'ACTIVATION_LOCKED' || e.code == 'INVALID_ACTIVATION') {
+      _fail(
+        e.userMessage,
+        actionLabel:
+            e.code == 'ACTIVATION_LOCKED' ? 'Changer de numéro' : 'Réessayer',
+        action: () {
+          code.clear();
+          confirm.clear();
+          _clearBusinessError();
+          _requestFocus(codeFocus);
+        },
+      );
+      return;
+    }
+    if (e.isNetwork || e.code == 'RATE_LIMITED') {
+      _fail(
+        e.userMessage,
+        actionLabel: 'Réessayer',
+        action: () {
+          _clearBusinessError();
+          if (retry != null) {
+            unawaited(retry());
+          } else {
+            unawaited(submit());
+          }
+        },
+      );
+      return;
+    }
+    if (e.code == 'REGISTRATION_REFUSED' || e.code == 'ACCOUNT_REFUSED') {
+      _fail(
+        e.userMessage,
+        actionLabel: 'Changer de coop',
+        action: openScoopSheet,
+      );
+      return;
+    }
+    _fail(e.userMessage, actionLabel: 'Réessayer', action: () {
+      _clearBusinessError();
+      unawaited(submit());
+    });
   }
 
   Future<void> enterLocalSeed() async {
@@ -235,7 +385,11 @@ class PhoneController extends GetxController {
         } else if (sex.value != 'F' && sex.value != 'H') {
           _fail('Indiquez votre sexe.');
         } else if (scoopId.value.isEmpty) {
-          _fail('Choisissez votre coopérative.');
+          _fail(
+            'Choisissez votre coopérative.',
+            actionLabel: 'Choisir',
+            action: openScoopSheet,
+          );
         }
       } else if (mode.value == LoginMode.password) {
         _fail('Téléphone sénégalais et code à 5 chiffres requis.');
@@ -248,9 +402,12 @@ class PhoneController extends GetxController {
     busy.value = true;
     final auth = Get.find<AuthService>();
     try {
+      // Quitte le seed Fatou / jeton local pour frapper vraiment l’API.
+      await Get.find<SessionService>().beginRemoteAuth();
       if (mode.value == LoginMode.email) {
         final challenge =
             await auth.signIn(email: email.text, password: password.text);
+        showToast('Code envoyé', icon: Symbols.mail_rounded);
         Get.toNamed(Routes.smsCode, arguments: challenge);
         return;
       }
@@ -266,20 +423,32 @@ class PhoneController extends GetxController {
               organisationId.value.isEmpty ? null : organisationId.value,
           sex: sex.value,
         );
-        pendingMessage.value = pending.message;
-        error.value = null;
-        mode.value = LoginMode.password;
-        confirm.clear();
-        code.clear();
-        revision.value++;
+        final coop = selectedScoopName ?? 'votre coopérative';
+        final detail = (pending.message.trim().isEmpty)
+            ? 'Un responsable doit valider votre demande avant la première connexion. Vous pourrez vous connecter dès que le compte sera activé.'
+            : pending.message;
+        showToast('Demande envoyée', icon: Symbols.check_circle_rounded);
+        // Pas de PIN / download tant que la coop n’a pas validé.
+        // offAllNamed : sort du stack activation (pas d’étape 3/4).
+        SessionService.safeOffAllNamed(
+          Routes.success,
+          arguments: {
+            'title': 'Demande envoyée à $coop',
+            'sub': detail,
+            'cta': 'Aller à la connexion',
+            'route': Routes.phone,
+            'args': {'mode': LoginMode.password},
+            'showHome': false,
+          },
+        );
         return;
       }
       final user =
           await auth.signInTechnician(phone: phone.text, code: code.text);
+      showToast('Connexion réussie', icon: Symbols.check_circle_rounded);
       await _finish(auth, user);
     } on ApiException catch (e) {
-      debugPrint('[ERROR][Phone.submit] $e');
-      _fail(e.userMessage);
+      _applyApiError(e);
     } finally {
       busy.value = false;
     }
@@ -376,26 +545,33 @@ class PhoneView extends GetView<PhoneController> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     FadeSlideIn(
-                      child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            if (controller.modeLocked && !controller.reconnect)
-                              TextButton.icon(
-                                onPressed: () => Get.back(),
-                                style: TextButton.styleFrom(
-                                  foregroundColor: AppColors.white(.8),
-                                  padding: EdgeInsets.zero,
-                                ),
-                                icon: const Icon(Symbols.arrow_back_rounded,
-                                    size: 18),
-                                label: Text('common.back'.tr,
-                                    style:
-                                        jakarta(13, weight: FontWeight.w700)),
-                              )
-                            else
-                              const StepLabel(1),
-                            const StepIndicator(step: 1),
-                          ]),
+                      child: Obx(() {
+                        final isRegister =
+                            controller.mode.value == LoginMode.first;
+                        final showBack = isRegister ||
+                            (controller.modeLocked && !controller.reconnect);
+                        return Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              if (showBack)
+                                TextButton.icon(
+                                  onPressed: () => Get.back(),
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: AppColors.white(.8),
+                                    padding: EdgeInsets.zero,
+                                  ),
+                                  icon: const Icon(Symbols.arrow_back_rounded,
+                                      size: 18),
+                                  label: Text('common.back'.tr,
+                                      style:
+                                          jakarta(13, weight: FontWeight.w700)),
+                                )
+                              else
+                                const StepLabel(1),
+                              // Inscription ≠ parcours activation PIN (étapes 1–4).
+                              if (!isRegister) const StepIndicator(step: 1),
+                            ]);
+                      }),
                     ),
                     const SizedBox(height: 20),
                     FadeSlideIn(
@@ -424,348 +600,364 @@ class PhoneView extends GetView<PhoneController> {
           ),
           Expanded(
             child: RisingSheet(
-              child: FillScroll(
-                child: Obx(() {
-                  final mode = controller.mode.value;
-                  final c = controller;
-                  return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (!c.modeLocked &&
-                            !c.reconnect &&
-                            mode != LoginMode.email) ...[
-                          _ModeSwitch(controller: c),
-                          const SizedBox(height: 18),
-                        ],
-                        if (c.pendingMessage.value != null) ...[
-                          _Banner(
-                              message: null,
-                              hint: c.pendingMessage.value!,
-                              success: true),
-                          const SizedBox(height: 14),
-                        ],
-                        if (mode == LoginMode.email) ...[
-                          const _FieldLabel('E-MAIL'),
-                          const SizedBox(height: 10),
-                          Shake(
-                              trigger: c.shake.value,
-                              child: _Field(
-                                controller: c.email,
-                                focus: c.emailFocus,
-                                hint: 'prenom.nom@cradesc.example',
-                                icon: Symbols.alternate_email_rounded,
-                                keyboard: TextInputType.emailAddress,
+              child: Obx(() {
+                final mode = controller.mode.value;
+                final c = controller;
+                final theme = Theme.of(context);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: FillScroll(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (c.sessionBanner.value != null) ...[
+                              _Banner(
+                                message: c.sessionBanner.value,
+                                hint: '',
+                                tone: AuthBannerTone.waiting,
+                              ),
+                              const SizedBox(height: 14),
+                            ],
+                            if (!c.modeLocked &&
+                                !c.reconnect &&
+                                mode != LoginMode.email) ...[
+                              _ModeSwitch(controller: c),
+                              const SizedBox(height: 18),
+                            ],
+                            if (c.pendingMessage.value != null) ...[
+                              _Banner(
+                                  message: null,
+                                  hint: c.pendingMessage.value!,
+                                  tone: AuthBannerTone.info,
+                                  success: true),
+                              const SizedBox(height: 14),
+                            ],
+                            if (mode == LoginMode.email) ...[
+                              const _FieldLabel('E-MAIL'),
+                              const SizedBox(height: 10),
+                              Shake(
+                                  trigger: c.shake.value,
+                                  child: _Field(
+                                    controller: c.email,
+                                    focus: c.emailFocus,
+                                    hint: 'prenom.nom@cradesc.example',
+                                    icon: Symbols.alternate_email_rounded,
+                                    keyboard: TextInputType.emailAddress,
+                                    onChanged: c.onChanged,
+                                    onSubmitted: () =>
+                                        c._requestFocus(c.passFocus),
+                                  )),
+                              const SizedBox(height: 16),
+                              const _FieldLabel('MOT DE PASSE'),
+                              const SizedBox(height: 10),
+                              _Field(
+                                controller: c.password,
+                                focus: c.passFocus,
+                                hint: 'Mot de passe',
+                                obscure: c.hidden.value,
+                                icon: Symbols.lock_rounded,
                                 onChanged: c.onChanged,
-                                onSubmitted: () => c._requestFocus(c.passFocus),
-                              )),
-                          const SizedBox(height: 16),
-                          const _FieldLabel('MOT DE PASSE'),
-                          const SizedBox(height: 10),
-                          _Field(
-                            controller: c.password,
-                            focus: c.passFocus,
-                            hint: 'Mot de passe',
-                            obscure: c.hidden.value,
-                            icon: Symbols.lock_rounded,
-                            onChanged: c.onChanged,
-                            onSubmitted: c.submit,
-                            trailing: GestureDetector(
-                              onTap: c.hidden.toggle,
-                              child: Sym(
-                                  c.hidden.value
-                                      ? Symbols.visibility_rounded
-                                      : Symbols.visibility_off_rounded,
-                                  size: 22,
-                                  color: AppColors.muted),
-                            ),
-                          ),
-                        ] else ...[
-                          if (mode == LoginMode.first) ...[
-                            Row(children: [
-                              Expanded(
-                                child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      const _FieldLabel('PRÉNOM'),
-                                      const SizedBox(height: 10),
-                                      _Field(
-                                        controller: c.first,
-                                        focus: c.firstFocus,
-                                        hint: 'Seydou',
-                                        icon: Symbols.badge_rounded,
-                                        onChanged: c.onChanged,
-                                        onSubmitted: () =>
-                                            c._requestFocus(c.lastFocus),
-                                      ),
-                                    ]),
+                                onSubmitted: c.submit,
+                                trailing: GestureDetector(
+                                  onTap: c.hidden.toggle,
+                                  child: Sym(
+                                      c.hidden.value
+                                          ? Symbols.visibility_rounded
+                                          : Symbols.visibility_off_rounded,
+                                      size: 22,
+                                      color: AppColors.muted),
+                                ),
                               ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      const _FieldLabel('NOM'),
-                                      const SizedBox(height: 10),
-                                      _Field(
-                                        controller: c.last,
-                                        focus: c.lastFocus,
-                                        hint: 'Diop',
-                                        icon: Symbols.badge_rounded,
-                                        onChanged: c.onChanged,
-                                        onSubmitted: () =>
-                                            c._requestFocus(c.phoneFocus),
+                            ] else ...[
+                              if (mode == LoginMode.first) ...[
+                                Row(children: [
+                                  Expanded(
+                                    child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          const _FieldLabel('PRÉNOM'),
+                                          const SizedBox(height: 10),
+                                          _Field(
+                                            controller: c.first,
+                                            focus: c.firstFocus,
+                                            hint: 'Seydou',
+                                            icon: Symbols.badge_rounded,
+                                            onChanged: c.onChanged,
+                                            onSubmitted: () =>
+                                                c._requestFocus(c.lastFocus),
+                                          ),
+                                        ]),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          const _FieldLabel('NOM'),
+                                          const SizedBox(height: 10),
+                                          _Field(
+                                            controller: c.last,
+                                            focus: c.lastFocus,
+                                            hint: 'Diop',
+                                            icon: Symbols.badge_rounded,
+                                            onChanged: c.onChanged,
+                                            onSubmitted: () =>
+                                                c._requestFocus(c.phoneFocus),
+                                          ),
+                                        ]),
+                                  ),
+                                ]),
+                                const SizedBox(height: 16),
+                                const _FieldLabel('SEXE'),
+                                const SizedBox(height: 10),
+                                Row(children: [
+                                  for (final (label, value) in [
+                                    ('Femme', 'F'),
+                                    ('Homme', 'H'),
+                                  ]) ...[
+                                    if (value == 'H') const SizedBox(width: 10),
+                                    Expanded(
+                                      child: GestureDetector(
+                                        onTap: () {
+                                          c.sex.value = value;
+                                          c.onChanged();
+                                        },
+                                        child: AnimatedContainer(
+                                          duration: Motion.fast,
+                                          padding: const EdgeInsets.symmetric(
+                                              vertical: 14),
+                                          decoration: BoxDecoration(
+                                            color: c.sex.value == value
+                                                ? AppColors.forest
+                                                : Colors.white,
+                                            borderRadius:
+                                                BorderRadius.circular(16),
+                                            border: Border.all(
+                                                color: AppColors.forest,
+                                                width: 2),
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: Text(label,
+                                              style: jakarta(14,
+                                                  weight: FontWeight.w700,
+                                                  color: c.sex.value == value
+                                                      ? Colors.white
+                                                      : AppColors.forest)),
+                                        ),
                                       ),
-                                    ]),
-                              ),
-                            ]),
-                            const SizedBox(height: 16),
-                            const _FieldLabel('SEXE'),
-                            const SizedBox(height: 10),
-                            Row(children: [
-                              for (final (label, value) in [
-                                ('Femme', 'F'),
-                                ('Homme', 'H'),
-                              ]) ...[
-                                if (value == 'H') const SizedBox(width: 10),
-                                Expanded(
-                                  child: GestureDetector(
-                                    onTap: () {
-                                      c.sex.value = value;
-                                      c.onChanged();
-                                    },
-                                    child: AnimatedContainer(
-                                      duration: Motion.fast,
-                                      padding: const EdgeInsets.symmetric(
-                                          vertical: 14),
-                                      decoration: BoxDecoration(
-                                        color: c.sex.value == value
-                                            ? AppColors.forest
-                                            : Colors.white,
-                                        borderRadius: BorderRadius.circular(16),
-                                        border: Border.all(
-                                            color: AppColors.forest, width: 2),
-                                      ),
-                                      alignment: Alignment.center,
-                                      child: Text(label,
-                                          style: jakarta(14,
-                                              weight: FontWeight.w700,
-                                              color: c.sex.value == value
-                                                  ? Colors.white
-                                                  : AppColors.forest)),
                                     ),
+                                  ],
+                                ]),
+                                const SizedBox(height: 16),
+                              ],
+                              const _FieldLabel('TÉLÉPHONE'),
+                              const SizedBox(height: 10),
+                              Shake(
+                                  trigger: c.shake.value,
+                                  child: _Field(
+                                    controller: c.phone,
+                                    focus: c.phoneFocus,
+                                    hint: '77 123 45 67',
+                                    icon: Symbols.call_rounded,
+                                    keyboard: TextInputType.phone,
+                                    onChanged: () {},
+                                    onText: c.onPhoneChanged,
+                                    onSubmitted: () =>
+                                        c._requestFocus(c.codeFocus),
+                                  )),
+                              if (mode == LoginMode.first) ...[
+                                const SizedBox(height: 16),
+                                if (c.loadingScoops.value)
+                                  const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 12),
+                                    child: Center(
+                                        child: CircularProgressIndicator(
+                                            color: AppColors.forest)),
+                                  )
+                                else
+                                  ChoiceField(
+                                    label: 'COOPÉRATIVE',
+                                    placeholder: c.scoops.isEmpty
+                                        ? 'Aucune coopérative ouverte'
+                                        : 'Choisir une coopérative',
+                                    valueLabel: c.selectedScoopName,
+                                    enabled: c.scoops.isNotEmpty,
+                                    onTap: c.openScoopSheet,
+                                  ),
+                                if (c.organisations.length > 1) ...[
+                                  const SizedBox(height: 16),
+                                  ChoiceField(
+                                    label: 'GIE (FACULTATIF)',
+                                    placeholder: 'Aucun · toucher pour choisir',
+                                    valueLabel: c.selectedOrgName ?? 'Aucun',
+                                    onTap: c.openOrgSheet,
+                                  ),
+                                ],
+                              ],
+                              const SizedBox(height: 16),
+                              _FieldLabel(mode == LoginMode.first
+                                  ? 'CODE À 5 CHIFFRES'
+                                  : 'CODE DE CONNEXION'),
+                              const SizedBox(height: 10),
+                              _Field(
+                                controller: c.code,
+                                focus: c.codeFocus,
+                                hint: '48291',
+                                icon: Symbols.pin_rounded,
+                                keyboard: TextInputType.number,
+                                obscure: c.hidden.value,
+                                formatters: [
+                                  FilteringTextInputFormatter.digitsOnly,
+                                  LengthLimitingTextInputFormatter(5),
+                                ],
+                                onChanged: c.onChanged,
+                                onSubmitted: mode == LoginMode.first
+                                    ? () => c._requestFocus(c.confirmFocus)
+                                    : c.submit,
+                                trailing: GestureDetector(
+                                  onTap: c.hidden.toggle,
+                                  child: Sym(
+                                      c.hidden.value
+                                          ? Symbols.visibility_rounded
+                                          : Symbols.visibility_off_rounded,
+                                      size: 22,
+                                      color: AppColors.muted),
+                                ),
+                              ),
+                              if (mode == LoginMode.first) ...[
+                                const SizedBox(height: 16),
+                                const _FieldLabel('CONFIRMER LE CODE'),
+                                const SizedBox(height: 10),
+                                _Field(
+                                  controller: c.confirm,
+                                  focus: c.confirmFocus,
+                                  hint: 'Retapez le code',
+                                  icon: Symbols.lock_rounded,
+                                  keyboard: TextInputType.number,
+                                  obscure: c.confirmHidden.value,
+                                  formatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                    LengthLimitingTextInputFormatter(5),
+                                  ],
+                                  onChanged: c.onChanged,
+                                  onSubmitted: c.submit,
+                                  trailing: GestureDetector(
+                                    onTap: c.confirmHidden.toggle,
+                                    child: Sym(
+                                        c.confirmHidden.value
+                                            ? Symbols.visibility_rounded
+                                            : Symbols.visibility_off_rounded,
+                                        size: 22,
+                                        color: AppColors.muted),
                                   ),
                                 ),
                               ],
-                            ]),
-                            const SizedBox(height: 16),
-                          ],
-                          const _FieldLabel('TÉLÉPHONE'),
-                          const SizedBox(height: 10),
-                          Shake(
-                              trigger: c.shake.value,
-                              child: _Field(
-                                controller: c.phone,
-                                focus: c.phoneFocus,
-                                hint: '77 123 45 67',
-                                icon: Symbols.call_rounded,
-                                keyboard: TextInputType.phone,
-                                onChanged: () {},
-                                onText: c.onPhoneChanged,
-                                onSubmitted: () => c._requestFocus(c.codeFocus),
-                              )),
-                          if (mode == LoginMode.first) ...[
-                            const SizedBox(height: 16),
-                            const _FieldLabel('COOPÉRATIVE'),
-                            const SizedBox(height: 10),
-                            if (c.loadingScoops.value)
-                              const Padding(
-                                padding: EdgeInsets.symmetric(vertical: 12),
-                                child: Center(
-                                    child: CircularProgressIndicator(
-                                        color: AppColors.forest)),
-                              )
-                            else if (c.scoops.isEmpty)
-                              Text(
-                                  'Aucune coopérative ouverte à l’inscription.',
-                                  style: jakarta(13, color: AppColors.coral))
-                            else
-                              DropdownButtonFormField<String>(
-                                isExpanded: true,
-                                value: c.scoopId.value.isEmpty
-                                    ? null
-                                    : c.scoopId.value,
-                                decoration: _dropdownDec(),
-                                items: [
-                                  for (final s in c.scoops)
-                                    DropdownMenuItem(
-                                      value: s.id,
-                                      child: Text(
-                                        s.name,
-                                        overflow: TextOverflow.ellipsis,
-                                        maxLines: 1,
-                                      ),
-                                    ),
-                                ],
-                                onChanged: c.chooseScoop,
-                              ),
-                            if (c.organisations.length > 1) ...[
-                              const SizedBox(height: 16),
-                              const _FieldLabel('GIE (FACULTATIF)'),
-                              const SizedBox(height: 10),
-                              DropdownButtonFormField<String>(
-                                isExpanded: true,
-                                value: c.organisationId.value.isEmpty
-                                    ? null
-                                    : c.organisationId.value,
-                                decoration: _dropdownDec(),
-                                items: [
-                                  const DropdownMenuItem(
-                                      value: '',
-                                      child: Text('Aucun',
-                                          overflow: TextOverflow.ellipsis)),
-                                  for (final o in c.organisations)
-                                    DropdownMenuItem(
-                                      value: o.id,
-                                      child: Text(
-                                        o.name,
-                                        overflow: TextOverflow.ellipsis,
-                                        maxLines: 1,
-                                      ),
-                                    ),
-                                ],
-                                onChanged: (v) {
-                                  c.organisationId.value = v ?? '';
-                                  c.onChanged();
-                                },
-                              ),
                             ],
-                          ],
-                          const SizedBox(height: 16),
-                          _FieldLabel(mode == LoginMode.first
-                              ? 'CODE À 5 CHIFFRES'
-                              : 'CODE DE CONNEXION'),
-                          const SizedBox(height: 10),
-                          _Field(
-                            controller: c.code,
-                            focus: c.codeFocus,
-                            hint: '48291',
-                            icon: Symbols.pin_rounded,
-                            keyboard: TextInputType.number,
-                            obscure: c.hidden.value,
-                            formatters: [
-                              FilteringTextInputFormatter.digitsOnly,
-                              LengthLimitingTextInputFormatter(5),
-                            ],
-                            onChanged: c.onChanged,
-                            onSubmitted: mode == LoginMode.first
-                                ? () => c._requestFocus(c.confirmFocus)
-                                : c.submit,
-                            trailing: GestureDetector(
-                              onTap: c.hidden.toggle,
-                              child: Sym(
-                                  c.hidden.value
-                                      ? Symbols.visibility_rounded
-                                      : Symbols.visibility_off_rounded,
-                                  size: 22,
-                                  color: AppColors.muted),
+                            const SizedBox(height: 14),
+                            _Banner(
+                              message: c.error.value,
+                              hint: _hint(mode),
+                              tone: c.error.value == null
+                                  ? AuthBannerTone.info
+                                  : c.bannerTone.value,
+                              actionLabel: c.errorActionLabel.value,
+                              onAction: c.errorAction,
                             ),
-                          ),
-                          if (mode == LoginMode.first) ...[
-                            const SizedBox(height: 16),
-                            const _FieldLabel('CONFIRMER LE CODE'),
-                            const SizedBox(height: 10),
-                            _Field(
-                              controller: c.confirm,
-                              focus: c.confirmFocus,
-                              hint: 'Retapez le code',
-                              icon: Symbols.lock_rounded,
-                              keyboard: TextInputType.number,
-                              obscure: true,
-                              formatters: [
-                                FilteringTextInputFormatter.digitsOnly,
-                                LengthLimitingTextInputFormatter(5),
-                              ],
-                              onChanged: c.onChanged,
-                              onSubmitted: c.submit,
-                            ),
+                            const Spacer(),
+                            const SizedBox(height: 8),
                           ],
-                        ],
-                        const SizedBox(height: 14),
-                        _Banner(message: c.error.value, hint: _hint(mode)),
-                        const Spacer(),
-                        const SizedBox(height: 8),
-                        FadeSlideIn(
-                          delay: const Duration(milliseconds: 600),
-                          child: SwipeCta(
-                            label: switch (mode) {
-                              LoginMode.first => 'auth.tech.swipeRegister'.tr,
-                              LoginMode.password => 'auth.tech.swipeLogin'.tr,
-                              LoginMode.email => 'auth.tech.swipeOtp'.tr,
-                            },
-                            busyLabel: mode == LoginMode.first
-                                ? 'Envoi…'
-                                : 'Connexion…',
-                            onConfirm: c.busy.value ? null : c.submit,
-                          ),
                         ),
-                        if (c.reconnect ||
-                            (c.modeLocked && mode == LoginMode.password)) ...[
-                          const SizedBox(height: 10),
-                          Text(
-                            'Le code de connexion API a 5 chiffres (après validation coop). Le PIN 1234 est uniquement pour le seed local debug.',
-                            textAlign: TextAlign.center,
-                            style: jakarta(12,
-                                color: AppColors.muted, height: 1.35),
-                          ),
-                          TextButton(
-                            onPressed: c.goRegister,
-                            child: Text(
-                              'Pas encore de compte ? S’inscrire',
-                              style: jakarta(13,
+                      ),
+                    ),
+                    // CTA sticky — toujours visible hors du scroll.
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(0, 8, 0, 4),
+                      child: FadeSlideIn(
+                        delay: const Duration(milliseconds: 600),
+                        child: SwipeCta(
+                          label: switch (mode) {
+                            LoginMode.first => 'auth.tech.swipeRegister'.tr,
+                            LoginMode.password => 'auth.tech.swipeLogin'.tr,
+                            LoginMode.email => 'auth.tech.swipeOtp'.tr,
+                          },
+                          busyLabel:
+                              mode == LoginMode.first ? 'Envoi…' : 'Connexion…',
+                          onConfirm: c.busy.value ? null : c.submit,
+                        ),
+                      ),
+                    ),
+                    if (mode == LoginMode.password) ...[
+                      const SizedBox(height: 4),
+                      TextButton(
+                        onPressed: c.goRegister,
+                        child: Text(
+                          'Créer un compte',
+                          style: jakarta(14,
+                              weight: FontWeight.w800, color: AppColors.forest),
+                        ),
+                      ),
+                    ],
+                    if (mode == LoginMode.first && !c.modeLocked) ...[
+                      const SizedBox(height: 4),
+                      TextButton(
+                        onPressed: () => c.setMode(LoginMode.password),
+                        child: Text(
+                          'Se connecter',
+                          style: jakarta(14,
+                              weight: FontWeight.w800, color: AppColors.forest),
+                        ),
+                      ),
+                    ],
+                    if (kDebugMode) ...[
+                      const SizedBox(height: 4),
+                      Theme(
+                        data: theme.copyWith(dividerColor: Colors.transparent),
+                        child: ExpansionTile(
+                          tilePadding: EdgeInsets.zero,
+                          childrenPadding: EdgeInsets.zero,
+                          title: Text('Debug local',
+                              style: jakarta(12,
                                   weight: FontWeight.w700,
-                                  color: AppColors.forest),
+                                  color: AppColors.muted)),
+                          children: [
+                            Text(
+                              'PIN 1234 = déverrouillage seed uniquement (pas le code API à 5 chiffres).',
+                              textAlign: TextAlign.center,
+                              style: jakarta(11,
+                                  color: AppColors.muted, height: 1.35),
                             ),
-                          ),
-                        ],
-                        if (kDebugMode) ...[
-                          const SizedBox(height: 12),
-                          TextButton(
-                            onPressed: c.enterLocalSeed,
-                            child: Text(
-                              'auth.tech.seed'.tr,
-                              style: jakarta(13,
-                                  weight: FontWeight.w700,
-                                  color: AppColors.forest),
-                            ),
-                          ),
-                          if (!c.modeLocked)
                             TextButton(
-                              onPressed: () => c.setMode(LoginMode.email),
-                              child: Text('auth.tech.byEmail'.tr,
-                                  style: jakarta(12, color: AppColors.muted)),
+                              onPressed: c.enterLocalSeed,
+                              child: Text(
+                                'auth.tech.seed'.tr,
+                                style: jakarta(13,
+                                    weight: FontWeight.w700,
+                                    color: AppColors.forest),
+                              ),
                             ),
-                        ],
-                      ]);
-                }),
-              ),
+                            if (!c.modeLocked)
+                              TextButton(
+                                onPressed: () => c.setMode(LoginMode.email),
+                                child: Text('auth.tech.byEmail'.tr,
+                                    style: jakarta(12, color: AppColors.muted)),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                );
+              }),
             ),
           ),
         ]),
       ),
     );
   }
-
-  InputDecoration _dropdownDec() => InputDecoration(
-        filled: true,
-        fillColor: Colors.white,
-        border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(20),
-            borderSide: BorderSide.none),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      );
 }
 
 class _ModeSwitch extends StatelessWidget {
@@ -809,40 +1001,76 @@ class _ModeSwitch extends StatelessWidget {
 }
 
 class _Banner extends StatelessWidget {
-  const _Banner(
-      {required this.message, required this.hint, this.success = false});
+  const _Banner({
+    required this.message,
+    required this.hint,
+    this.success = false,
+    this.tone = AuthBannerTone.info,
+    this.actionLabel,
+    this.onAction,
+  });
   final String? message;
   final String hint;
   final bool success;
+  final AuthBannerTone tone;
+  final String? actionLabel;
+  final VoidCallback? onAction;
 
   @override
   Widget build(BuildContext context) {
-    final bad = message != null;
+    final hasMsg = message != null;
+    final waiting = hasMsg && tone == AuthBannerTone.waiting;
+    final bad = hasMsg && tone == AuthBannerTone.error;
+    final bg = bad
+        ? AppColors.redSoft
+        : (waiting ? AppColors.amberSoft : AppColors.sage);
+    final fg = bad
+        ? AppColors.redInk
+        : (waiting ? AppColors.amberInk : AppColors.forest);
+    final icon = bad
+        ? Symbols.error_rounded
+        : (waiting
+            ? Symbols.hourglass_top_rounded
+            : (success ? Symbols.check_circle_rounded : Symbols.info_rounded));
     return AnimatedContainer(
       duration: Motion.medium,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-          color: bad
-              ? AppColors.redSoft
-              : (success ? AppColors.sage : AppColors.sage),
-          borderRadius: BorderRadius.circular(16)),
-      child: Row(children: [
-        Sym(
-            bad
-                ? Symbols.error_rounded
-                : (success
-                    ? Symbols.check_circle_rounded
-                    : Symbols.info_rounded),
-            size: 20,
-            color: bad ? AppColors.redInk : AppColors.forest),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(message ?? hint,
-              style: jakarta(13,
-                  color: bad ? AppColors.redInk : AppColors.inkSoft,
-                  weight: bad ? FontWeight.w700 : FontWeight.w500)),
-        ),
-      ]),
+      decoration:
+          BoxDecoration(color: bg, borderRadius: BorderRadius.circular(16)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(children: [
+            Sym(icon, size: 20, color: fg),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(message ?? hint,
+                  style: jakarta(13,
+                      color: hasMsg ? fg : AppColors.inkSoft,
+                      weight: hasMsg ? FontWeight.w700 : FontWeight.w500)),
+            ),
+          ]),
+          if (actionLabel != null && onAction != null) ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Pressable(
+                onTap: onAction,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: fg.withValues(alpha: .12),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(actionLabel!,
+                      style: jakarta(12, weight: FontWeight.w800, color: fg)),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

@@ -71,10 +71,19 @@ Réf. code : `lib/main.dart`, `SessionService.safeOffAllNamed`, `ensureLocalSeed
 ### Symptôme
 Bande jaune « RIGHT OVERFLOWED BY … PIXELS » sur **GIE** / **Coopérative**.
 
-### Fix
-`DropdownButtonFormField(isExpanded: true)` + `Text(…, overflow: TextOverflow.ellipsis, maxLines: 1)` sur les items.
+### Fix (déc. 2026 UX)
+Les dropdowns serrés sont remplacés par une **feuille pleine largeur** (`showChoiceSheet` / `ChoiceField` dans `widgets/choice_sheet.dart`). Si un dropdown reste ailleurs : `isExpanded: true` + `Text(…, overflow: TextOverflow.ellipsis, maxLines: 1)`.
 
-Réf. : `phone.dart`, `producer_register.dart`.
+Réf. : `phone.dart`, `producer_register.dart`, `choice_sheet.dart`.
+
+---
+
+## 5. UX auth (session / inscription) — notes déc. 2026
+
+- Bandeau **session expirée** = `sessionBanner` (persisté à la frappe), distinct de `error` métier.
+- Succès inscription technicien → écran `Routes.success` « Demande envoyée à [coop] » (`showHome: false`) puis Connexion — plus seulement une bannière verte.
+- Erreurs métier : message FR court + CTA (`Réessayer`, `Changer de coop`, …) ; attente validation en **ambre**, pas en rouge.
+- Seed Fatou : reste sous **Debug local** (kDebugMode), PIN `1234` ≠ code API 5 chiffres.
 
 ---
 

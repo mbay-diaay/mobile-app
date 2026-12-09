@@ -133,16 +133,9 @@ class ApiClient extends GetxService {
     return t != null && t.isNotEmpty && !t.startsWith(localTokenPrefix);
   }
 
-  /// Seed / démo : ne jamais expulser vers Reconnexion.
-  bool get protectSeedSession {
-    if (isLocalSession) return true;
-    try {
-      if (Get.isRegistered<SessionService>()) {
-        return Get.find<SessionService>().isDemoSeed;
-      }
-    } catch (_) {}
-    return false;
-  }
+  /// Seed / session `local:` uniquement — un vrai JWT API ne doit JAMAIS
+  /// être bloqué par un ancien flag démo (sinon plus aucun appel `/me`).
+  bool get protectSeedSession => isLocalSession;
 
   /// Identifiant d'installation de cet appareil, envoyé dans l'en-tête `X-Device-Id`.
   String? get installationId => _installationId;
@@ -170,6 +163,13 @@ class ApiClient extends GetxService {
       }
       if (refreshToken != null) {
         await _storage.write(key: _kRefresh, value: refreshToken);
+      }
+      // Vrai JWT → éteint le flag seed pour ne plus court-circuiter l’API.
+      if (accessToken != null &&
+          accessToken.isNotEmpty &&
+          !accessToken.startsWith(localTokenPrefix) &&
+          Get.isRegistered<SessionService>()) {
+        unawaited(Get.find<SessionService>().clearDemoSeedFlag());
       }
     } catch (e) {
       debugPrint("[ERROR][ApiClient.setTokens] $e");

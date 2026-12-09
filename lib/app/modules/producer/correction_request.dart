@@ -69,12 +69,18 @@ class CorrectionRequestController extends GetxController {
     }
   }
 
-  bool get valid => detail.text.trim().length >= 8;
+  /// Observé par l’`Obx` du SwipeCta (GetX exige au moins un `.obs` lu dedans).
+  final detailOk = false.obs;
   final busy = false.obs;
   final error = RxnString();
 
+  void _syncDetailOk() {
+    detailOk.value = detail.text.trim().length >= 8;
+  }
+
   Future<void> submit() async {
-    if (!valid) {
+    _syncDetailOk();
+    if (!detailOk.value) {
       shake.value++;
       return;
     }
@@ -187,30 +193,34 @@ class CorrectionRequestView extends GetView<CorrectionRequestController> {
                 const SizedBox(height: 16),
                 FadeSlideIn(
                   delay: Motion.stagger(3),
-                  child: Shake(
-                    trigger: c.shake.value,
-                    child: TextField(
-                      controller: c.detail,
-                      onChanged: (_) => c.field.refresh(),
-                      maxLines: 4,
-                      decoration: InputDecoration(
-                        labelText: 'Précisez la correction',
-                        hintText: 'Ex. le bon numéro est 77 123 45 67',
-                        filled: true,
-                        fillColor: Colors.white,
-                        border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: BorderSide.none),
-                      ),
-                    ),
-                  ),
+                  child: Obx(() => Shake(
+                        trigger: c.shake.value,
+                        child: TextField(
+                          controller: c.detail,
+                          onChanged: (_) => c._syncDetailOk(),
+                          maxLines: 4,
+                          decoration: InputDecoration(
+                            labelText: 'Précisez la correction',
+                            hintText: 'Ex. le bon numéro est 77 123 45 67',
+                            filled: true,
+                            fillColor: Colors.white,
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(16),
+                                borderSide: BorderSide.none),
+                          ),
+                        ),
+                      )),
                 ),
                 const Spacer(),
                 const SizedBox(height: 16),
                 Obx(() => SwipeCta(
-                      label: 'Glissez pour envoyer',
+                      label: c.busy.value
+                          ? 'Envoi…'
+                          : 'Glissez pour envoyer',
                       icon: Symbols.send_rounded,
-                      onConfirm: c.valid ? c.submit : null,
+                      onConfirm: c.detailOk.value && !c.busy.value
+                          ? c.submit
+                          : null,
                     )),
               ],
             ),

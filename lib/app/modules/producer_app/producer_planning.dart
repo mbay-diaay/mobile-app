@@ -220,6 +220,9 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
       return;
     }
     try {
+      final now = DateTime.now();
+      final sowingMonth =
+          '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}';
       await _me.createPlan({
         'campaign': campaign.text.trim(),
         'lines': [
@@ -227,7 +230,8 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
             'crop': crop.text.trim(),
             'areaHa': ha,
             'expectedKg': kg,
-            'sowingMonth': DateTime.now().month,
+            // Contrat API : YYYY-MM (pas un entier de mois).
+            'sowingMonth': sowingMonth,
           }
         ],
       });

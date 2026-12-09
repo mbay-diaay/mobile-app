@@ -209,20 +209,32 @@ class _SwipeCtaState extends State<SwipeCta> with TickerProviderStateMixin {
     if (!_enabled || _pos.isAnimating) return;
     HapticFeedback.selectionClick();
     await _pos.animateTo(.18, duration: Motion.fast, curve: Motion.smooth);
-    if (mounted)
+    if (mounted) {
       await _pos.animateBack(0,
           duration: Motion.medium, curve: Curves.elasticOut);
+    }
   }
 
   Future<void> _confirm() async {
     setState(() => _busy = true);
     HapticFeedback.mediumImpact();
     await _pos.animateTo(1, duration: Motion.fast, curve: Motion.smooth);
-    await widget.onConfirm!();
+    var failed = false;
+    try {
+      await widget.onConfirm!();
+    } catch (_) {
+      // Les contrôleurs gèrent en général l’erreur ; ce filet couvre les throws.
+      failed = true;
+      HapticFeedback.heavyImpact();
+    }
+    if (!failed && mounted) {
+      HapticFeedback.lightImpact();
+    }
     if (!mounted) return;
     // Page quittée : on attend qu'elle soit recouverte avant de remettre à zéro.
-    if (ModalRoute.of(context)?.isCurrent == false)
+    if (ModalRoute.of(context)?.isCurrent == false) {
       await Future.delayed(Motion.page + Motion.fast);
+    }
     if (!mounted) return;
     setState(() => _busy = false);
     _pos.animateBack(0, duration: Motion.medium, curve: Motion.spring);
@@ -243,12 +255,15 @@ class _SwipeCtaState extends State<SwipeCta> with TickerProviderStateMixin {
         onHorizontalDragEnd: _release,
         child: AnimatedContainer(
           duration: Motion.medium,
+          width: double.infinity,
           height: h,
           padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(
               color: widget.bg, borderRadius: BorderRadius.circular(20)),
           child: LayoutBuilder(builder: (_, c) {
-            _travel = (c.maxWidth - thumb).clamp(1, double.infinity);
+            // Garde-fou : largeur effondrée (parent sans contraintes) → pas d’overflow Row.
+            final maxW = c.maxWidth.isFinite ? c.maxWidth : 0.0;
+            _travel = (maxW - thumb).clamp(1, double.infinity);
             return AnimatedBuilder(
               animation: Listenable.merge([_pos, _shimmer]),
               builder: (_, __) {
@@ -291,17 +306,24 @@ class _SwipeCtaState extends State<SwipeCta> with TickerProviderStateMixin {
                                     .toList(),
                               ).createShader(r);
                             },
-                            child: Text(label,
-                                textAlign: TextAlign.center,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: jakarta(15,
-                                    weight: FontWeight.w800, color: widget.fg)),
+                            child: LayoutBuilder(builder: (_, lc) {
+                              // Largeurs étroites : typo un peu plus petite pour
+                              // garder le sens (« Glissez pour vous connecter »).
+                              final narrow = lc.maxWidth < 200;
+                              return Text(label,
+                                  textAlign: TextAlign.center,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: jakarta(narrow ? 13 : 14,
+                                      weight: FontWeight.w800,
+                                      color: widget.fg));
+                            }),
                           ),
                         ),
                         if (!_busy)
                           Sym(Symbols.keyboard_double_arrow_right_rounded,
-                              size: 20, color: widget.fg.withValues(alpha: .5)),
+                              size: 18, color: widget.fg.withValues(alpha: .5)),
                       ]),
                     ),
                   ),

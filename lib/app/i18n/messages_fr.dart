@@ -141,6 +141,13 @@ const Map<String, String> messagesFr = {
   'prod.home.tilePlots': 'Mes parcelles',
   'prod.home.tileFix': 'Correction',
   'prod.home.tileFixSub': 'Signaler',
+  'prod.home.tileRevenue': 'Chiffre d’affaires',
+  'prod.home.tileRevenueSub': 'Ventes validées',
+  'prod.home.tileArea': 'Superficie exploitée',
+  'prod.home.tileAreaSub': 'Total en culture',
+  'prod.home.cropsTitle': 'Cultures en cours',
+  'prod.home.cropsEmpty':
+      'Aucune culture en cours pour le moment. Elles apparaîtront après vos plans / le passage du technicien.',
   'prod.home.stats': 'En un coup d’œil',
   'prod.home.statPlots': 'Parcelles',
   'prod.home.statHa': 'Surface (ha)',
@@ -157,6 +164,12 @@ const Map<String, String> messagesFr = {
   'prod.home.nextAlerts': 'Voir les alertes',
   'prod.home.nextAlertsSub': 'Irrigation, récolte, réunions SCOOP',
   'prod.home.ctaFix': 'Glissez pour demander une correction',
+  'prod.home.ctaCrops': 'Glissez pour voir les cultures en cours',
+  'prod.home.ctaFinances': 'Glissez pour ouvrir mes finances',
+  'prod.home.nextFinances': 'Mes finances',
+  'prod.home.nextFinancesSub': 'Charges, ventes et CA par culture',
+  'prod.home.nextMap': 'Carte des parcelles',
+  'prod.home.nextMapSub': 'Points GPS de vos terrains',
   'prod.home.empty':
       'Pas encore de parcelles synchronisées. Après le passage du technicien, elles apparaîtront ici.',
   'prod.home.hint':
@@ -166,6 +179,7 @@ const Map<String, String> messagesFr = {
   'prod.plotsLeadCount': '@n parcelle(s) · @ha ha au total',
   'prod.plotsEmpty':
       'Aucune parcelle pour l’instant. Après le passage du technicien, elles apparaîtront ici avec la surface et la culture.',
+  'prod.plots.mapCta': 'Voir sur la carte',
   'prod.plot.measured': 'Mesurée',
   'prod.plot.declared': 'Déclarée',
   'prod.plot.openCal': 'Glissez pour le calendrier cultural',

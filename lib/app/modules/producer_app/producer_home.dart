@@ -143,10 +143,10 @@ class ProducerHomeView extends GetView<ProducerHomeController> {
                             bottom: bottom,
                             title: 'Parcelles & crédits',
                             subtitle:
-                                'Les parcelles arrivent via la fiche liée. Consultez aussi vos crédits API.',
-                            actionLabel: 'Voir mes crédits',
+                                'Carte GPS si l’API fournit des coords ; crédits via /me/credits.',
+                            actionLabel: 'Carte des parcelles',
                             onAction: () =>
-                                Get.to(() => const ProducerCreditsPage()),
+                                Get.toNamed(Routes.producerPlotsMap),
                           ),
                     2 => c.isSeed
                         ? _CalendarTab(bottom: bottom)
@@ -397,25 +397,71 @@ class _HomeTab extends GetView<ProducerHomeController> {
             item(Row(children: [
               Expanded(
                 child: _BigTile(
-                  icon: Symbols.pentagon_rounded,
-                  title: 'prod.home.tilePlots'.tr,
-                  sub: demo ? '${plots.length}' : '0',
+                  icon: Symbols.payments_rounded,
+                  title: 'prod.home.tileRevenue'.tr,
+                  sub: demo
+                      ? _fmtFcfa(ProducerCatalog.demoRevenueFcfa)
+                      : '—',
                   variant: _TileVariant.lime,
-                  onTap: () => c.go(1),
+                  onTap: () => Get.toNamed(Routes.producerFinances,
+                      arguments: {'seed': demo}),
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: _BigTile(
-                  icon: Symbols.edit_note_rounded,
-                  title: 'prod.home.tileFix'.tr,
-                  sub: 'prod.home.tileFixSub'.tr,
+                  icon: Symbols.square_foot_rounded,
+                  title: 'prod.home.tileArea'.tr,
+                  sub: demo
+                      ? '${ha.toStringAsFixed(2).replaceAll('.', ',')} ha'
+                      : '—',
                   variant: _TileVariant.forest,
-                  onTap: () => Get.toNamed(Routes.correctionRequest,
-                      arguments: c.user),
+                  onTap: () => c.go(1),
                 ),
               ),
             ])),
+            const SizedBox(height: 14),
+            item(Row(children: [
+              Text('prod.home.cropsTitle'.tr,
+                  style: jakarta(16, weight: FontWeight.w800, tracking: -.01)),
+              const Spacer(),
+              if (demo)
+                Pressable(
+                  onTap: () => Get.toNamed(Routes.producerCrops,
+                      arguments: const {'seed': true}),
+                  child: Text('prod.home.seeAll'.tr,
+                      style: jakarta(12,
+                          weight: FontWeight.w700, color: AppColors.forest)),
+                ),
+            ])),
+            const SizedBox(height: 10),
+            if (demo) ...[
+              for (final (j, crop) in ProducerCatalog.cropsInProgress.indexed)
+                Padding(
+                  padding: EdgeInsets.only(
+                      bottom: j < ProducerCatalog.cropsInProgress.length - 1
+                          ? 8
+                          : 0),
+                  child: item(_CropInProgressCard(
+                    crop: crop.crop,
+                    plot: crop.plot,
+                    ha: crop.ha,
+                    status: crop.status,
+                    onTap: () => Get.toNamed(Routes.producerCrop, arguments: {
+                      'crop': crop.crop,
+                      'plot': crop.plot,
+                      'ha': crop.ha,
+                      'status': crop.status,
+                      'seed': true,
+                    }),
+                  )),
+                ),
+            ] else ...[
+              item(_EmptyCard(
+                icon: Symbols.eco_rounded,
+                body: 'prod.home.cropsEmpty'.tr,
+              )),
+            ],
             const SizedBox(height: 14),
             item(Text('prod.home.stats'.tr,
                 style: jakarta(16, weight: FontWeight.w800, tracking: -.01))),
@@ -425,6 +471,10 @@ class _HomeTab extends GetView<ProducerHomeController> {
                 label: 'prod.home.statPlots'.tr,
                 value: demo ? '${plots.length}' : '0',
                 icon: Symbols.pentagon_rounded,
+                onTap: demo
+                    ? () => Get.toNamed(Routes.producerPlotsMap,
+                        arguments: const {'seed': true})
+                    : null,
               ),
               const SizedBox(width: 8),
               _Kpi(
@@ -433,6 +483,7 @@ class _HomeTab extends GetView<ProducerHomeController> {
                     ? ha.toStringAsFixed(2).replaceAll('.', ',')
                     : '—',
                 icon: Symbols.square_foot_rounded,
+                onTap: demo ? () => c.go(1) : null,
               ),
               const SizedBox(width: 8),
               _Kpi(
@@ -440,6 +491,10 @@ class _HomeTab extends GetView<ProducerHomeController> {
                 value: demo ? ProducerCatalog.mainCrop : '—',
                 icon: Symbols.eco_rounded,
                 small: true,
+                onTap: demo
+                    ? () => Get.toNamed(Routes.producerCrops,
+                        arguments: const {'seed': true})
+                    : null,
               ),
             ])),
             if (demo) ...[
@@ -497,6 +552,22 @@ class _HomeTab extends GetView<ProducerHomeController> {
                 style: jakarta(16, weight: FontWeight.w800))),
             const SizedBox(height: 10),
             item(_ActionRow(
+              icon: Symbols.account_balance_wallet_rounded,
+              title: 'prod.home.nextFinances'.tr,
+              sub: 'prod.home.nextFinancesSub'.tr,
+              onTap: () => Get.toNamed(Routes.producerFinances,
+                  arguments: {'seed': demo}),
+            )),
+            const SizedBox(height: 8),
+            item(_ActionRow(
+              icon: Symbols.map_rounded,
+              title: 'prod.home.nextMap'.tr,
+              sub: 'prod.home.nextMapSub'.tr,
+              onTap: () => Get.toNamed(Routes.producerPlotsMap,
+                  arguments: {'seed': demo}),
+            )),
+            const SizedBox(height: 8),
+            item(_ActionRow(
               icon: Symbols.calendar_month_rounded,
               title: 'prod.home.nextCal'.tr,
               sub: 'prod.home.nextCalSub'.tr,
@@ -511,14 +582,94 @@ class _HomeTab extends GetView<ProducerHomeController> {
             )),
             const SizedBox(height: 20),
             item(SwipeCta.dark(
-              label: 'prod.home.ctaFix'.tr,
-              onConfirm: () async => Get.toNamed(Routes.correctionRequest,
-                  arguments: c.user),
+              label: 'prod.home.ctaCrops'.tr,
+              onConfirm: () async => Get.toNamed(Routes.producerCrops,
+                  arguments: {'seed': demo}),
             )),
+            if (demo) ...[
+              const SizedBox(height: 10),
+              item(SwipeCta(
+                label: 'prod.home.ctaFinances'.tr,
+                onConfirm: () async => Get.toNamed(Routes.producerFinances,
+                    arguments: const {'seed': true}),
+              )),
+            ],
           ],
         ),
       ),
     ]);
+  }
+}
+
+String _fmtFcfa(num v) {
+  final n = v.round().toString();
+  final buf = StringBuffer();
+  for (var i = 0; i < n.length; i++) {
+    final fromEnd = n.length - i;
+    buf.write(n[i]);
+    if (fromEnd > 1 && fromEnd % 3 == 1) buf.write('\u202f');
+  }
+  return '$buf F';
+}
+
+class _CropInProgressCard extends StatelessWidget {
+  const _CropInProgressCard({
+    required this.crop,
+    required this.plot,
+    required this.ha,
+    required this.status,
+    required this.onTap,
+  });
+
+  final String crop;
+  final String plot;
+  final double ha;
+  final String status;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Pressable(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: AppColors.sage),
+        ),
+        child: Row(children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: AppColors.sage,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            alignment: Alignment.center,
+            child: const Sym(Symbols.eco_rounded,
+                size: 22, color: AppColors.forest, fill: true),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(crop,
+                    style: jakarta(14, weight: FontWeight.w800, height: 1.2)),
+                const SizedBox(height: 2),
+                Text(
+                  '$plot · ${ha.toStringAsFixed(2).replaceAll('.', ',')} ha · $status',
+                  style: jakarta(11, color: AppColors.muted),
+                ),
+              ],
+            ),
+          ),
+          const Sym(Symbols.chevron_right_rounded,
+              size: 20, color: AppColors.muted),
+        ]),
+      ),
+    );
   }
 }
 
@@ -559,12 +710,18 @@ class _BigTile extends StatelessWidget {
                 fill: true),
             const Spacer(),
             Text(title,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
                 style: jakarta(14,
                     weight: FontWeight.w800,
                     color: lime ? AppColors.forest : Colors.white,
                     height: 1.2)),
             const SizedBox(height: 2),
             Text(sub,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
                 style: jakarta(12,
                     weight: FontWeight.w600,
                     color: lime
@@ -583,39 +740,49 @@ class _Kpi extends StatelessWidget {
     required this.value,
     required this.icon,
     this.small = false,
+    this.onTap,
   });
   final String label;
   final String value;
   final IconData icon;
   final bool small;
+  final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Expanded(
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: AppColors.sage),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Sym(icon, size: 18, color: AppColors.forest),
-              const SizedBox(height: 8),
-              Text(value,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: jakarta(small ? 14 : 22,
-                      weight: FontWeight.w800,
-                      color: AppColors.forest,
-                      tracking: -.02)),
-              const SizedBox(height: 2),
-              Text(label, style: jakarta(11, color: AppColors.muted)),
-            ],
-          ),
-        ),
-      );
+  Widget build(BuildContext context) {
+    final card = Container(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.sage),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Sym(icon, size: 18, color: AppColors.forest),
+          const SizedBox(height: 8),
+          Text(value,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              style: jakarta(small ? 14 : 22,
+                  weight: FontWeight.w800,
+                  color: AppColors.forest,
+                  tracking: -.02)),
+          const SizedBox(height: 2),
+          Text(label,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              style: jakarta(11, color: AppColors.muted)),
+        ],
+      ),
+    );
+    return Expanded(
+      child: onTap == null ? card : Pressable(onTap: onTap, child: card),
+    );
+  }
 }
 
 class _ActionRow extends StatelessWidget {
@@ -687,6 +854,29 @@ class _PlotsTab extends GetView<ProducerHomeController> {
                   : 'prod.plotsLead'.tr,
               style: jakarta(13, color: AppColors.white(.7)),
             ),
+            if (demo) ...[
+              const SizedBox(height: 12),
+              Pressable(
+                onTap: () => Get.toNamed(Routes.producerPlotsMap,
+                    arguments: const {'seed': true}),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.lime,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    const Sym(Symbols.map_rounded,
+                        size: 18, color: AppColors.forest),
+                    const SizedBox(width: 8),
+                    Text('prod.plots.mapCta'.tr,
+                        style: jakarta(13,
+                            weight: FontWeight.w800, color: AppColors.forest)),
+                  ]),
+                ),
+              ),
+            ],
           ],
         ),
       ),

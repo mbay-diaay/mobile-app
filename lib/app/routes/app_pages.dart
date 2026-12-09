@@ -16,8 +16,12 @@ import '../modules/producer/correction_request.dart';
 import '../modules/producer/new_producer.dart';
 import '../modules/producer/producer_detail.dart';
 import '../modules/producer/producer_space.dart';
+import '../modules/producer_app/producer_crop_detail.dart';
+import '../modules/producer_app/producer_crops_list.dart';
+import '../modules/producer_app/producer_finances.dart';
 import '../modules/producer_app/producer_home.dart';
 import '../modules/producer_app/producer_login.dart';
+import '../modules/producer_app/producer_plots_map.dart';
 import '../modules/producer_app/producer_register.dart';
 import '../modules/producer_app/producer_welcome.dart';
 import '../modules/shell/shell.dart';
@@ -235,6 +239,26 @@ abstract final class AppPages {
     GetPage(
       name: Routes.producerDossier,
       page: () => const ProducerDossierPage(),
+      transition: Transition.downToUp,
+    ),
+    GetPage(
+      name: Routes.producerCrop,
+      page: () => const ProducerCropDetailPage(),
+      transition: Transition.cupertino,
+    ),
+    GetPage(
+      name: Routes.producerCrops,
+      page: () => const ProducerCropsListPage(),
+      transition: Transition.cupertino,
+    ),
+    GetPage(
+      name: Routes.producerPlotsMap,
+      page: () => const ProducerPlotsMapPage(),
+      transition: Transition.fadeIn,
+    ),
+    GetPage(
+      name: Routes.producerFinances,
+      page: () => const ProducerFinancesPage(),
       transition: Transition.downToUp,
     ),
     GetPage(

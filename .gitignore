@@ -34,6 +34,11 @@ migrate_working_dir/
 /coverage/
 /dist/
 
+# Env / secrets (ne jamais committer)
+.env
+.env.*
+!.env.example
+
 # Keystore release (ne jamais committer)
 **/key.properties
 **/*.jks

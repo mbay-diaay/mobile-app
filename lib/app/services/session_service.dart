@@ -366,6 +366,25 @@ class SessionService extends GetxService {
     await _prefs.remove(_kDemoSeed);
   }
 
+  /// Avant une connexion / inscription API : quitte le mode seed local
+  /// (jeton `local:`, catalogue démo) pour que `ApiClient` frappe vraiment le serveur.
+  Future<void> beginRemoteAuth() async {
+    final api = Get.find<ApiClient>();
+    if (api.isLocalSession) {
+      await api.clearTokens();
+    }
+    await clearDemoSeedFlag();
+    if (account.value.email == seedTechEmail) {
+      account.value =
+          const TestAccount('', 'Technicien', 'Technicien', 'T', '');
+      await _prefs.remove(_kEmail);
+      await _prefs.remove(_kName);
+      await _prefs.remove(_kScoop);
+    }
+    debugPrint(
+        '[SESSION] beginRemoteAuth — seed local désactivé, API autorisée');
+  }
+
   /// Pose le mode seed complet : jeton `local:`, catalogue, PIN, compte Fatou.
   /// [quiet] : ne recharge pas les listes Rx si déjà en seed (évite rebuild
   /// pendant `Get.offAllNamed` → crash `_dependents.isEmpty`).

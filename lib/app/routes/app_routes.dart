@@ -38,5 +38,9 @@ abstract final class Routes {
   static const producerPlans = '/producer-app/plans';
   static const producerStats = '/producer-app/stats';
   static const producerDossier = '/producer-app/dossier';
+  static const producerCrop = '/producer-app/crop';
+  static const producerCrops = '/producer-app/crops';
+  static const producerPlotsMap = '/producer-app/plots-map';
+  static const producerFinances = '/producer-app/finances';
   static const accountSettings = '/account/settings';
 }

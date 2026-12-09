@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
@@ -11,9 +12,129 @@ import '../../services/network_service.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
+import '../../widgets/empty_state.dart';
 import '../../widgets/layout.dart';
 import 'producers.dart' show ProducerRow;
 import 'shell.dart';
+
+/// Une action prioritaire du jour (au-dessus des tuiles).
+class _DayAction {
+  const _DayAction({
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.onTap,
+    this.urgent = false,
+  });
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final VoidCallback onTap;
+  final bool urgent;
+}
+
+_DayAction _primaryDayAction(SessionService s) {
+  if (s.toFix.isNotEmpty) {
+    return _DayAction(
+      title:
+          'Corriger ${s.toFix.length} dossier${s.toFix.length > 1 ? 's' : ''}',
+      subtitle: 'Des fiches attendent une correction',
+      icon: Symbols.priority_high_rounded,
+      urgent: true,
+      onTap: () => Get.toNamed(Routes.sync),
+    );
+  }
+  if (s.pending.isNotEmpty) {
+    return _DayAction(
+      title:
+          'Envoyer ${s.pending.length} élément${s.pending.length > 1 ? 's' : ''}',
+      subtitle: 'File d’attente prête à synchroniser',
+      icon: Symbols.cloud_upload_rounded,
+      onTap: () => Get.toNamed(Routes.sync),
+    );
+  }
+  if (s.todoCount.value > 0) {
+    return _DayAction(
+      title: 'Continuer les dossiers à compléter',
+      subtitle:
+          '${s.todoCount.value} fiche${s.todoCount.value > 1 ? 's' : ''} en attente',
+      icon: Symbols.checklist_rounded,
+      onTap: () => _goTab(3),
+    );
+  }
+  if (s.recent.isNotEmpty) {
+    final p = s.recent.first;
+    return _DayAction(
+      title: 'Reprendre ${p.name}',
+      subtitle: 'Dernière fiche consultée · ${p.code}',
+      icon: Symbols.person_rounded,
+      onTap: () => Get.toNamed(Routes.producer, arguments: p),
+    );
+  }
+  return _DayAction(
+    title: 'Créer un producteur',
+    subtitle: 'Démarrer le recensement du jour',
+    icon: Symbols.person_add_rounded,
+    onTap: () => Get.toNamed(Routes.newProducer),
+  );
+}
+
+Widget _dayActionCard(_DayAction a) {
+  return FadeSlideIn(
+    delay: const Duration(milliseconds: 160),
+    child: Pressable(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        a.onTap();
+      },
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: a.urgent ? AppColors.coral : AppColors.forest,
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: Row(children: [
+          IconTile(
+            a.icon,
+            size: 48,
+            radius: 16,
+            iconSize: 24,
+            bg: a.urgent ? AppColors.maroon : AppColors.lime,
+            fg: a.urgent ? AppColors.coral : AppColors.forest,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Action du jour',
+                    style: jakarta(11,
+                        weight: FontWeight.w700,
+                        color: a.urgent
+                            ? AppColors.maroon.withValues(alpha: .7)
+                            : AppColors.white(.65))),
+                const SizedBox(height: 2),
+                Text(a.title,
+                    style: jakarta(16,
+                        weight: FontWeight.w800,
+                        color: a.urgent ? AppColors.maroon : Colors.white)),
+                const SizedBox(height: 2),
+                Text(a.subtitle,
+                    style: jakarta(12,
+                        color: a.urgent
+                            ? AppColors.maroon.withValues(alpha: .8)
+                            : AppColors.white(.72))),
+              ],
+            ),
+          ),
+          Sym(Symbols.arrow_forward_rounded,
+              color: a.urgent ? AppColors.maroon : AppColors.lime),
+        ]),
+      ),
+    ),
+  );
+}
 
 /// Accueil : variante A (07, hors ligne) ou B (08, en ligne) selon le réseau.
 class HomeTab extends StatelessWidget {
@@ -173,6 +294,47 @@ class _HomeOffline extends StatelessWidget {
           padding:
               EdgeInsets.fromLTRB(16, 16, 16, ShellView.bottomInset(context)),
           children: [
+            Obx(() => _dayActionCard(_primaryDayAction(s))),
+            const SizedBox(height: 12),
+            FadeSlideIn(
+              delay: const Duration(milliseconds: 200),
+              child: Pressable(
+                onTap: () {
+                  final net = Get.find<NetworkService>();
+                  if (!net.online.value) net.toggle();
+                  showToast(
+                    net.online.value
+                        ? 'offline.toastOn'.tr
+                        : 'Hors ligne (simulation active)',
+                    icon: net.online.value
+                        ? Symbols.wifi_rounded
+                        : Symbols.wifi_off_rounded,
+                  );
+                },
+                child: Container(
+                  width: double.infinity,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: AppColors.amberSoft,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Row(children: [
+                    const Sym(Symbols.wifi_off_rounded,
+                        size: 20, color: AppColors.amberInk),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Hors ligne — travail local possible. Touchez pour réessayer le réseau.',
+                        style: jakarta(12.5,
+                            weight: FontWeight.w700, color: AppColors.amberInk),
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
             Row(children: [
               Expanded(
                 child: FadeSlideIn(
@@ -181,7 +343,7 @@ class _HomeOffline extends StatelessWidget {
                   child: _BigTile(
                     icon: Symbols.person_add_rounded,
                     title: 'home.newProducer'.tr,
-                    height: 172,
+                    height: 148,
                     variant: _TileVariant.lime,
                     route: Routes.newProducer,
                   ),
@@ -195,7 +357,7 @@ class _HomeOffline extends StatelessWidget {
                   child: _BigTile(
                     icon: Symbols.location_on_rounded,
                     title: 'home.survey'.tr,
-                    height: 172,
+                    height: 148,
                     variant: _TileVariant.forest,
                     route: Routes.survey,
                   ),
@@ -262,93 +424,9 @@ class _HomeOffline extends StatelessWidget {
                 ),
               ),
             ]),
-            const SizedBox(height: 10),
-            Row(children: [
-              Expanded(
-                child: FadeSlideIn(
-                  delay: Motion.stagger(6, base: 200),
-                  child: _SmallCard(
-                    icon: Symbols.sell_rounded,
-                    bg: AppColors.sage,
-                    fg: AppColors.forest,
-                    title: 'Prix marché',
-                    sub: 'Relevé',
-                    onTap: () => Get.toNamed(Routes.techPrices),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: FadeSlideIn(
-                  delay: Motion.stagger(7, base: 200),
-                  child: _SmallCard(
-                    icon: Symbols.agriculture_rounded,
-                    bg: AppColors.amberIconBg,
-                    fg: AppColors.amberIcon,
-                    title: 'Opérations',
-                    sub: 'Culture',
-                    onTap: () => Get.toNamed(Routes.techOperations),
-                  ),
-                ),
-              ),
-            ]),
-            const SizedBox(height: 10),
-            FadeSlideIn(
-              delay: Motion.stagger(8, base: 200),
-              child: _SmallCard(
-                icon: Symbols.folder_rounded,
-                bg: AppColors.forest,
-                fg: AppColors.lime,
-                title: 'Dossiers',
-                sub: 'Recensement API',
-                onTap: () => Get.toNamed(Routes.techDossiers),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Row(children: [
-              Expanded(
-                child: FadeSlideIn(
-                  delay: Motion.stagger(9, base: 200),
-                  child: _SmallCard(
-                    icon: Symbols.handshake_rounded,
-                    bg: AppColors.sage,
-                    fg: AppColors.forest,
-                    title: 'Aide plan',
-                    sub: 'plan.assist',
-                    onTap: () => Get.toNamed(Routes.techAssist),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: FadeSlideIn(
-                  delay: Motion.stagger(10, base: 200),
-                  child: _SmallCard(
-                    icon: Symbols.warning_rounded,
-                    bg: AppColors.amberIconBg,
-                    fg: AppColors.amberIcon,
-                    title: 'Agro',
-                    sub: 'Alertes',
-                    onTap: () => Get.toNamed(Routes.techAgro),
-                  ),
-                ),
-              ),
-            ]),
-            const SizedBox(height: 10),
-            FadeSlideIn(
-              delay: Motion.stagger(11, base: 200),
-              child: _SmallCard(
-                icon: Symbols.analytics_rounded,
-                bg: AppColors.blueSoft,
-                fg: AppColors.blueInk,
-                title: 'Périmètre',
-                sub: 'Stats · SCOOP · GIE',
-                onTap: () => Get.toNamed(Routes.techPerimeter),
-              ),
-            ),
             const SizedBox(height: 14),
             FadeSlideIn(
-              delay: Motion.stagger(12, base: 200),
+              delay: Motion.stagger(6, base: 200),
               child: Row(children: [
                 Expanded(
                     child: Text('home.recent'.tr,
@@ -363,24 +441,34 @@ class _HomeOffline extends StatelessWidget {
               ]),
             ),
             const SizedBox(height: 10),
-            // Hauteur commune : un nom sur deux lignes ne décale pas les cartes voisines.
-            Obx(() => IntrinsicHeight(
-                  child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (var i = 0; i < s.recent.length; i++) ...[
-                          if (i > 0) const SizedBox(width: 8),
-                          Expanded(
-                            child: FadeSlideIn(
-                              key: ValueKey(s.recent[i].code),
-                              delay: Motion.stagger(5 + i, base: 200),
-                              scale: .8,
-                              child: _RecentCard(p: s.recent[i]),
-                            ),
+            Obx(() {
+              if (s.recent.isEmpty) {
+                return EmptyState(
+                  title: 'Aucun producteur récent',
+                  subtitle: 'Ouvrez une fiche pour la retrouver ici.',
+                  icon: Symbols.history_rounded,
+                  actionLabel: 'Voir l’annuaire',
+                  onAction: () => _goTab(1),
+                );
+              }
+              return IntrinsicHeight(
+                child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < s.recent.length; i++) ...[
+                        if (i > 0) const SizedBox(width: 8),
+                        Expanded(
+                          child: FadeSlideIn(
+                            key: ValueKey(s.recent[i].code),
+                            delay: Motion.stagger(5 + i, base: 200),
+                            scale: .8,
+                            child: _RecentCard(p: s.recent[i]),
                           ),
-                        ],
-                      ]),
-                )),
+                        ),
+                      ],
+                    ]),
+              );
+            }),
           ],
         ),
       ),
@@ -461,6 +549,8 @@ class _HomeOnline extends StatelessWidget {
           padding:
               EdgeInsets.fromLTRB(16, 14, 16, ShellView.bottomInset(context)),
           children: [
+            Obx(() => _dayActionCard(_primaryDayAction(s))),
+            const SizedBox(height: 14),
             GridView(
               shrinkWrap: true,
               // Sans padding explicite, la grille ajouterait les marges système (encoche, barre du bas).
@@ -471,7 +561,7 @@ class _HomeOnline extends StatelessWidget {
                 crossAxisCount: 2,
                 mainAxisSpacing: 12,
                 crossAxisSpacing: 12,
-                mainAxisExtent: 160,
+                mainAxisExtent: 148,
               ),
               children: [
                 for (final (i, t) in [
@@ -542,77 +632,26 @@ class _HomeOnline extends StatelessWidget {
               child: Row(children: [
                 Expanded(
                   child: _SmallCard(
-                    icon: Symbols.sell_rounded,
-                    bg: AppColors.sage,
-                    fg: AppColors.forest,
-                    title: 'Prix marché',
-                    sub: 'Relevé',
-                    onTap: () => Get.toNamed(Routes.techPrices),
+                    icon: Symbols.folder_rounded,
+                    bg: AppColors.forest,
+                    fg: AppColors.lime,
+                    title: 'Dossiers',
+                    sub: 'Recensement',
+                    onTap: () => Get.toNamed(Routes.techDossiers),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: _SmallCard(
-                    icon: Symbols.agriculture_rounded,
+                    icon: Symbols.analytics_rounded,
                     bg: AppColors.blueSoft,
                     fg: AppColors.blueInk,
-                    title: 'Opérations',
-                    sub: 'Culture',
-                    onTap: () => Get.toNamed(Routes.techOperations),
+                    title: 'Périmètre',
+                    sub: 'Stats · SCOOP',
+                    onTap: () => Get.toNamed(Routes.techPerimeter),
                   ),
                 ),
               ]),
-            ),
-            const SizedBox(height: 10),
-            FadeSlideIn(
-              delay: const Duration(milliseconds: 560),
-              child: _SmallCard(
-                icon: Symbols.folder_rounded,
-                bg: AppColors.forest,
-                fg: AppColors.lime,
-                title: 'Dossiers',
-                sub: 'Recensement API',
-                onTap: () => Get.toNamed(Routes.techDossiers),
-              ),
-            ),
-            const SizedBox(height: 10),
-            FadeSlideIn(
-              delay: const Duration(milliseconds: 570),
-              child: Row(children: [
-                Expanded(
-                  child: _SmallCard(
-                    icon: Symbols.handshake_rounded,
-                    bg: AppColors.sage,
-                    fg: AppColors.forest,
-                    title: 'Aide plan',
-                    sub: 'plan.assist',
-                    onTap: () => Get.toNamed(Routes.techAssist),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _SmallCard(
-                    icon: Symbols.warning_rounded,
-                    bg: AppColors.amberIconBg,
-                    fg: AppColors.amberIcon,
-                    title: 'Agro',
-                    sub: 'Alertes',
-                    onTap: () => Get.toNamed(Routes.techAgro),
-                  ),
-                ),
-              ]),
-            ),
-            const SizedBox(height: 10),
-            FadeSlideIn(
-              delay: const Duration(milliseconds: 575),
-              child: _SmallCard(
-                icon: Symbols.analytics_rounded,
-                bg: AppColors.blueSoft,
-                fg: AppColors.blueInk,
-                title: 'Périmètre',
-                sub: 'Stats · SCOOP · GIE',
-                onTap: () => Get.toNamed(Routes.techPerimeter),
-              ),
             ),
             const SizedBox(height: 14),
             Obx(() => s.pending.isEmpty
@@ -790,8 +829,8 @@ class _Stat extends StatelessWidget {
               Text(label,
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
-                  style: jakarta(10.5,
-                      color: AppColors.white(.75), height: 1.2)),
+                  style:
+                      jakarta(10.5, color: AppColors.white(.75), height: 1.2)),
             ]),
           ),
         ),
@@ -892,11 +931,13 @@ class _BigTile extends StatelessWidget {
                     variant == _TileVariant.lime),
             const Spacer(),
             Text(title,
-                style: jakarta(big ? 19 : 18,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: jakarta(big ? 18 : 16,
                     weight: FontWeight.w800,
                     color: fg,
                     tracking: -.02,
-                    height: 1.1)),
+                    height: 1.15)),
           ]),
           if (badge)
             Positioned(
@@ -944,20 +985,27 @@ class _SmallCard extends StatelessWidget {
   Widget build(BuildContext context) => Pressable(
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.fromLTRB(12, 12, 10, 12),
           decoration: BoxDecoration(
               color: Colors.white, borderRadius: BorderRadius.circular(24)),
           child: Row(children: [
-            IconTile(icon, size: 46, radius: 15, bg: bg, fg: fg, iconSize: 24),
-            const SizedBox(width: 12),
+            IconTile(icon, size: 42, radius: 14, bg: bg, fg: fg, iconSize: 22),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title, style: jakarta(15, weight: FontWeight.w800)),
+                    // maxLines:1 évite le wrap « Périmètr / e » sur largeurs étroites.
+                    Text(title,
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                        style: jakarta(14, weight: FontWeight.w800)),
                     Text(sub,
-                        style: jakarta(12.5, color: AppColors.muted),
-                        overflow: TextOverflow.ellipsis),
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                        style: jakarta(12, color: AppColors.muted)),
                   ]),
             ),
           ]),

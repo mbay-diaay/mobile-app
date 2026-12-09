@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/app_theme.dart';
 
@@ -70,11 +71,18 @@ class _FadeSlideInState extends State<FadeSlideIn>
 /// Réduit légèrement l'élément pendant l'appui, puis rebondit.
 class Pressable extends StatefulWidget {
   const Pressable(
-      {super.key, required this.child, this.onTap, this.scale = .95});
+      {super.key,
+      required this.child,
+      this.onTap,
+      this.scale = .95,
+      this.haptic = true});
 
   final Widget child;
   final VoidCallback? onTap;
   final double scale;
+
+  /// Retour tactile léger au tap (listes, tuiles, sélecteurs).
+  final bool haptic;
 
   @override
   State<Pressable> createState() => _PressableState();
@@ -94,7 +102,12 @@ class _PressableState extends State<Pressable> {
       onTapDown: (_) => _set(true),
       onTapUp: (_) => _set(false),
       onTapCancel: () => _set(false),
-      onTap: widget.onTap,
+      onTap: widget.onTap == null
+          ? null
+          : () {
+              if (widget.haptic) HapticFeedback.selectionClick();
+              widget.onTap!();
+            },
       child: AnimatedScale(
         scale: _down ? widget.scale : 1,
         duration: _down ? const Duration(milliseconds: 90) : Motion.medium,

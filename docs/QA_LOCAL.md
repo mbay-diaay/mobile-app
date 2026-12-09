@@ -14,8 +14,9 @@
 | API | `https://api.mbaydiaay.com/v1` |
 | Relancer | `cd /Users/moha/Dev/mbay-diaay-mobile && flutter run -d macos --dart-define=API_URL=https://api.mbaydiaay.com/v1` |
 | Au premier plan | `open build/macos/Build/Products/Debug/mbay_diaay.app` (Dock / Spotlight : **mbay_diaay**) |
+| **Éteindre** | `./tools/stop_local.sh` — tue `flutter run` **et** `mbay_diaay` (fermer la fenêtre seule → Flutter **relance** l’app) |
 
-> Note : Flutter a pu logger `Failed to foreground app` — l’app tourne quand même ; `open` ci‑dessus la ramène devant.
+> Note : Flutter a pu logger `Failed to foreground app` — l’app tourne quand même ; `open` ci‑dessus la ramène devant. **Après un Q&A**, toujours `./tools/stop_local.sh` (ou dire « éteins » à l’agent).
 
 **État au 9 déc. 2026** : correctifs seed (plus d’expulsion 401), overflow GIE, et doc sans secrets. Binaire debug macOS à reconstruire après ces changements.
 
@@ -54,6 +55,15 @@ Demander à **Produit** :
 
 Aucun compte **téléphone + code 5 chiffres** validé par une coopérative n’est versionné ici : le parcours API nominal terrain dépend du provisioning Produit.
 
+**Seed API producteur (données `/me/*`)** — identifiants via env uniquement :
+
+```bash
+export PRODUCER_PHONE='…' PRODUCER_CODE='…'
+./tools/seed_producer_demo.sh
+```
+
+Brief Aldrich (exigences BDD / parcelles GPS) : [`ALDRICH_SEED_PRODUCTEUR.md`](./ALDRICH_SEED_PRODUCTEUR.md).
+
 ## Parcours pas à pas depuis le RoleGate
 
 **Technicien (seed)**
@@ -65,16 +75,16 @@ Aucun compte **téléphone + code 5 chiffres** validé par une coopérative n’
 6. Régression PIN : Profil → verrou, puis PIN `1234`, puis 3 PIN faux → écran bloqué.
 
 **Technicien — inscription API (aligné dashboard « Ajouter un technicien »)**
-1. RoleGate → Technicien → **Je suis nouveau** (ou depuis Reconnexion : **« Pas encore de compte ? S’inscrire »**).
-2. Remplir : prénom / nom (≥ 2 car.), sexe F/H, téléphone SN, **coopérative**, GIE optionnel (pas d’overflow jaune), code 5 chiffres × 2.
-3. Glisser « m’inscrire » → bannière verte « en attente » ; bascule vers **Connexion**.
-4. Tant que la coop n’a pas validé dans le dashboard, la connexion doit afficher un message pending / forbidden FR.
+1. RoleGate → Technicien → **Je suis nouveau** (ou depuis Reconnexion : **« Créer un compte »**).
+2. Remplir : prénom / nom (≥ 2 car.), sexe F/H, téléphone SN, **coopérative / GIE via feuille pleine largeur** (pas dropdown serré), code 5 chiffres × 2. CTA Swipe **sticky** toujours visible.
+3. Glisser « m’inscrire » → écran dédié **« Demande envoyée à [coop] »** (suite + qui valide) → glisser vers **Connexion**.
+4. Tant que la coop n’a pas validé : message ambre + CTA (« Compris » / « Changer de coop »), pas seulement un rouge mort.
 5. Après validation admin → Connexion téléphone + code → PIN → annuaire.
 
 **Technicien — reconnexion (session API expirée uniquement)**
 1. Uniquement avec une **vraie** session API (pas le seed).
-2. Écran **Reconnexion** + bandeau expiration — **pas** d’erreur FocusNode rouge.
-3. Lien « Pas encore de compte ? S’inscrire » disponible.
+2. Écran **Reconnexion** + bandeau ambre session (ne disparaît pas à la frappe) — **pas** d’erreur FocusNode rouge ; seed debug replié sous « Debug local ».
+3. Lien secondaire **« Créer un compte »** distinct du Swipe « Se connecter ».
 
 **Producteur (seed)**
 1. RoleGate → carte **Producteur**.
@@ -99,13 +109,20 @@ flutter test test/responsive_smoke_test.dart
 ## Checklist manuelle Q&A
 
 ### Fenêtre macOS
-1. Redimensionner étroit (~375–420 px) : **pas** de bande jaune overflow (GIE / coopérative inclus).
-2. RoleGate / AuthIntent / seed Fatou : shell stable sans Reconnexion auto.
-3. Inscription : dropdowns coop + GIE tronquent avec ellipsis.
+1. Redimensionner étroit (~375–420 px) : **pas** de bande jaune overflow (feuille coop / GIE).
+2. RoleGate / AuthIntent / seed Fatou (Debug local) : shell stable sans Reconnexion auto.
+3. Inscription : sélecteur coop + GIE = bottom sheet pleine largeur.
+
+### UX auth / accueil (goal déc. 2026)
+4. Reconnexion : bandeau session ≠ erreur saisie ; « Créer un compte » vs Swipe connexion vs seed debug.
+5. Post-inscription : écran « Demande envoyée à … » + CTA Connexion.
+6. Erreur pending / code / réseau : message FR + CTA actionnable.
+7. Accueil : « Action du jour » au-dessus des tuiles ; hors ligne / listes vides = phrase + « Réessayer le réseau ».
+8. SwipeCta / tuiles : haptic léger + toast succès/échec sur parcours auth.
 
 ### Régression
-4. PIN 1234 (seed) ; 3 erreurs → blocage.
-5. Hors ligne (Profil › Réseau) : pas de crash.
+9. PIN 1234 (seed) ; 3 erreurs → blocage.
+10. Hors ligne (Profil › Réseau) : pas de crash.
 
 ## Hors scope cette passe
 - Simulateur iPhone / émulateur Android (non connectés).

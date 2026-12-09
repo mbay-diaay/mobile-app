@@ -57,6 +57,8 @@ class SuccessView extends StatelessWidget {
     final sub = args['sub'] as String? ?? '';
     final cta = args['cta'] as String? ?? "Retour à l'accueil";
     final route = args['route'] as String?;
+    // Auth / inscription : masquer « Retour à l'accueil » (pas encore de shell).
+    final showHome = args['showHome'] as bool? ?? true;
     final groups = (args['groups'] as List?)?.cast<SuccessGroup>() ??
         const <SuccessGroup>[];
     // Liste à plat (en-têtes + lignes) pour un défilement paresseux, même avec des centaines de lignes.
@@ -125,7 +127,7 @@ class SuccessView extends StatelessWidget {
                         : Get.offNamed(route, arguments: args['args']),
                   ),
                 ),
-                if (route != null) ...[
+                if (route != null && showHome) ...[
                   const SizedBox(height: 12),
                   FadeSlideIn(
                     delay: const Duration(milliseconds: 820),
