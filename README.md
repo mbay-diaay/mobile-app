@@ -13,7 +13,9 @@ Application terrain Phase 2, alignée sur la **charte graphique V2** du front we
 | | |
 |---|---|
 | **API** | `https://api.mbaydiaay.com/v1` |
-| **Auth technicien** | Téléphone + code 5 chiffres / mot de passe — [`docs/AUTHENTIFICATION_TECHNICIEN.md`](docs/AUTHENTIFICATION_TECHNICIEN.md) |
+| **Auth technicien** | Téléphone + code 5 chiffres — [`docs/AUTHENTIFICATION_TECHNICIEN.md`](docs/AUTHENTIFICATION_TECHNICIEN.md) |
+| **Pièges session / seed** | [`docs/PITFALLS_AUTH_SESSION.md`](docs/PITFALLS_AUTH_SESSION.md) |
+| **Q&A local** | [`docs/QA_LOCAL.md`](docs/QA_LOCAL.md) |
 | **Logo** | `assets/brand/` (mêmes SVG que `web-angular/public/brand/`) |
 | **État projet** | [`docs/ETAT_PROJET.md`](docs/ETAT_PROJET.md) · [`docs/INTEGRATION_API.md`](docs/INTEGRATION_API.md) |
 
@@ -56,10 +58,10 @@ BrandLogo(                         // symbole + « Mbay / Diaay »
 
 | Étape | Valeur |
 |---|---|
-| Technicien | Code **5 chiffres** remis par le gestionnaire (72 h, une fois). Puis téléphone + mot de passe. |
-| Seed local (démo) | Écran 01 › accès seed **Fatou Sarr** · PIN `1234` |
-| Compte e-mail test | `fatou.sarr@cradesc.example` / `Demonstration2026` · OTP `000000` |
-| PIN | Celui choisi à l’activation (`1234` si sauté). 3 erreurs → blocage. |
+| Technicien (API) | Inscription dans l’app → validation coop → téléphone + **code 5 chiffres**. |
+| Seed local (démo debug) | Bouton **Accès seed local · Fatou Sarr** · PIN local `1234` (≠ code API). |
+| Compte e-mail test (debug) | Identifiants + OTP **hors git** — demander à Produit / Aldrich. |
+| PIN | Celui choisi à l’activation (`1234` en seed). 3 erreurs → blocage. |
 | Réseau | Profil › « Réseau (simulation) » |
 | Révocation | Profil › « Simuler une révocation » |
 

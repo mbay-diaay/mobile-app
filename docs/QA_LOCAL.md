@@ -2,6 +2,8 @@
 
 **Date** : 9 déc. 2026 · App lancée en debug **macOS** depuis `mbay-diaay-mobile`.
 
+> **Pièges auth / seed / navigation GetX** (FocusNode, session expirée seed, `_dependents.isEmpty`, overflow dropdown) : [`PITFALLS_AUTH_SESSION.md`](./PITFALLS_AUTH_SESSION.md).
+
 ## Où est l’appli ouverte
 
 | Élément | Valeur |
@@ -15,77 +17,78 @@
 
 > Note : Flutter a pu logger `Failed to foreground app` — l’app tourne quand même ; `open` ci‑dessus la ramène devant.
 
-**État au 9 déc. 2026** : l’app **tourne toujours** (process `mbay_diaay` + `flutter run -d macos` actifs, service Dart sur `127.0.0.1:61523`). Si elle ne répond plus, relancer avec la commande « Relancer » ci-dessus.
+**État au 9 déc. 2026** : correctifs seed (plus d’expulsion 401), overflow GIE, et doc sans secrets. Binaire debug macOS à reconstruire après ces changements.
 
 ## Comptes pour tester (copier‑coller)
 
 Deux familles **à ne pas confondre** :
 
-- **Seed local** = aucune API, données fictives en mémoire/Keychain. Boutons visibles **uniquement en debug** (`kDebugMode` / `!kReleaseMode`) — c’est le cas de l’app macOS lancée ici. **C’est le chemin recommandé pour le Q&A.**
-- **Compte API (recette)** = `https://api.mbaydiaay.com/v1`. Souvent `INVALID_CREDENTIALS` aujourd’hui (seed API non rejoué) → ne pas bloquer le Q&A dessus.
+- **Seed local** = aucune API, données fictives en mémoire/Keychain. Boutons visibles **uniquement en debug** (`kDebugMode` / `!kReleaseMode`) — c’est le cas de l’app macOS lancée ici. **C’est le chemin recommandé pour le Q&A.** Le PIN **`1234`** est local (pas un mot de passe API).
+- **Compte API (recette)** = `https://api.mbaydiaay.com/v1`. Identifiants **non commités** ici — les demander à **Produit / Aldrich** (voir `mbay-diaay-api/docs/COMPTES_RECETTE.md` en interne, hors copie dans ce dépôt mobile).
 
 ### A. Seed local (sans API) — fonctionne hors ligne
 
 | Profil | Identifiants | Où cliquer dans l’UI | Ce qu’on obtient |
 |---|---|---|---|
-| **Technicien — Fatou Sarr** | aucun champ à remplir · PIN **`1234`** · e-mail technique affiché `fatou.sarr@cradesc.example` · SCOOP Démo Niayes | RoleGate → **Technicien** → Inscription **ou** Connexion → en bas de l’écran : **« Accès seed local · Fatou Sarr (PIN 1234) »** | Shell technicien 6 onglets + catalogue démo (producteurs, alertes, à compléter, pending) |
-| **Producteur — Aïssa Diop** | aucun champ à remplir · téléphone affiché **`77 000 00 00`** · SCOOP Démo Niayes | RoleGate → **Producteur** → écran d’accueil producteur **ou** Connexion → **« Accès seed local · Aïssa Diop (77 000 00 00) »** | Shell producteur 5 onglets + catalogue fictif (campagnes, plans, stats) |
-| **Producteur local créé à la main** | téléphone sénégalais libre (ex. `77 123 45 67`) + **code 5 chiffres** de votre choix | RoleGate → Producteur → **Inscription** ; si l’API refuse/absente, le compte est stocké en Keychain et la **Connexion** avec les mêmes téléphone + code marche | Session `local:` (pas de sync serveur) |
+| **Technicien — Fatou Sarr** | aucun champ à remplir · PIN local **`1234`** · affichage technique `…@cradesc.example` · SCOOP Démo Niayes | RoleGate → **Technicien** → Inscription **ou** Connexion → en bas : **« Accès seed local · Fatou Sarr (PIN 1234) »** | Shell technicien 6 onglets + catalogue démo — **sans bascule Reconnexion** (jeton `local:seed-tech`) |
+| **Producteur — Aïssa Diop** | aucun champ à remplir · téléphone affiché **`77 000 00 00`** · SCOOP Démo Niayes | RoleGate → **Producteur** → écran d’accueil **ou** Connexion → **« Accès seed local · Aïssa Diop (…) »** | Shell producteur 5 onglets + catalogue fictif |
+| **Producteur local créé à la main** | téléphone sénégalais libre (ex. `77 123 45 67`) + **code 5 chiffres** de votre choix | RoleGate → Producteur → **Inscription** ; si l’API refuse/absente, compte Keychain + **Connexion** avec les mêmes téléphone + code | Session `local:` (pas de sync serveur) |
 
 Détails utiles :
 
-- Le PIN seed technicien est `1234` (`SessionService.defaultPin`). 3 erreurs → écran bloqué.
-- Le mot de passe historique `Demonstration2026` du seed producteur **n’est plus saisissable** : l’écran de connexion producteur n’accepte que téléphone + code 5 chiffres. Utiliser **le bouton seed**.
+- Le PIN seed technicien est `1234` (`SessionService.defaultPin`) — **ce n’est pas** un code de connexion API à 5 chiffres. 3 erreurs → écran bloqué.
+- Ne pas saisir `1234` dans « CODE DE CONNEXION » en espérant une auth API : utiliser le **bouton seed**.
 - Changer de profil : Profil → « Changer de rôle » (revient au RoleGate).
 - Pack captures (facultatif) : `flutter run -d macos --dart-define=CAPTURE_TOUR=true` enchaîne les écrans avec le seed Fatou.
 
-### B. Comptes API / recette (documentés, souvent flaky)
+### B. Comptes API / recette
 
-Source : `mbay-diaay-api/docs/COMPTES_RECETTE.md`. Mot de passe commun **`Demonstration2026`**, OTP **`000000`**.
+**Ne pas documenter d’e-mail / mot de passe / OTP prod dans ce fichier.**
 
-| E-mail | Rôle | Utilisable dans le mobile ? |
-|---|---|---|
-| `fatou.sarr@cradesc.example` | Technicien | Oui en théorie — écran 01 → « Compte e-mail (test) » (debug) ou Profil → **Session API (debug)** |
-| `aissatou.ndiaye@cradesc.example` | Admin CRADESC | Référence web ; refusé côté mobile (rôle ≠ technicien) |
-| `babacar.fall@scoop-kms.example` · `ousmane.gueye@uscn.example` · `moussa.diouf@scoop-kms.example` · `aminata.ba@scoop-kms.example` | Gestionnaire / faîtière / représentant / secrétaire | Web uniquement |
-| `admin@mbay.sn` · `gestionnaire@mbay.sn` · `representant@mbay.sn` | seed initial API | Web uniquement |
+Demander à **Produit** :
 
-Aucun compte **téléphone + code 5 chiffres** validé par une coopérative n’est documenté : il n’existe donc **pas** aujourd’hui de parcours API nominal (le parcours réel du terrain) testable.
+1. Un technicien déjà validé (téléphone SN + code 5 chiffres).
+2. Un producteur validé (+ éventuellement un non relié NOT_LINKED).
+3. Accès éventuel au mode e-mail de test (debug) : identifiants + OTP fournis hors git.
+4. Confirmation que le seed API démo est rejoué si le parcours e-mail est requis.
+
+Aucun compte **téléphone + code 5 chiffres** validé par une coopérative n’est versionné ici : le parcours API nominal terrain dépend du provisioning Produit.
 
 ## Parcours pas à pas depuis le RoleGate
 
 **Technicien (seed)**
 1. Splash → **RoleGate** (si déjà activé : PIN direct ; faire Profil → Changer de rôle pour revenir).
-2. Carte **Technicien** → écran **Inscription / Connexion**.
-3. Bouton **« Accès seed local · Fatou Sarr (PIN 1234) »** → shell d’accueil directement (pas de PIN demandé à cette étape).
-4. Vérifier : Accueil (tuiles + raccourcis), Producteurs, Carte Leaflet, À compléter, Production, Profil.
-5. Nouveau producteur → formulaire → succès « Dossier soumis » (option A, pas de `POST /producers`).
-6. Régression PIN : Profil → révocation/verrou, puis PIN `1234`, puis 3 PIN faux → écran bloqué.
+2. Carte **Technicien** → **AuthIntent** (« Je suis nouveau » / « J’ai déjà un compte »).
+3. Bouton **« Accès seed local · Fatou Sarr (PIN 1234) »** → shell d’accueil (pas de PIN à cette étape).
+4. Vérifier : Accueil, Producteurs, Carte, À compléter, Production, Profil — **rester connecté** (pas de Reconnexion auto).
+5. Nouveau producteur → formulaire → succès « Dossier soumis ».
+6. Régression PIN : Profil → verrou, puis PIN `1234`, puis 3 PIN faux → écran bloqué.
+
+**Technicien — inscription API (aligné dashboard « Ajouter un technicien »)**
+1. RoleGate → Technicien → **Je suis nouveau** (ou depuis Reconnexion : **« Pas encore de compte ? S’inscrire »**).
+2. Remplir : prénom / nom (≥ 2 car.), sexe F/H, téléphone SN, **coopérative**, GIE optionnel (pas d’overflow jaune), code 5 chiffres × 2.
+3. Glisser « m’inscrire » → bannière verte « en attente » ; bascule vers **Connexion**.
+4. Tant que la coop n’a pas validé dans le dashboard, la connexion doit afficher un message pending / forbidden FR.
+5. Après validation admin → Connexion téléphone + code → PIN → annuaire.
+
+**Technicien — reconnexion (session API expirée uniquement)**
+1. Uniquement avec une **vraie** session API (pas le seed).
+2. Écran **Reconnexion** + bandeau expiration — **pas** d’erreur FocusNode rouge.
+3. Lien « Pas encore de compte ? S’inscrire » disponible.
 
 **Producteur (seed)**
 1. RoleGate → carte **Producteur**.
-2. Écran d’accueil producteur **ou** Inscription/Connexion → bouton **« Accès seed local · Aïssa Diop »**.
-3. Vérifier les 5 onglets ; en seed, le **catalogue fictif** s’affiche (hors seed, ce sont les raccourcis `/me/*`).
-4. Cas NOT_LINKED (compte non relié à une fiche) : message « fiche en attente ».
+2. Bouton seed Aïssa → shell 5 onglets + catalogue fictif.
 
-**Technicien via API (si la recette répond)**
-1. RoleGate → Technicien → Connexion → lien debug **« Compte e-mail (test) »**.
-2. `fatou.sarr@cradesc.example` / `Demonstration2026` → écran code → OTP `000000`.
-3. Alternative : entrer en seed puis Profil → **Session API (debug)** (e-mail + mot de passe + OTP dans une seule boîte de dialogue).
+## Ce qui manque pour un vrai test API (Produit / Aldrich)
 
-## Ce qui manque pour un vrai test API (à fournir par Produit / Aldrich)
+1. Technicien validé : téléphone + code 5 chiffres + SCOOP.
+2. Producteur validé relié à une fiche (+ un NOT_LINKED).
+3. Seed API / OTP de test **fournis hors dépôt**.
+4. Compte App Review pré-activé.
+5. Écritures API manquantes si Q&A création réelle : `POST /producers`, parcelles/cultures.
 
-Pour sortir du seed, il faut qu’on nous **provisionne** (rien de cela n’est devinable depuis le code) :
-
-1. **Un technicien déjà validé par une coopérative** : numéro sénégalais réel + **code à 5 chiffres** actif, rattaché à une SCOOP — pour `POST /auth/phone/sign-in`.
-2. **Un producteur déjà validé + relié à une fiche producteur** : même format (téléphone + code 5 chiffres), pour tester `/me`, campagnes, plans, stats, dossier.
-3. **Un producteur volontairement non relié**, pour vérifier le cas NOT_LINKED côté API et pas seulement en seed.
-4. **Le seed API démo rejoué** (`fatou.sarr@…` et consorts renvoient aujourd’hui souvent `INVALID_CREDENTIALS`) + confirmation que l’OTP `000000` est encore accepté.
-5. **Au moins une SCOOP + organisation actives** dans `/public/registration/scoops` pour que l’écran d’inscription puisse aboutir.
-6. **Un compte pré-activé dédié App Review** (exigence store, cf. `docs/ETAT_PROJET.md`).
-7. Côté API, les écritures manquantes si le Q&A doit couvrir la création réelle : `POST /producers`, écriture parcelles/cultures.
-
-## Tests automatiques (déjà verts + nouveaux)
+## Tests automatiques
 
 ```bash
 cd /Users/moha/Dev/mbay-diaay-mobile
@@ -93,34 +96,18 @@ flutter test
 flutter test test/responsive_smoke_test.dart
 ```
 
-Couverture smoke responsive :
-- RoleGate / AuthIntent aux largeurs 375×667 (SE), 360×800 (Pixel), 420×900, 1024×768
-- FloatingNav tech (6) + producteur (5) sans overflow
-- Locale FR/WO
-
-## Checklist manuelle Q&A (responsivité + parcours)
+## Checklist manuelle Q&A
 
 ### Fenêtre macOS
-1. Redimensionner étroit (~375–420 px) puis large : **pas de bande jaune/noire overflow**.
-2. RoleGate : 2 cartes Technicien / Producteur lisibles, logo visible.
-3. AuthIntent → Inscription / Connexion : champs + SwipeCta accessibles sans coupure bas d’écran.
-4. Seed debug (si visible) : Fatou / Aïssa — shell + nav flottante OK.
-
-### Technicien (seed ou compte API)
-5. Accueil : tuiles + raccourcis dossiers / prix / ops / périmètre.
-6. Carte Leaflet : tuiles OSM + bouton GPS.
-7. Nouveau producteur → succès « Dossier soumis » (option A, pas POST /producers).
-8. Profil → Mon compte API (si session API).
-
-### Producteur (seed ou API)
-9. Shell 5 onglets ; seed = catalogue ; API = `/me` + raccourcis campagnes/plans/stats/dossier.
-10. NOT_LINKED : message « fiche en attente » si compte non relié.
+1. Redimensionner étroit (~375–420 px) : **pas** de bande jaune overflow (GIE / coopérative inclus).
+2. RoleGate / AuthIntent / seed Fatou : shell stable sans Reconnexion auto.
+3. Inscription : dropdowns coop + GIE tronquent avec ellipsis.
 
 ### Régression
-11. PIN 1234 (seed) ; 3 erreurs → blocage.
-12. Hors ligne (Profil › Réseau) : pas de crash ; messages réseau FR.
+4. PIN 1234 (seed) ; 3 erreurs → blocage.
+5. Hors ligne (Profil › Réseau) : pas de crash.
 
 ## Hors scope cette passe
-- Simulateur iPhone / émulateur Android (non connectés sur la machine).
+- Simulateur iPhone / émulateur Android (non connectés).
 - Store / Review (Produit).
-- Deploy doc auth (PR front #17).
+- Deploy doc auth (PR front).

@@ -74,12 +74,13 @@ class OutboxService extends GetxService {
   }
 
   /// Copie une photo CNI hors du cache temporaire vers le stockage app.
-  Future<String> persistCniPhoto(String tempPath, {required String side}) async {
+  Future<String> persistCniPhoto(String tempPath,
+      {required String side}) async {
     final docs = await getApplicationDocumentsDirectory();
     final dir = Directory(p.join(docs.path, 'cni'));
     if (!await dir.exists()) await dir.create(recursive: true);
-    final dest = File(p.join(
-        dir.path, '${DateTime.now().millisecondsSinceEpoch}_$side.jpg'));
+    final dest = File(
+        p.join(dir.path, '${DateTime.now().millisecondsSinceEpoch}_$side.jpg'));
     await File(tempPath).copy(dest.path);
     return dest.path;
   }
@@ -91,9 +92,9 @@ class OutboxService extends GetxService {
         !Get.find<NetworkService>().online.value) {
       return 0;
     }
-    // Session locale producteur : pas d’API réelle.
-    if (_client.isLocalSession) return 0;
-    if (_client.accessToken == null) return 0;
+    // Session locale / seed : pas d’API réelle.
+    if (_client.isLocalSession || _client.protectSeedSession) return 0;
+    if (!_client.hasRemoteJwt) return 0;
 
     flushing.value = true;
     lastError.value = null;
@@ -155,9 +156,8 @@ class OutboxService extends GetxService {
         firstName: payload['firstName'] as String? ??
             payload['first'] as String? ??
             '',
-        lastName: payload['lastName'] as String? ??
-            payload['last'] as String? ??
-            '',
+        lastName:
+            payload['lastName'] as String? ?? payload['last'] as String? ?? '',
         village: payload['village'] as String?,
         phone: payload['phone'] as String?,
         cni: payload['cni'] as String?,
@@ -172,8 +172,8 @@ class OutboxService extends GetxService {
         Get.find<SessionService>().reconcileProducerCreate(
           payload: payload,
           remoteId: dossierId,
-          code: created?['code']?.toString() ??
-              payload['clientCode']?.toString(),
+          code:
+              created?['code']?.toString() ?? payload['clientCode']?.toString(),
         );
       }
       for (final side in ['cniFrontPath', 'cniBackPath']) {

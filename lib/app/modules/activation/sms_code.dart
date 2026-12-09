@@ -41,7 +41,10 @@ class SmsCodeController extends GetxController {
   @override
   void onReady() {
     super.onReady();
-    Future.delayed(const Duration(milliseconds: 600), focus.requestFocus);
+    Future.delayed(const Duration(milliseconds: 600), () {
+      if (isClosed) return;
+      focus.requestFocus();
+    });
   }
 
   void _startTimer(int seconds) {
@@ -108,8 +111,14 @@ class SmsCodeController extends GetxController {
   @override
   void onClose() {
     _timer?.cancel();
+    try {
+      focus.unfocus();
+    } catch (_) {}
     text.dispose();
-    focus.dispose();
+    final node = focus;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      node.dispose();
+    });
     super.onClose();
   }
 }

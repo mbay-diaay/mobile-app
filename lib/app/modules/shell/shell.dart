@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -28,8 +29,14 @@ class ShellController extends GetxController {
   @override
   void onReady() {
     super.onReady();
+    final session = Get.find<SessionService>();
+    // Seed local : aucun GET /producers (sinon 401 → Reconnexion).
+    if (session.isDemoSeed) {
+      debugPrint('[SESSION] shell onReady — skip refreshProducers (seed)');
+      return;
+    }
     // Actualise l'annuaire depuis l'API ; hors ligne, le cache local reste affiché.
-    Get.find<SessionService>().refreshProducers();
+    session.refreshProducers();
   }
 
   /// +1 si on va vers la droite : sert à orienter le glissé entre onglets.

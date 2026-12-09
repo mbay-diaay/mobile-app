@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:drift/drift.dart' as drift;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show Color, IconData;
+import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -83,6 +84,7 @@ class SessionService extends GetxService {
   static const _kPin = 'pin';
   static const _kFailedAttempts = 'pin_failed_attempts';
   static const _kLockedUntil = 'pin_locked_until';
+  static const _kDemoSeed = 'demo_seed_catalog';
   static const _kProdId = 'producer_user_id';
   static const _kProdName = 'producer_user_name';
   static const _kProdEmail = 'producer_user_email';
@@ -128,6 +130,10 @@ class SessionService extends GetxService {
     } else {
       pinMissing.value = false;
       pin.value = loaded;
+    }
+    // Seed Fatou : catalogue démo + jeton local survivant au cold start.
+    if (_prefs.getBool(_kDemoSeed) ?? false) {
+      await loadDemoCatalog(persist: false);
     }
     ever(pin, (p) {
       if (p.isEmpty) return;
@@ -270,6 +276,7 @@ class SessionService extends GetxService {
     todoCount.value = 0;
     await clearPinLock();
     await _prefs.remove(_kActivated);
+    await _prefs.remove(_kDemoSeed);
     await _prefs.remove(_kAppRole);
     appRole.value = null;
     await clearProducerUser();
@@ -331,8 +338,17 @@ class SessionService extends GetxService {
   /// True seulement après [loadDemoCatalog] (seed local) — faux pour un boot API.
   final usingDemoCatalog = false.obs;
 
+  static const seedTechEmail = 'fatou.sarr@cradesc.example';
+  static const seedTechToken = '${ApiClient.localTokenPrefix}seed-tech';
+
+  /// Seed Fatou (flag prefs, catalogue, ou e-mail technique).
+  bool get isDemoSeed =>
+      usingDemoCatalog.value ||
+      (_prefs.getBool(_kDemoSeed) ?? false) ||
+      account.value.email == seedTechEmail;
+
   /// Catalogue de démonstration (seed local Fatou Sarr) — pas au cold start API.
-  void loadDemoCatalog() {
+  Future<void> loadDemoCatalog({bool persist = true}) async {
     usingDemoCatalog.value = true;
     producers.assignAll(MockData.producers);
     recent.assignAll(MockData.recent);
@@ -342,6 +358,74 @@ class SessionService extends GetxService {
     createdToday.value = 4;
     surveyedToday.value = 1;
     cropsToday.value = 0;
+    if (persist) {
+      await _prefs.setBool(_kDemoSeed, true);
+    }
+  }
+
+  Future<void> clearDemoSeedFlag() async {
+    usingDemoCatalog.value = false;
+    await _prefs.remove(_kDemoSeed);
+  }
+
+  /// Pose le mode seed complet : jeton `local:`, catalogue, PIN, compte Fatou.
+  /// [quiet] : ne recharge pas les listes Rx si déjà en seed (évite rebuild
+  /// pendant `Get.offAllNamed` → crash `_dependents.isEmpty`).
+  Future<void> ensureLocalSeedSession({bool quiet = false}) async {
+    final api = Get.find<ApiClient>();
+    final alreadySeeded = api.isLocalSession &&
+        usingDemoCatalog.value &&
+        account.value.email == seedTechEmail &&
+        producers.isNotEmpty;
+
+    if (alreadySeeded && quiet) {
+      debugPrint('[SESSION] seed déjà actif — skip reload Rx');
+      return;
+    }
+
+    if (!api.isLocalSession) {
+      await api.clearTokens();
+      await api.setTokens(
+          accessToken: seedTechToken, refreshToken: seedTechToken);
+    }
+
+    if (appRole.value != AppRole.technician) {
+      await setAppRole(AppRole.technician);
+    }
+    if (account.value.email != seedTechEmail) {
+      signIn(
+        const TestAccount(
+          seedTechEmail,
+          'Fatou',
+          'Fatou Sarr',
+          'FS',
+          'SCOOP Démo Niayes',
+        ),
+        permissions: const [
+          'producer.read',
+          'producer.edit',
+          'dashboard.read',
+        ],
+      );
+    }
+    if (pin.value != defaultPin) pin.value = defaultPin;
+    pinMissing.value = false;
+
+    if (!alreadySeeded || !quiet) {
+      await loadDemoCatalog();
+    } else {
+      await _prefs.setBool(_kDemoSeed, true);
+    }
+    debugPrint(
+        '[SESSION] seed local actif (token=${api.isLocalSession}, demo=$isDemoSeed, quiet=$quiet)');
+  }
+
+  /// `Get.offAllNamed` après le frame — safe avec Obx / InheritedWidget.
+  static void safeOffAllNamed(String route, {Object? arguments}) {
+    // Toujours différer : même en idle, un dispose Rx peut encore être en cours.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Get.offAllNamed(route, arguments: arguments);
+    });
   }
 
   /// Recalcule « À compléter » hors seed : fiches nouvelles + parcelles sans cultures.
@@ -552,8 +636,9 @@ class SessionService extends GetxService {
       if (code != null && code.isNotEmpty && p.code == code) return true;
       final sameName = name.isNotEmpty && p.name == name;
       final samePhone = phone.isNotEmpty &&
-          p.phone.replaceAll(RegExp(r'\D'), '').endsWith(
-              phone.replaceAll(RegExp(r'\D'), ''));
+          p.phone
+              .replaceAll(RegExp(r'\D'), '')
+              .endsWith(phone.replaceAll(RegExp(r'\D'), ''));
       return sameName && (phone.isEmpty || samePhone) && p.isNew;
     });
     if (match == null) return;
@@ -573,6 +658,16 @@ class SessionService extends GetxService {
   /// Annuaire de l'API ; en cas d'échec (hors ligne…), on garde ce qui est déjà affiché.
   /// Renvoie null si tout va bien, sinon l'erreur.
   Future<ApiException?> refreshProducers() async {
+    // Seed local / jeton `local:` : ne pas frapper l’API (évite 401 → Reconnexion).
+    if (isDemoSeed) {
+      debugPrint('[SESSION] refreshProducers skip (seed)');
+      return null;
+    }
+    if (Get.isRegistered<ApiClient>() &&
+        (Get.find<ApiClient>().isLocalSession ||
+            Get.find<ApiClient>().protectSeedSession)) {
+      return null;
+    }
     try {
       applyServerProducers(await Get.find<ProducerRepository>().fetch());
       await hydrateLocalProducers();
@@ -591,6 +686,7 @@ class SessionService extends GetxService {
   /// restent en tête. Liste serveur vide → on ne réinjecte pas MockData.
   void applyServerProducers(List<Producer> server) {
     usingDemoCatalog.value = false;
+    unawaited(_prefs.remove(_kDemoSeed));
     final local = producers.where((p) => p.isNew).toList();
     if (server.isEmpty) {
       if (local.isEmpty) {
@@ -758,7 +854,8 @@ class SessionService extends GetxService {
         phone: p.phone == '—' ? null : p.phone,
         org: p.org.isEmpty ? null : p.org,
       );
-      final dossierId = data?['dossierId']?.toString() ?? data?['id']?.toString();
+      final dossierId =
+          data?['dossierId']?.toString() ?? data?['id']?.toString();
       final sent = p.copyWith(
         remoteId: dossierId,
         isNew: false,
@@ -924,8 +1021,7 @@ class SessionService extends GetxService {
     var i = 0;
     for (final raw in apiCrops) {
       final c = raw as Map<String, dynamic>;
-      final name =
-          (c['crop'] ?? c['cropRaw'] ?? c['name'] ?? '').toString();
+      final name = (c['crop'] ?? c['cropRaw'] ?? c['name'] ?? '').toString();
       if (name.isEmpty) continue;
       final share = (c['sharePct'] as num?)?.round() ?? 0;
       final seasons = c['seasons'];
@@ -946,8 +1042,7 @@ class SessionService extends GetxService {
       if (sum == 0 && e.value.isNotEmpty) {
         final each = (100 / e.value.length).floor();
         for (var k = 0; k < e.value.length; k++) {
-          e.value[k].share =
-              k == 0 ? 100 - each * (e.value.length - 1) : each;
+          e.value[k].share = k == 0 ? 100 - each * (e.value.length - 1) : each;
         }
       }
     }
@@ -959,8 +1054,7 @@ class SessionService extends GetxService {
   }
 
   Crop _cropFromApi(Map<String, dynamic> c, int share, int index) {
-    final name =
-        (c['crop'] ?? c['cropRaw'] ?? c['name'] ?? '').toString();
+    final name = (c['crop'] ?? c['cropRaw'] ?? c['name'] ?? '').toString();
     final spec = CropCatalog.byName(name) ?? CropCatalog.custom(name, index);
     return spec.toCrop(share, (c['variety'] ?? '').toString())
       ..remoteId = c['id']?.toString();
@@ -1021,8 +1115,8 @@ class SessionService extends GetxService {
     final list = [...plotsOf(owner)];
     final i = list.indexWhere((x) => x.code == plot.code);
     if (i < 0) return;
-    list[i] = plot.copyWith(
-        status: status, statusBg: statusBg, statusInk: statusInk);
+    list[i] =
+        plot.copyWith(status: status, statusBg: statusBg, statusInk: statusInk);
     plots[owner.code] = list;
     final label = motif == null || motif.isEmpty
         ? 'Géométrie · $status · ${plot.code}'
@@ -1052,7 +1146,8 @@ class SessionService extends GetxService {
   Future<void> _persistCommerce(CommerceEntry entry) async {
     if (!Get.isRegistered<AppDatabase>()) return;
     try {
-      await Get.find<AppDatabase>().insertCommerce(LocalCommerceCompanion.insert(
+      await Get.find<AppDatabase>()
+          .insertCommerce(LocalCommerceCompanion.insert(
         kind: entry.kind,
         label: entry.label,
         producerName: entry.producerName,

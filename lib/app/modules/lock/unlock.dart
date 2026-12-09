@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import 'package:flutter/foundation.dart';
+
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../routes/app_routes.dart';
+import '../../services/api_client.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
@@ -39,15 +42,26 @@ class UnlockController extends GetxController {
   Future<void> _check() async {
     if (session.checkPin(entry.value)) {
       success.value = true;
+      final api = Get.isRegistered<ApiClient>() ? Get.find<ApiClient>() : null;
+      // Seed Fatou : tokens only (quiet) — pas de gros assignAll pendant l’anim.
+      if (session.isDemoSeed) {
+        await session.ensureLocalSeedSession(quiet: true);
+      } else if (api != null && !api.hasRemoteJwt && !api.isLocalSession) {
+        debugPrint(
+            '[SESSION] unlock sans JWT → Reconnexion (pas de seed détecté)');
+        SessionService.safeOffAllNamed(Routes.phone,
+            arguments: {'reconnect': true});
+        return;
+      }
       await Future.delayed(const Duration(milliseconds: 650));
-      Get.offAllNamed(Routes.shell);
+      SessionService.safeOffAllNamed(Routes.shell);
       return;
     }
     error.value = true;
     shake.value++;
     await Future.delayed(const Duration(milliseconds: 450));
     entry.value = '';
-    if (session.locked) Get.offAllNamed(Routes.blocked);
+    if (session.locked) SessionService.safeOffAllNamed(Routes.blocked);
   }
 }
 

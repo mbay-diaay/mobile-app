@@ -140,6 +140,8 @@ class DeviceService {
   Future<void> register() async {
     final installationId = _client.installationId;
     if (installationId == null || !_client.hasSession) return;
+    // Seed / producteur local : pas d’appel appareil (jeton `local:`).
+    if (_client.isLocalSession || _client.protectSeedSession) return;
     try {
       final data = await _client.post('/devices/register', body: {
         'installationId': installationId,
@@ -149,6 +151,10 @@ class DeviceService {
       });
       final result = DeviceRegistration.fromJson(data as Map<String, dynamic>);
       if (!result.active) {
+        if (_client.protectSeedSession) {
+          debugPrint('[SESSION] IGNORE device inactive (seed)');
+          return;
+        }
         await _client.clearTokens();
         _client.onSessionExpired?.call();
         return;

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -44,6 +46,7 @@ class DownloadController extends GetxController
     final session = Get.find<SessionService>();
     // Jamais de MockData ici : annuaire API / cache uniquement.
     session.usingDemoCatalog.value = false;
+    unawaited(session.clearDemoSeedFlag());
     try {
       final err = await session.refreshProducers();
       if (err != null && session.producers.isEmpty) {
@@ -66,13 +69,13 @@ class DownloadController extends GetxController
       }
       plotCount.value = plots;
     } catch (e) {
-      error.value = 'Téléchargement incomplet. Vous pourrez réessayer plus tard.';
+      error.value =
+          'Téléchargement incomplet. Vous pourrez réessayer plus tard.';
     } finally {
       loading.value = false;
       if (progress.value < 1) {
         await progress.animateTo(1,
-            duration: const Duration(milliseconds: 400),
-            curve: Curves.easeOut);
+            duration: const Duration(milliseconds: 400), curve: Curves.easeOut);
       }
     }
   }
@@ -132,8 +135,8 @@ class DownloadView extends GetView<DownloadController> {
                         FadeSlideIn(
                           delay: const Duration(milliseconds: 80),
                           scale: .9,
-                          child: _HeroCard(
-                              p: p, done: done, error: err != null),
+                          child:
+                              _HeroCard(p: p, done: done, error: err != null),
                         ),
                         const SizedBox(height: 16),
                         FadeSlideIn(
@@ -195,8 +198,7 @@ class DownloadView extends GetView<DownloadController> {
                                   children: [
                                     const PulseDot(color: AppColors.green),
                                     const SizedBox(width: 4),
-                                    Text(
-                                        'Réseau actif · synchronisation…',
+                                    Text('Réseau actif · synchronisation…',
                                         style: jakarta(12,
                                             weight: FontWeight.w600,
                                             color: AppColors.muted)),
@@ -215,8 +217,7 @@ class DownloadView extends GetView<DownloadController> {
 }
 
 class _HeroCard extends StatelessWidget {
-  const _HeroCard(
-      {required this.p, required this.done, this.error = false});
+  const _HeroCard({required this.p, required this.done, this.error = false});
   final double p;
   final bool done;
   final bool error;
@@ -238,9 +239,7 @@ class _HeroCard extends StatelessWidget {
               duration: Motion.medium,
               child: done
                   ? Icon(
-                      error
-                          ? Symbols.warning_rounded
-                          : Symbols.check_rounded,
+                      error ? Symbols.warning_rounded : Symbols.check_rounded,
                       key: ValueKey(error ? 'warn' : 'ok'),
                       size: 48,
                       color: error ? AppColors.coral : AppColors.lime,

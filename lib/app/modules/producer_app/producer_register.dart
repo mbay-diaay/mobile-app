@@ -207,8 +207,8 @@ class ProducerRegisterView extends GetView<ProducerRegisterController> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text('Demande envoyée',
-                                    style: jakarta(18,
-                                        weight: FontWeight.w800)),
+                                    style:
+                                        jakarta(18, weight: FontWeight.w800)),
                                 const SizedBox(height: 8),
                                 Text(c.doneMessage.value!,
                                     style: jakarta(14, height: 1.4)),
@@ -223,182 +223,191 @@ class ProducerRegisterView extends GetView<ProducerRegisterController> {
                     );
                   }
                   return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _label('TÉLÉPHONE *'),
-                        const SizedBox(height: 8),
-                        Shake(
-                          trigger: c.shake.value,
-                          child: _field(
-                            c.phone,
-                            '77 123 45 67',
-                            Symbols.call_rounded,
-                            keyboard: TextInputType.phone,
-                            onChanged: c.onPhoneChanged,
-                          ),
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _label('TÉLÉPHONE *'),
+                      const SizedBox(height: 8),
+                      Shake(
+                        trigger: c.shake.value,
+                        child: _field(
+                          c.phone,
+                          '77 123 45 67',
+                          Symbols.call_rounded,
+                          keyboard: TextInputType.phone,
+                          onChanged: c.onPhoneChanged,
                         ),
-                        const SizedBox(height: 12),
-                        Row(children: [
+                      ),
+                      const SizedBox(height: 12),
+                      Row(children: [
+                        Expanded(
+                            child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _label('PRÉNOM *'),
+                            const SizedBox(height: 8),
+                            _field(c.first, null, Symbols.badge_rounded,
+                                onChanged: (_) => c.touch()),
+                          ],
+                        )),
+                        const SizedBox(width: 10),
+                        Expanded(
+                            child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _label('NOM *'),
+                            const SizedBox(height: 8),
+                            _field(c.last, null, Symbols.badge_rounded,
+                                onChanged: (_) => c.touch()),
+                          ],
+                        )),
+                      ]),
+                      const SizedBox(height: 12),
+                      _label('SEXE *'),
+                      const SizedBox(height: 8),
+                      Row(children: [
+                        for (final (label, value) in [
+                          ('Femme', 'F'),
+                          ('Homme', 'H'),
+                        ]) ...[
+                          if (value == 'H') const SizedBox(width: 10),
                           Expanded(
-                              child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              _label('PRÉNOM *'),
-                              const SizedBox(height: 8),
-                              _field(c.first, null, Symbols.badge_rounded,
-                                  onChanged: (_) => c.touch()),
-                            ],
-                          )),
-                          const SizedBox(width: 10),
-                          Expanded(
-                              child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              _label('NOM *'),
-                              const SizedBox(height: 8),
-                              _field(c.last, null, Symbols.badge_rounded,
-                                  onChanged: (_) => c.touch()),
-                            ],
-                          )),
-                        ]),
-                        const SizedBox(height: 12),
-                        _label('SEXE *'),
-                        const SizedBox(height: 8),
-                        Row(children: [
-                          for (final (label, value) in [
-                            ('Femme', 'F'),
-                            ('Homme', 'H'),
-                          ]) ...[
-                            if (value == 'H') const SizedBox(width: 10),
-                            Expanded(
-                              child: GestureDetector(
-                                onTap: () {
-                                  c.sex.value = value;
-                                  c.touch();
-                                },
-                                child: AnimatedContainer(
-                                  duration: Motion.fast,
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 14),
-                                  decoration: BoxDecoration(
-                                    color: c.sex.value == value
-                                        ? AppColors.forest
-                                        : Colors.white,
-                                    borderRadius: BorderRadius.circular(16),
-                                    border: Border.all(
-                                        color: AppColors.forest, width: 1.5),
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: Text(label,
-                                      style: jakarta(14,
-                                          weight: FontWeight.w700,
-                                          color: c.sex.value == value
-                                              ? Colors.white
-                                              : AppColors.forest)),
+                            child: GestureDetector(
+                              onTap: () {
+                                c.sex.value = value;
+                                c.touch();
+                              },
+                              child: AnimatedContainer(
+                                duration: Motion.fast,
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 14),
+                                decoration: BoxDecoration(
+                                  color: c.sex.value == value
+                                      ? AppColors.forest
+                                      : Colors.white,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                      color: AppColors.forest, width: 1.5),
                                 ),
+                                alignment: Alignment.center,
+                                child: Text(label,
+                                    style: jakarta(14,
+                                        weight: FontWeight.w700,
+                                        color: c.sex.value == value
+                                            ? Colors.white
+                                            : AppColors.forest)),
                               ),
                             ),
-                          ],
-                        ]),
-                        const SizedBox(height: 12),
-                        _label('COOPÉRATIVE *'),
-                        const SizedBox(height: 8),
-                        if (c.loadingScoops.value)
-                          const Center(
-                              child: CircularProgressIndicator(
-                                  color: AppColors.forest))
-                        else if (c.scoops.isEmpty)
-                          Text('Aucune coopérative ouverte.',
-                              style: jakarta(13, color: AppColors.coral))
-                        else
-                          DropdownButtonFormField<String>(
-                            value: c.scoopId.value.isEmpty
-                                ? null
-                                : c.scoopId.value,
-                            decoration: _dec(),
-                            items: [
-                              for (final s in c.scoops)
-                                DropdownMenuItem(
-                                    value: s.id, child: Text(s.name)),
-                            ],
-                            onChanged: c.chooseScoop,
-                          ),
-                        if (c.organisations.length > 1) ...[
-                          const SizedBox(height: 12),
-                          _label('GIE (FACULTATIF)'),
-                          const SizedBox(height: 8),
-                          DropdownButtonFormField<String>(
-                            value: c.organisationId.value.isEmpty
-                                ? null
-                                : c.organisationId.value,
-                            decoration: _dec(),
-                            items: [
-                              const DropdownMenuItem(
-                                  value: '', child: Text('Aucun')),
-                              for (final o in c.organisations)
-                                DropdownMenuItem(
-                                    value: o.id, child: Text(o.name)),
-                            ],
-                            onChanged: (v) {
-                              c.organisationId.value = v ?? '';
-                              c.touch();
-                            },
                           ),
                         ],
+                      ]),
+                      const SizedBox(height: 12),
+                      _label('COOPÉRATIVE *'),
+                      const SizedBox(height: 8),
+                      if (c.loadingScoops.value)
+                        const Center(
+                            child: CircularProgressIndicator(
+                                color: AppColors.forest))
+                      else if (c.scoops.isEmpty)
+                        Text('Aucune coopérative ouverte.',
+                            style: jakarta(13, color: AppColors.coral))
+                      else
+                        DropdownButtonFormField<String>(
+                          isExpanded: true,
+                          value:
+                              c.scoopId.value.isEmpty ? null : c.scoopId.value,
+                          decoration: _dec(),
+                          items: [
+                            for (final s in c.scoops)
+                              DropdownMenuItem(
+                                value: s.id,
+                                child: Text(s.name,
+                                    overflow: TextOverflow.ellipsis,
+                                    maxLines: 1),
+                              ),
+                          ],
+                          onChanged: c.chooseScoop,
+                        ),
+                      if (c.organisations.length > 1) ...[
                         const SizedBox(height: 12),
-                        _label('CODE À 5 CHIFFRES *'),
+                        _label('GIE (FACULTATIF)'),
                         const SizedBox(height: 8),
-                        _field(
-                          c.code,
-                          '48291',
-                          Symbols.pin_rounded,
-                          obscure: c.hidden.value,
+                        DropdownButtonFormField<String>(
+                          isExpanded: true,
+                          value: c.organisationId.value.isEmpty
+                              ? null
+                              : c.organisationId.value,
+                          decoration: _dec(),
+                          items: [
+                            const DropdownMenuItem(
+                                value: '',
+                                child: Text('Aucun',
+                                    overflow: TextOverflow.ellipsis)),
+                            for (final o in c.organisations)
+                              DropdownMenuItem(
+                                value: o.id,
+                                child: Text(o.name,
+                                    overflow: TextOverflow.ellipsis,
+                                    maxLines: 1),
+                              ),
+                          ],
+                          onChanged: (v) {
+                            c.organisationId.value = v ?? '';
+                            c.touch();
+                          },
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      _label('CODE À 5 CHIFFRES *'),
+                      const SizedBox(height: 8),
+                      _field(
+                        c.code,
+                        '48291',
+                        Symbols.pin_rounded,
+                        obscure: c.hidden.value,
+                        keyboard: TextInputType.number,
+                        formatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(5),
+                        ],
+                        onChanged: (_) => c.touch(),
+                        trailing: GestureDetector(
+                          onTap: c.hidden.toggle,
+                          child: Sym(
+                              c.hidden.value
+                                  ? Symbols.visibility_rounded
+                                  : Symbols.visibility_off_rounded,
+                              size: 22,
+                              color: AppColors.muted),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      _label('CONFIRMER LE CODE *'),
+                      const SizedBox(height: 8),
+                      _field(c.confirm, 'Retapez le code', Symbols.lock_rounded,
+                          obscure: true,
                           keyboard: TextInputType.number,
                           formatters: [
                             FilteringTextInputFormatter.digitsOnly,
                             LengthLimitingTextInputFormatter(5),
                           ],
-                          onChanged: (_) => c.touch(),
-                          trailing: GestureDetector(
-                            onTap: c.hidden.toggle,
-                            child: Sym(
-                                c.hidden.value
-                                    ? Symbols.visibility_rounded
-                                    : Symbols.visibility_off_rounded,
-                                size: 22,
-                                color: AppColors.muted),
-                          ),
+                          onChanged: (_) => c.touch()),
+                      const SizedBox(height: 14),
+                      _Banner(
+                        message: c.error.value,
+                        hint:
+                            'Après inscription, la coopérative valide votre demande avant la première connexion.',
+                      ),
+                      const Spacer(),
+                      FadeSlideIn(
+                        delay: Motion.stagger(3),
+                        child: SwipeCta(
+                          label: 'Glissez pour m’inscrire',
+                          busyLabel: 'Envoi…',
+                          onConfirm: c.valid && !c.busy.value ? c.submit : null,
                         ),
-                        const SizedBox(height: 12),
-                        _label('CONFIRMER LE CODE *'),
-                        const SizedBox(height: 8),
-                        _field(c.confirm, 'Retapez le code',
-                            Symbols.lock_rounded,
-                            obscure: true,
-                            keyboard: TextInputType.number,
-                            formatters: [
-                              FilteringTextInputFormatter.digitsOnly,
-                              LengthLimitingTextInputFormatter(5),
-                            ],
-                            onChanged: (_) => c.touch()),
-                        const SizedBox(height: 14),
-                        _Banner(
-                          message: c.error.value,
-                          hint:
-                              'Après inscription, la coopérative valide votre demande avant la première connexion.',
-                        ),
-                        const Spacer(),
-                        FadeSlideIn(
-                          delay: Motion.stagger(3),
-                          child: SwipeCta(
-                            label: 'Glissez pour m’inscrire',
-                            busyLabel: 'Envoi…',
-                            onConfirm:
-                                c.valid && !c.busy.value ? c.submit : null,
-                          ),
-                        ),
-                      ],
-                    );
+                      ),
+                    ],
+                  );
                 }),
               ),
             ),

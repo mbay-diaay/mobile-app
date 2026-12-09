@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 
 import 'app/core/app_theme.dart';
 import 'app/i18n/app_translations.dart';
+import 'app/modules/activation/phone.dart';
 import 'app/routes/app_pages.dart';
 import 'app/routes/app_routes.dart';
 import 'app/data/local/app_database.dart';
@@ -48,8 +49,31 @@ Future<void> main() async {
     await Get.find<ApiClient>().clearTokens();
   }
   // Session refusée par l'API : retour au parcours du rôle courant.
+  var sessionExpiryHandling = false;
   Get.find<ApiClient>().onSessionExpired = () {
+    final api = Get.find<ApiClient>();
     final session = Get.find<SessionService>();
+    // Seed / session locale : JAMAIS d’expulsion (vérifier AVANT tout clearTokens amont).
+    if (api.protectSeedSession || session.isDemoSeed || api.isLocalSession) {
+      debugPrint(
+          '[SESSION] IGNORE onSessionExpired (seed/local) → ré-assert tokens');
+      // Tokens seulement — pas de assignAll Rx pendant un frame de navigation.
+      unawaited(session.ensureLocalSeedSession(quiet: true));
+      return;
+    }
+
+    if (sessionExpiryHandling) {
+      debugPrint('[SESSION] IGNORE onSessionExpired (verrou multi-401)');
+      return;
+    }
+    sessionExpiryHandling = true;
+    Future<void>.delayed(const Duration(seconds: 3), () {
+      sessionExpiryHandling = false;
+    });
+
+    debugPrint(
+        '[SESSION] ACCEPT onSessionExpired → Reconnexion (route=${Get.currentRoute})');
+
     final r = session.appRole.value;
     if (r == AppRole.producer) {
       unawaited(session.clearProducerUser());
@@ -58,17 +82,41 @@ Future<void> main() async {
           Get.currentRoute == Routes.authIntent) {
         return;
       }
-      Get.offAllNamed(Routes.authIntent, arguments: AppRole.producer);
+      _safeOffAll(Routes.authIntent, arguments: AppRole.producer);
       return;
     }
-    if (Get.currentRoute == Routes.phone) return;
-    Get.offAllNamed(Routes.phone, arguments: {'reconnect': true});
+    if (Get.currentRoute == Routes.phone) {
+      if (Get.isRegistered<PhoneController>()) {
+        final phone = Get.find<PhoneController>();
+        phone.reconnect = true;
+        phone.modeLocked = true;
+        phone.mode.value = LoginMode.password;
+        phone.error.value = 'Votre session a expiré. Reconnectez-vous.';
+      }
+      return;
+    }
+    _safeOffAll(Routes.phone, arguments: {'reconnect': true});
   };
-  // Annuaire local : technicien activé uniquement (pas le shell producteur).
-  if (session.activated.value && role != AppRole.producer) {
+  // Cold start seed : e-mail Fatou / flag démo → jeton local obligatoire.
+  if (session.isDemoSeed) {
+    debugPrint('[SESSION] cold start seed → ensureLocalSeedSession');
+    await session.ensureLocalSeedSession();
+  }
+  // Annuaire local : technicien API uniquement (jamais en seed).
+  if (session.activated.value &&
+      role != AppRole.producer &&
+      !session.isDemoSeed) {
     await session.restoreProducers();
   }
   runApp(const MbayDiaayApp());
+}
+
+/// Navigation hors du frame courant — évite le crash InheritedWidget
+/// `_dependents.isEmpty` avec GetX `offAllNamed`.
+void _safeOffAll(String route, {Object? arguments}) {
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    Get.offAllNamed(route, arguments: arguments);
+  });
 }
 
 class MbayDiaayApp extends StatelessWidget {
@@ -77,21 +125,21 @@ class MbayDiaayApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final locale = Get.find<LocaleService>();
-    // Obx : reconstruit GetMaterialApp quand la langue change (Profil › Langue).
-    return Obx(() {
-      locale.code.value; // dépendance reactive
-      return GetMaterialApp(
-        title: 'Mbay Diaay',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.light,
-        translations: AppTranslations(),
-        locale: locale.locale,
-        fallbackLocale: const Locale('fr', 'SN'),
-        initialRoute: Routes.splash,
-        getPages: AppPages.pages,
-        defaultTransition: Transition.cupertino,
-        transitionDuration: Motion.page,
-      );
-    });
+    // Pas d’Obx autour de GetMaterialApp : reconstruire le navigator entier
+    // pendant un Get.offAllNamed provoque
+    // `_dependents.isEmpty` (InheritedWidget encore écouté au dispose).
+    // Le changement de langue passe par Get.updateLocale (LocaleService).
+    return GetMaterialApp(
+      title: 'Mbay Diaay',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.light,
+      translations: AppTranslations(),
+      locale: locale.locale,
+      fallbackLocale: const Locale('fr', 'SN'),
+      initialRoute: Routes.splash,
+      getPages: AppPages.pages,
+      defaultTransition: Transition.cupertino,
+      transitionDuration: Motion.page,
+    );
   }
 }

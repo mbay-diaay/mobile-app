@@ -46,6 +46,9 @@ class PhoneController extends GetxController {
   final emailFocus = FocusNode();
   final passFocus = FocusNode();
 
+  /// Empêche requestFocus / unfocus / Listenable après [onClose].
+  bool _focusDisposed = false;
+
   final hidden = true.obs;
   final revision = 0.obs;
   final error = RxnString();
@@ -58,6 +61,7 @@ class PhoneController extends GetxController {
   final scoopId = ''.obs;
   final organisationId = ''.obs;
   final loadingScoops = false.obs;
+
   /// `F` | `H` — obligatoire à l’inscription (spec application-mobile).
   final sex = ''.obs;
 
@@ -130,11 +134,13 @@ class PhoneController extends GetxController {
     revision.value;
     switch (mode.value) {
       case LoginMode.first:
+        final fn = first.text.trim();
+        final ln = last.text.trim();
         return PhoneSn.isValid(phone.text) &&
             _codeRe.hasMatch(code.text) &&
             confirm.text == code.text &&
-            first.text.trim().isNotEmpty &&
-            last.text.trim().isNotEmpty &&
+            fn.length >= 2 &&
+            ln.length >= 2 &&
             (sex.value == 'F' || sex.value == 'H') &&
             scoopId.value.isNotEmpty;
       case LoginMode.password:
@@ -148,9 +154,15 @@ class PhoneController extends GetxController {
     if (mode.value == next) return;
     mode.value = next;
     reconnect = false;
+    modeLocked = false;
     error.value = null;
     pendingMessage.value = null;
     revision.value++;
+  }
+
+  /// Depuis « Reconnexion », ouvrir l’inscription (nouveau technicien).
+  void goRegister() {
+    setMode(LoginMode.first);
   }
 
   void onChanged() {
@@ -169,16 +181,24 @@ class PhoneController extends GetxController {
     onChanged();
   }
 
+  List<FocusNode> get _focusNodes => [
+        phoneFocus,
+        codeFocus,
+        confirmFocus,
+        firstFocus,
+        lastFocus,
+        emailFocus,
+        passFocus,
+      ];
+
+  void _requestFocus(FocusNode node) {
+    if (isClosed || _focusDisposed) return;
+    node.requestFocus();
+  }
+
   void _unfocusAll() {
-    for (final node in [
-      phoneFocus,
-      codeFocus,
-      confirmFocus,
-      firstFocus,
-      lastFocus,
-      emailFocus,
-      passFocus
-    ]) {
+    if (isClosed || _focusDisposed) return;
+    for (final node in _focusNodes) {
       node.unfocus();
     }
   }
@@ -191,25 +211,12 @@ class PhoneController extends GetxController {
   Future<void> enterLocalSeed() async {
     _unfocusAll();
     final session = Get.find<SessionService>();
-    await session.setAppRole(AppRole.technician);
-    session.signIn(
-      const TestAccount(
-        'fatou.sarr@cradesc.example',
-        'Fatou',
-        'Fatou Sarr',
-        'FS',
-        'SCOOP Démo Niayes',
-      ),
-      permissions: const [
-        'producer.read',
-        'producer.edit',
-        'dashboard.read',
-      ],
-    );
-    session.pin.value = SessionService.defaultPin;
-    session.loadDemoCatalog();
+    // Purge JWT + jeton local: + catalogue — aucune voie vers Reconnexion.
+    await session.ensureLocalSeedSession();
     await session.completeActivation();
-    Get.offAllNamed(Routes.shell);
+    debugPrint('[SESSION] enterLocalSeed → shell (seed protégé)');
+    // Post-frame : évite `_dependents.isEmpty` pendant le dispose de PhoneView.
+    SessionService.safeOffAllNamed(Routes.shell);
   }
 
   Future<void> submit() async {
@@ -222,8 +229,9 @@ class PhoneController extends GetxController {
           _fail('Le code doit contenir exactement 5 chiffres.');
         } else if (confirm.text != code.text) {
           _fail('Les deux codes ne correspondent pas.');
-        } else if (first.text.trim().isEmpty || last.text.trim().isEmpty) {
-          _fail('Indiquez votre prénom et votre nom.');
+        } else if (first.text.trim().length < 2 ||
+            last.text.trim().length < 2) {
+          _fail('Indiquez votre prénom et votre nom (2 caractères min.).');
         } else if (sex.value != 'F' && sex.value != 'H') {
           _fail('Indiquez votre sexe.');
         } else if (scoopId.value.isEmpty) {
@@ -290,7 +298,7 @@ class PhoneController extends GetxController {
     if (reconnect) {
       if (session.activated.value && me.email == session.account.value.email) {
         await session.refreshMe();
-        Get.offAllNamed(Routes.shell);
+        SessionService.safeOffAllNamed(Routes.shell);
         return;
       }
       await auth.logout();
@@ -309,6 +317,14 @@ class PhoneController extends GetxController {
 
   @override
   void onClose() {
+    _focusDisposed = true;
+    // Détacher le focus avant dispose pour éviter
+    // « FocusNode was used after being disposed » pendant le démontage GetX.
+    for (final node in _focusNodes) {
+      try {
+        node.unfocus();
+      } catch (_) {}
+    }
     phone.dispose();
     code.dispose();
     confirm.dispose();
@@ -316,13 +332,13 @@ class PhoneController extends GetxController {
     last.dispose();
     email.dispose();
     password.dispose();
-    phoneFocus.dispose();
-    codeFocus.dispose();
-    confirmFocus.dispose();
-    firstFocus.dispose();
-    lastFocus.dispose();
-    emailFocus.dispose();
-    passFocus.dispose();
+    final nodes = List<FocusNode>.from(_focusNodes);
+    // GetX peut appeler onClose avant que les TextField aient détaché le nœud.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final node in nodes) {
+        node.dispose();
+      }
+    });
     super.onClose();
   }
 }
@@ -373,8 +389,8 @@ class PhoneView extends GetView<PhoneController> {
                                 icon: const Icon(Symbols.arrow_back_rounded,
                                     size: 18),
                                 label: Text('common.back'.tr,
-                                    style: jakarta(13,
-                                        weight: FontWeight.w700)),
+                                    style:
+                                        jakarta(13, weight: FontWeight.w700)),
                               )
                             else
                               const StepLabel(1),
@@ -440,7 +456,7 @@ class PhoneView extends GetView<PhoneController> {
                                 icon: Symbols.alternate_email_rounded,
                                 keyboard: TextInputType.emailAddress,
                                 onChanged: c.onChanged,
-                                onSubmitted: c.passFocus.requestFocus,
+                                onSubmitted: () => c._requestFocus(c.passFocus),
                               )),
                           const SizedBox(height: 16),
                           const _FieldLabel('MOT DE PASSE'),
@@ -449,8 +465,8 @@ class PhoneView extends GetView<PhoneController> {
                             controller: c.password,
                             focus: c.passFocus,
                             hint: 'Mot de passe',
-                            icon: Symbols.lock_rounded,
                             obscure: c.hidden.value,
+                            icon: Symbols.lock_rounded,
                             onChanged: c.onChanged,
                             onSubmitted: c.submit,
                             trailing: GestureDetector(
@@ -479,8 +495,8 @@ class PhoneView extends GetView<PhoneController> {
                                         hint: 'Seydou',
                                         icon: Symbols.badge_rounded,
                                         onChanged: c.onChanged,
-                                        onSubmitted:
-                                            c.lastFocus.requestFocus,
+                                        onSubmitted: () =>
+                                            c._requestFocus(c.lastFocus),
                                       ),
                                     ]),
                               ),
@@ -498,8 +514,8 @@ class PhoneView extends GetView<PhoneController> {
                                         hint: 'Diop',
                                         icon: Symbols.badge_rounded,
                                         onChanged: c.onChanged,
-                                        onSubmitted:
-                                            c.phoneFocus.requestFocus,
+                                        onSubmitted: () =>
+                                            c._requestFocus(c.phoneFocus),
                                       ),
                                     ]),
                               ),
@@ -557,7 +573,7 @@ class PhoneView extends GetView<PhoneController> {
                                 keyboard: TextInputType.phone,
                                 onChanged: () {},
                                 onText: c.onPhoneChanged,
-                                onSubmitted: c.codeFocus.requestFocus,
+                                onSubmitted: () => c._requestFocus(c.codeFocus),
                               )),
                           if (mode == LoginMode.first) ...[
                             const SizedBox(height: 16),
@@ -571,10 +587,12 @@ class PhoneView extends GetView<PhoneController> {
                                         color: AppColors.forest)),
                               )
                             else if (c.scoops.isEmpty)
-                              Text('Aucune coopérative ouverte à l’inscription.',
+                              Text(
+                                  'Aucune coopérative ouverte à l’inscription.',
                                   style: jakarta(13, color: AppColors.coral))
                             else
                               DropdownButtonFormField<String>(
+                                isExpanded: true,
                                 value: c.scoopId.value.isEmpty
                                     ? null
                                     : c.scoopId.value,
@@ -582,7 +600,13 @@ class PhoneView extends GetView<PhoneController> {
                                 items: [
                                   for (final s in c.scoops)
                                     DropdownMenuItem(
-                                        value: s.id, child: Text(s.name)),
+                                      value: s.id,
+                                      child: Text(
+                                        s.name,
+                                        overflow: TextOverflow.ellipsis,
+                                        maxLines: 1,
+                                      ),
+                                    ),
                                 ],
                                 onChanged: c.chooseScoop,
                               ),
@@ -591,16 +615,25 @@ class PhoneView extends GetView<PhoneController> {
                               const _FieldLabel('GIE (FACULTATIF)'),
                               const SizedBox(height: 10),
                               DropdownButtonFormField<String>(
+                                isExpanded: true,
                                 value: c.organisationId.value.isEmpty
                                     ? null
                                     : c.organisationId.value,
                                 decoration: _dropdownDec(),
                                 items: [
                                   const DropdownMenuItem(
-                                      value: '', child: Text('Aucun')),
+                                      value: '',
+                                      child: Text('Aucun',
+                                          overflow: TextOverflow.ellipsis)),
                                   for (final o in c.organisations)
                                     DropdownMenuItem(
-                                        value: o.id, child: Text(o.name)),
+                                      value: o.id,
+                                      child: Text(
+                                        o.name,
+                                        overflow: TextOverflow.ellipsis,
+                                        maxLines: 1,
+                                      ),
+                                    ),
                                 ],
                                 onChanged: (v) {
                                   c.organisationId.value = v ?? '';
@@ -627,7 +660,7 @@ class PhoneView extends GetView<PhoneController> {
                             ],
                             onChanged: c.onChanged,
                             onSubmitted: mode == LoginMode.first
-                                ? c.confirmFocus.requestFocus
+                                ? () => c._requestFocus(c.confirmFocus)
                                 : c.submit,
                             trailing: GestureDetector(
                               onTap: c.hidden.toggle,
@@ -660,8 +693,7 @@ class PhoneView extends GetView<PhoneController> {
                           ],
                         ],
                         const SizedBox(height: 14),
-                        _Banner(
-                            message: c.error.value, hint: _hint(mode)),
+                        _Banner(message: c.error.value, hint: _hint(mode)),
                         const Spacer(),
                         const SizedBox(height: 8),
                         FadeSlideIn(
@@ -669,8 +701,7 @@ class PhoneView extends GetView<PhoneController> {
                           child: SwipeCta(
                             label: switch (mode) {
                               LoginMode.first => 'auth.tech.swipeRegister'.tr,
-                              LoginMode.password =>
-                                'auth.tech.swipeLogin'.tr,
+                              LoginMode.password => 'auth.tech.swipeLogin'.tr,
                               LoginMode.email => 'auth.tech.swipeOtp'.tr,
                             },
                             busyLabel: mode == LoginMode.first
@@ -679,6 +710,25 @@ class PhoneView extends GetView<PhoneController> {
                             onConfirm: c.busy.value ? null : c.submit,
                           ),
                         ),
+                        if (c.reconnect ||
+                            (c.modeLocked && mode == LoginMode.password)) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            'Le code de connexion API a 5 chiffres (après validation coop). Le PIN 1234 est uniquement pour le seed local debug.',
+                            textAlign: TextAlign.center,
+                            style: jakarta(12,
+                                color: AppColors.muted, height: 1.35),
+                          ),
+                          TextButton(
+                            onPressed: c.goRegister,
+                            child: Text(
+                              'Pas encore de compte ? S’inscrire',
+                              style: jakarta(13,
+                                  weight: FontWeight.w700,
+                                  color: AppColors.forest),
+                            ),
+                          ),
+                        ],
                         if (kDebugMode) ...[
                           const SizedBox(height: 12),
                           TextButton(
@@ -807,7 +857,7 @@ class _FieldLabel extends StatelessWidget {
           weight: FontWeight.w700, tracking: .06, color: AppColors.muted));
 }
 
-class _Field extends StatelessWidget {
+class _Field extends StatefulWidget {
   const _Field({
     required this.controller,
     required this.focus,
@@ -835,58 +885,98 @@ class _Field extends StatelessWidget {
   final Widget? trailing;
 
   @override
+  State<_Field> createState() => _FieldState();
+}
+
+class _FieldState extends State<_Field> {
+  bool _focused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focused = widget.focus.hasFocus;
+    widget.focus.addListener(_onFocus);
+  }
+
+  @override
+  void didUpdateWidget(covariant _Field oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focus != widget.focus) {
+      oldWidget.focus.removeListener(_onFocus);
+      widget.focus.addListener(_onFocus);
+      _focused = widget.focus.hasFocus;
+    }
+  }
+
+  @override
+  void dispose() {
+    // Retirer l’écoute avant que GetX ne dispose le FocusNode.
+    try {
+      widget.focus.removeListener(_onFocus);
+    } catch (_) {}
+    super.dispose();
+  }
+
+  void _onFocus() {
+    if (!mounted) return;
+    try {
+      final next = widget.focus.hasFocus;
+      if (next != _focused) setState(() => _focused = next);
+    } catch (_) {
+      // FocusNode déjà disposé (course GetX onClose vs démontage).
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: focus,
-      builder: (_, __) => AnimatedContainer(
-        duration: Motion.medium,
-        height: 60,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: AppColors.forest, width: 2),
-          boxShadow: focus.hasFocus
-              ? [
-                  BoxShadow(
-                      color: AppColors.lime.withValues(alpha: .7),
-                      spreadRadius: 4)
-                ]
-              : const [],
-        ),
-        child: Row(children: [
-          Sym(icon, size: 22, color: AppColors.forest),
-          const SizedBox(width: 12),
-          Expanded(
-            child: TextField(
-              controller: controller,
-              focusNode: focus,
-              keyboardType: keyboard,
-              inputFormatters: formatters,
-              obscureText: obscure,
-              autocorrect: false,
-              enableSuggestions: false,
-              textInputAction:
-                  obscure ? TextInputAction.done : TextInputAction.next,
-              onChanged: (v) {
-                if (onText != null) {
-                  onText!(v);
-                } else {
-                  onChanged();
-                }
-              },
-              onSubmitted: (_) => onSubmitted(),
-              style: jakarta(16, weight: FontWeight.w700),
-              decoration: InputDecoration(
-                border: InputBorder.none,
-                hintText: hint,
-                hintStyle: jakarta(15, color: AppColors.muted),
-              ),
+    return AnimatedContainer(
+      duration: Motion.medium,
+      height: 60,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.forest, width: 2),
+        boxShadow: _focused
+            ? [
+                BoxShadow(
+                    color: AppColors.lime.withValues(alpha: .7),
+                    spreadRadius: 4)
+              ]
+            : const [],
+      ),
+      child: Row(children: [
+        Sym(widget.icon, size: 22, color: AppColors.forest),
+        const SizedBox(width: 12),
+        Expanded(
+          child: TextField(
+            controller: widget.controller,
+            focusNode: widget.focus,
+            keyboardType: widget.keyboard,
+            inputFormatters: widget.formatters,
+            obscureText: widget.obscure,
+            autocorrect: false,
+            enableSuggestions: false,
+            textInputAction:
+                widget.obscure ? TextInputAction.done : TextInputAction.next,
+            onChanged: (v) {
+              if (widget.onText != null) {
+                widget.onText!(v);
+              } else {
+                widget.onChanged();
+              }
+            },
+            onSubmitted: (_) => widget.onSubmitted(),
+            style: jakarta(16, weight: FontWeight.w700),
+            decoration: InputDecoration(
+              border: InputBorder.none,
+              hintText: widget.hint,
+              hintStyle: jakarta(15, color: AppColors.muted),
             ),
           ),
-          if (trailing != null) trailing!,
-        ]),
-      ),
+        ),
+        if (widget.trailing != null) widget.trailing!,
+      ]),
     );
   }
 }

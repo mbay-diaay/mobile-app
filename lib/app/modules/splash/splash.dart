@@ -30,14 +30,15 @@ class SplashController extends GetxController {
       final role = session.appRole.value;
       // Producteur d’abord : jamais le PIN technicien, même si activated est vrai.
       if (role == AppRole.producer) {
-        final api = Get.isRegistered<ApiClient>() ? Get.find<ApiClient>() : null;
+        final api =
+            Get.isRegistered<ApiClient>() ? Get.find<ApiClient>() : null;
         final persisted = session.producerUser.value;
         // Exige un jeton réel (API ou local:) — pas seulement le profil persisté.
         final hasSession = api?.accessToken != null;
         if (!hasSession && persisted != null) {
           unawaited(session.clearProducerUser());
         }
-        Get.offAllNamed(
+        SessionService.safeOffAllNamed(
           hasSession ? Routes.producerHome : Routes.authIntent,
           arguments: hasSession
               ? (persisted ??
@@ -52,23 +53,33 @@ class SplashController extends GetxController {
         return;
       }
       if (session.activated.value) {
+        // Seed déjà posé au cold start (main) : quiet + nav post-frame.
+        if (session.isDemoSeed) {
+          unawaited(session.ensureLocalSeedSession(quiet: true).then((_) {
+            SessionService.safeOffAllNamed(
+                session.locked ? Routes.blocked : Routes.unlock);
+          }));
+          return;
+        }
         // PIN illisible → reconnexion (échec fermé, pas 1234).
         if (session.pinMissing.value) {
-          Get.offAllNamed(Routes.phone, arguments: {'reconnect': true});
+          SessionService.safeOffAllNamed(Routes.phone,
+              arguments: {'reconnect': true});
           return;
         }
         if (session.locked) {
-          Get.offAllNamed(Routes.blocked);
+          SessionService.safeOffAllNamed(Routes.blocked);
           return;
         }
-        Get.offAllNamed(Routes.unlock);
+        SessionService.safeOffAllNamed(Routes.unlock);
         return;
       }
       if (role == AppRole.technician) {
-        Get.offAllNamed(Routes.authIntent, arguments: AppRole.technician);
+        SessionService.safeOffAllNamed(Routes.authIntent,
+            arguments: AppRole.technician);
         return;
       }
-      Get.offAllNamed(Routes.roleGate);
+      SessionService.safeOffAllNamed(Routes.roleGate);
     });
   }
 }

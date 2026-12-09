@@ -92,13 +92,13 @@ class ProducerLoginController extends GetxController {
       final session = Get.find<SessionService>();
       await session.setAppRole(AppRole.producer);
       await session.saveProducerUser(me.name.isEmpty ? user : me);
-      Get.offAllNamed(Routes.producerHome, arguments: me.name.isEmpty ? user : me);
+      Get.offAllNamed(Routes.producerHome,
+          arguments: me.name.isEmpty ? user : me);
     } on ApiException catch (e) {
       error.value = e.userMessage;
       shake.value++;
     } catch (e) {
-      error.value =
-          'Connexion impossible. Vérifiez le réseau et réessayez.';
+      error.value = 'Connexion impossible. Vérifiez le réseau et réessayez.';
       shake.value++;
       debugPrint('[ERROR][ProducerLogin.submit] $e');
     } finally {
@@ -106,12 +106,25 @@ class ProducerLoginController extends GetxController {
     }
   }
 
+  void requestPassFocus() {
+    if (isClosed) return;
+    passFocus.requestFocus();
+  }
+
   @override
   void onClose() {
+    try {
+      phoneFocus.unfocus();
+      passFocus.unfocus();
+    } catch (_) {}
     phone.dispose();
     password.dispose();
-    phoneFocus.dispose();
-    passFocus.dispose();
+    final nodes = [phoneFocus, passFocus];
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final n in nodes) {
+        n.dispose();
+      }
+    });
     super.onClose();
   }
 }
@@ -178,7 +191,7 @@ class ProducerLoginView extends GetView<ProducerLoginController> {
                             icon: Symbols.call_rounded,
                             keyboard: TextInputType.phone,
                             onChanged: c.onPhoneChanged,
-                            onSubmitted: c.passFocus.requestFocus,
+                            onSubmitted: c.requestPassFocus,
                           ),
                         ),
                         const SizedBox(height: 16),
@@ -237,9 +250,8 @@ class ProducerLoginView extends GetView<ProducerLoginController> {
                           child: SwipeCta(
                             label: 'Glissez pour vous connecter',
                             busyLabel: 'Connexion…',
-                            onConfirm: c.valid && !c.busy.value
-                                ? c.submit
-                                : null,
+                            onConfirm:
+                                c.valid && !c.busy.value ? c.submit : null,
                           ),
                         ),
                       ],

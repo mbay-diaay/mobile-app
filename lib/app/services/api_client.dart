@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'api_config.dart';
 import 'device_service.dart';
 import 'network_service.dart';
+import 'session_service.dart';
 import "package:flutter/foundation.dart";
 
 /// Erreur renvoyée par l'API (`{ code, message, details? }`) ou par le réseau (`NETWORK`).
@@ -95,9 +96,26 @@ class ApiClient extends GetxService {
   String? get refreshToken => _refreshToken;
   bool get hasSession => _accessToken != null || _refreshToken != null;
 
-  /// Session producteur hors API (`LocalProducerAuth`).
+  /// Session producteur hors API (`LocalProducerAuth`) ou seed technicien.
   bool get isLocalSession =>
       _accessToken != null && _accessToken!.startsWith(localTokenPrefix);
+
+  /// Vrai JWT API (ni absent, ni préfixe `local:`).
+  bool get hasRemoteJwt {
+    final t = _accessToken;
+    return t != null && t.isNotEmpty && !t.startsWith(localTokenPrefix);
+  }
+
+  /// Seed / démo : ne jamais expulser vers Reconnexion.
+  bool get protectSeedSession {
+    if (isLocalSession) return true;
+    try {
+      if (Get.isRegistered<SessionService>()) {
+        return Get.find<SessionService>().isDemoSeed;
+      }
+    } catch (_) {}
+    return false;
+  }
 
   /// Identifiant d'installation de cet appareil, envoyé dans l'en-tête `X-Device-Id`.
   String? get installationId => _installationId;
@@ -165,16 +183,25 @@ class ApiClient extends GetxService {
     Map<String, dynamic>? query,
     bool auth = true,
   }) async {
-    // Session locale producteur : ne pas frapper l’API avec un jeton `local:`.
-    if (auth && isLocalSession) {
+    // Seed / session `local:` : ne jamais frapper l’API authentifiée.
+    if (auth && (isLocalSession || protectSeedSession)) {
+      debugPrint(
+          '[SESSION] skip API $method $path (seed/local — pas d’appel réseau auth)');
       throw const ApiException(
         'NETWORK',
         'Session locale — synchronisation serveur indisponible',
       );
     }
+    final hadRemoteJwt = hasRemoteJwt;
     var res = await _send(method, path, body: body, query: query);
     if (res.statusCode == 401 && auth) {
+      if (protectSeedSession || !hadRemoteJwt) {
+        debugPrint(
+            '[SESSION] IGNORE 401 on $path (seed=${protectSeedSession} hadJwt=$hadRemoteJwt)');
+        return _decodeOrThrow(res);
+      }
       if (_refreshToken == null) {
+        debugPrint('[SESSION] ACCEPT expiry on $path (pas de refresh)');
         await clearTokens();
         onSessionExpired?.call();
         return _decodeOrThrow(res);
@@ -187,6 +214,11 @@ class ApiClient extends GetxService {
       } else {
         final refused = _deviceRefusal;
         _deviceRefusal = null;
+        if (protectSeedSession) {
+          debugPrint('[SESSION] IGNORE refresh fail (seed encore actif)');
+          return _decodeOrThrow(res);
+        }
+        debugPrint('[SESSION] ACCEPT expiry on $path (refresh refusé)');
         await clearTokens();
         onSessionExpired?.call();
         if (refused != null) return _endSessionOnRefusal(refused, res);
@@ -220,6 +252,12 @@ class ApiClient extends GetxService {
 
   Future<dynamic> _multipart(String method, String path, String filePath,
       {String field = 'file'}) async {
+    if (isLocalSession || protectSeedSession) {
+      throw const ApiException(
+        'NETWORK',
+        'Session locale — synchronisation serveur indisponible',
+      );
+    }
     if (Get.isRegistered<NetworkService>() &&
         !Get.find<NetworkService>().online.value) {
       throw const ApiException('NETWORK', 'Réseau indisponible');
@@ -348,6 +386,11 @@ class ApiClient extends GetxService {
 
   /// Ferme la session et lève l'erreur dédiée, pour que l'écran affiche le bon message.
   Future<dynamic> _endSessionOnRefusal(String code, http.Response res) async {
+    if (protectSeedSession) {
+      debugPrint('[SESSION] IGNORE device refusal $code (seed)');
+      throw ApiException(code, '', status: res.statusCode);
+    }
+    debugPrint('[SESSION] ACCEPT device refusal $code → expiry');
     await clearTokens();
     onSessionExpired?.call();
     throw ApiException(code, '', status: res.statusCode);

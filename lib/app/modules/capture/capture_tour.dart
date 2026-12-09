@@ -22,27 +22,10 @@ abstract final class CaptureTour {
     final api = Get.find<ApiClient>();
     // Évite le renvoi « session expirée » pendant le tour (pas de vrai JWT).
     api.onSessionExpired = () {};
-    await api.clearTokens();
     if (Get.isRegistered<NetworkService>()) {
       Get.find<NetworkService>().online.value = false;
     }
-    await session.setAppRole(AppRole.technician);
-    session.signIn(
-      const TestAccount(
-        'fatou.sarr@cradesc.example',
-        'Fatou',
-        'Fatou Sarr',
-        'FS',
-        'SCOOP Démo Niayes',
-      ),
-      permissions: const [
-        'producer.read',
-        'producer.edit',
-        'dashboard.read',
-      ],
-    );
-    session.pin.value = SessionService.defaultPin;
-    session.loadDemoCatalog();
+    await session.ensureLocalSeedSession();
     await session.completeActivation();
 
     final producer = session.producers.isNotEmpty
