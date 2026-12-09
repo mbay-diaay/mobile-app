@@ -37,6 +37,7 @@ Détail : `docs/STORE_ET_ALDRICH.md`.
 3. **Doc auth publique** — source front corrigée ; deploy / PR site.
 4. **Store / Review** — pris en charge Produit.
 5. Write plots/crops API (si besoin) ; photos multipart selon droits serveur.
+6. **Pagination annuaire** — UI mobile : scroll infini local (fenêtre 40) via `LocalPaging` / `PagedListFooter` ; **stop** dès `shown >= total` et `remoteHasMore == false` (`nextCursor == null`). API stub = `{ items, nextCursor: null }` (tout d’un coup). Besoin prod : `page`/`limit` (+ `pages`/`total`) **ou** cursor stable, filtre `q` serveur. Hook : `ProducerRepository.fetchPage` + `paging.loadMoreRemote` (+ `remoteHasMore`). Même garde-fou sur Sync / À compléter / dossiers-ops tech ; Carte = filtre viewport + clusters (plafond 200).
 
 ---
 

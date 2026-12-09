@@ -7,13 +7,20 @@ import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
+import '../../services/network_service.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
+import '../../widgets/empty_state.dart';
 import '../../widgets/layout.dart';
+import '../../widgets/local_paging.dart';
 import 'shell.dart';
 
 /// 09 · Recherche producteur
+///
+/// Pagination **UI locale** (fenêtre + scroll infini) pour 2–3 k fiches sans jank.
+/// L’annuaire reste en mémoire (`SessionService`) ; `paging.loadMoreRemote` est le
+/// point d’extension pour un vrai paging serveur (voir `ProducerRepository.fetchPage`).
 class ProducersController extends GetxController {
   final session = Get.find<SessionService>();
   final query = ''.obs;
@@ -22,11 +29,24 @@ class ProducersController extends GetxController {
   /// Vue des fiches archivées (restaurables) au lieu des fiches actives.
   final showArchived = false.obs;
 
+  /// Fenêtre locale + garde-fou fin de page (`remoteHasMore`, pas de loader infini).
+  final paging = LocalPaging(pageSize: 40, animCap: 12);
+
+  Worker? _pagingReset;
+
   /// Total affiché = annuaire réel (API / seed), hors archivées.
   int get total => session.activeProducers.length;
 
   @override
+  void onInit() {
+    super.onInit();
+    // Recherche / filtre archivées → repartir du haut de liste.
+    _pagingReset = everAll([query, showArchived], (_) => paging.reset());
+  }
+
+  @override
   void onClose() {
+    _pagingReset?.dispose();
     searchCtrl.dispose();
     super.onClose();
   }
@@ -46,6 +66,7 @@ class ProducersController extends GetxController {
       .replaceAll(RegExp(r'[îï]'), 'i')
       .replaceAll('ç', 'c');
 
+  /// Résultats filtrés (recherche + actives/archivées) — liste complète en mémoire.
   List<Producer> get results {
     final raw = query.value.trim();
     final q = _norm(raw);
@@ -65,6 +86,8 @@ class ProducersController extends GetxController {
       return hitText || hitPhone;
     }).toList();
   }
+
+  Future<void> loadMore() => paging.loadMore(results.length);
 }
 
 class ProducersTab extends GetView<ProducersController> {
@@ -79,8 +102,7 @@ class ProducersTab extends GetView<ProducersController> {
         DarkHeader(
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('producers.title'.tr,
-                style: display(26, color: Colors.white)),
+            Text('producers.title'.tr, style: display(26, color: Colors.white)),
             const SizedBox(height: 12),
             Container(
               height: 50,
@@ -113,19 +135,30 @@ class ProducersTab extends GetView<ProducersController> {
               ]),
             ),
             const SizedBox(height: 12),
-            Obx(() => controller.showArchived.value
-                ? Text('producers.archived'.tr,
+            Obx(() {
+              final filtered = controller.results;
+              final shown = controller.paging.visibleOf(filtered).length;
+              if (controller.showArchived.value) {
+                return Text('producers.archived'.tr,
                     style: jakarta(11,
-                        weight: FontWeight.w600, color: AppColors.white(.65)))
-                : Text(
-                    'producers.count'.trParams({
-                      'count': '${controller.results.length}',
+                        weight: FontWeight.w600, color: AppColors.white(.65)));
+              }
+              final countLabel = filtered.length > controller.paging.pageSize
+                  ? 'producers.countPaged'.trParams({
+                      'shown': '$shown',
+                      'count': '${filtered.length}',
                       'scoop': s.scoop,
-                    }),
-                    style: jakarta(11,
-                        weight: FontWeight.w600,
-                        color: AppColors.white(.65)),
-                  )),
+                    })
+                  : 'producers.count'.trParams({
+                      'count': '${filtered.length}',
+                      'scoop': s.scoop,
+                    });
+              return Text(
+                countLabel,
+                style: jakarta(11,
+                    weight: FontWeight.w600, color: AppColors.white(.65)),
+              );
+            }),
             Obx(() {
               final fix = s.toFix.length;
               final n = s.archivedProducers.length;
@@ -136,16 +169,14 @@ class ProducersTab extends GetView<ProducersController> {
                 child: Wrap(spacing: 6, runSpacing: 6, children: [
                   if (fix > 0)
                     Chip2(
-                        label: 'producers.fix'
-                            .trParams({'count': '$fix'}),
+                        label: 'producers.fix'.trParams({'count': '$fix'}),
                         icon: Symbols.error_rounded,
                         onTap: () => Get.toNamed(Routes.sync)),
                   if (n > 0 || on)
                     Chip2(
                       label: on
                           ? 'producers.backList'.tr
-                          : 'producers.archivedChip'
-                              .trParams({'count': '$n'}),
+                          : 'producers.archivedChip'.trParams({'count': '$n'}),
                       icon: on
                           ? Symbols.arrow_back_rounded
                           : Symbols.inventory_2_rounded,
@@ -160,41 +191,72 @@ class ProducersTab extends GetView<ProducersController> {
         ),
         Expanded(
           child: Obx(() {
-            final list = controller.results;
-            if (list.isEmpty) {
-              return FadeSlideIn(
-                child: Padding(
-                  padding: const EdgeInsets.all(40),
-                  child: Column(children: [
-                    const IconTile(Symbols.person_search_rounded,
-                        size: 56, radius: 18, bg: AppColors.sage, iconSize: 28),
-                    const SizedBox(height: 12),
-                    Text(
-                        controller.showArchived.value
-                            ? 'producers.noneArchived'.tr
-                            : 'producers.empty'.tr,
-                        style: jakarta(15, weight: FontWeight.w800)),
-                    Text(
-                        controller.showArchived.value
-                            ? 'producers.noneArchivedHint'.tr
-                            : 'producers.emptyHint'.tr,
-                        style: jakarta(12, color: AppColors.muted)),
-                  ]),
-                ),
+            final filtered = controller.results;
+            if (filtered.isEmpty) {
+              final offline = !Get.find<NetworkService>().online.value;
+              final archived = controller.showArchived.value;
+              return EmptyState(
+                offline: offline && !archived,
+                icon: Symbols.person_search_rounded,
+                title: archived
+                    ? 'producers.noneArchived'.tr
+                    : (offline
+                        ? 'Annuaire indisponible hors ligne'
+                        : 'producers.empty'.tr),
+                subtitle: archived
+                    ? 'producers.noneArchivedHint'.tr
+                    : (offline
+                        ? 'Réessayez le réseau pour rafraîchir le cache local.'
+                        : 'producers.emptyHint'.tr),
+                actionLabel: offline && !archived
+                    ? 'Réessayer le réseau'
+                    : (archived ? null : 'Nouveau producteur'),
+                onAction: offline && !archived
+                    ? () {
+                        final net = Get.find<NetworkService>();
+                        if (!net.online.value) net.toggle();
+                        showToast(
+                          net.online.value
+                              ? 'offline.toastOn'.tr
+                              : 'Hors ligne (simulation active)',
+                          icon: net.online.value
+                              ? Symbols.wifi_rounded
+                              : Symbols.wifi_off_rounded,
+                        );
+                        Get.find<SessionService>().refreshProducers();
+                      }
+                    : () => Get.toNamed(Routes.newProducer),
               );
             }
+            // Toucher visibleCount / loadingMore / remoteHasMore pour Obx.
+            final paging = controller.paging;
+            final visible = paging.visibleOf(filtered);
+            final hasMore = paging.hasMore(filtered.length);
+            final footer = hasMore || paging.loadingMore.value;
             return ListView.separated(
               key: ValueKey(
                   '${controller.query.value}|${controller.showArchived.value}'),
               physics: const BouncingScrollPhysics(),
               padding: EdgeInsets.fromLTRB(16, 12, 16, bottom + 70),
-              itemCount: list.length,
+              itemCount: visible.length + (footer ? 1 : 0),
               separatorBuilder: (_, __) => const SizedBox(height: 8),
-              itemBuilder: (_, i) => FadeSlideIn(
-                delay: Motion.stagger(i, step: 45, base: 120),
-                offset: const Offset(40, 0),
-                child: ProducerRow(p: list[i]),
-              ),
+              itemBuilder: (_, i) {
+                if (i >= visible.length) {
+                  return PagedListFooter(
+                    hasMore: hasMore,
+                    loading: paging.loadingMore.value,
+                    onLoadMore: controller.loadMore,
+                  );
+                }
+                final row = ProducerRow(p: visible[i]);
+                // Animations d’entrée plafonnées : au-delà, rendu immédiat (perf).
+                if (i >= paging.animCap) return row;
+                return FadeSlideIn(
+                  delay: Motion.stagger(i, step: 45, base: 120),
+                  offset: const Offset(40, 0),
+                  child: row,
+                );
+              },
             );
           }),
         ),
@@ -284,8 +346,8 @@ class ProducerRow extends StatelessWidget {
                     bg: AppColors.sand,
                     fg: AppColors.muted,
                     size: 10,
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 8, vertical: 3)),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3)),
               )
             else if (p.isNew)
               Padding(
@@ -295,8 +357,8 @@ class ProducerRow extends StatelessWidget {
                     bg: AppColors.lime,
                     fg: AppColors.forest,
                     size: 10,
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 8, vertical: 3)),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3)),
               ),
             if (trailing != null)
               Padding(

@@ -13,6 +13,7 @@ import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
+import '../../widgets/local_paging.dart';
 
 /// 20 · Synchronisation hors ligne (à corriger) — 21 · envoi en cours.
 class SyncController extends GetxController
@@ -25,6 +26,12 @@ class SyncController extends GetxController
   var _lastFlushed = 0;
   late final Worker _w;
 
+  /// Fenêtres locales (pas de loader infini quand shown ≥ total).
+  final toFixPaging = LocalPaging(pageSize: 30, animCap: 8);
+  final pendingPaging = LocalPaging(pageSize: 30, animCap: 8);
+  Worker? _toFixReset;
+  Worker? _pendingReset;
+
   @override
   void onInit() {
     super.onInit();
@@ -36,6 +43,8 @@ class SyncController extends GetxController
       }
     });
     _w = ever(net.online, (_) => _maybeSend());
+    _toFixReset = ever(session.toFix, (_) => toFixPaging.reset());
+    _pendingReset = ever(session.pending, (_) => pendingPaging.reset());
   }
 
   @override
@@ -66,6 +75,8 @@ class SyncController extends GetxController
   @override
   void onClose() {
     _w.dispose();
+    _toFixReset?.dispose();
+    _pendingReset?.dispose();
     send.dispose();
     super.onClose();
   }
@@ -237,38 +248,52 @@ class SyncView extends GetView<SyncController> {
             }),
           ),
           Expanded(
-            child: ListView(
-              physics: const BouncingScrollPhysics(),
-              padding: EdgeInsets.fromLTRB(
-                  16, 14, 16, 16 + MediaQuery.paddingOf(context).bottom),
-              children: [
-                Obx(() => s.toFix.isEmpty
-                    ? const SizedBox.shrink()
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                            _SectionTitle(
-                                count: s.toFix.length,
-                                label: 'À corriger',
-                                bg: AppColors.coral,
-                                fg: AppColors.maroon),
-                            const SizedBox(height: 8),
-                            for (final (i, issue) in s.toFix.indexed)
-                              FadeSlideIn(
-                                key: ValueKey(issue.title),
-                                delay: Motion.stagger(i, base: 200, step: 80),
-                                offset: const Offset(-40, 0),
-                                child: Padding(
-                                    padding: const EdgeInsets.only(bottom: 8),
-                                    child: _IssueCard(issue: issue)),
-                              ),
-                            const SizedBox(height: 4),
-                          ])),
-                Obx(() {
-                  final items = s.pending.toList();
-                  final online = controller.net.online.value;
-                  if (items.isEmpty) {
-                    return FadeSlideIn(
+            child: Obx(() {
+              final issues = s.toFix.toList();
+              final pending = s.pending.toList();
+              final online = controller.net.online.value;
+              final fixPage = controller.toFixPaging;
+              final pendPage = controller.pendingPaging;
+              final visibleIssues = fixPage.visibleOf(issues);
+              final visiblePending = pendPage.visibleOf(pending);
+              final fixMore = fixPage.hasMore(issues.length);
+              final pendMore = pendPage.hasMore(pending.length);
+
+              return ListView(
+                physics: const BouncingScrollPhysics(),
+                padding: EdgeInsets.fromLTRB(
+                    16, 14, 16, 16 + MediaQuery.paddingOf(context).bottom),
+                children: [
+                  if (issues.isNotEmpty) ...[
+                    _SectionTitle(
+                        count: issues.length,
+                        label: issues.length > fixPage.pageSize
+                            ? 'À corriger · ${visibleIssues.length}/${issues.length}'
+                            : 'À corriger',
+                        bg: AppColors.coral,
+                        fg: AppColors.maroon),
+                    const SizedBox(height: 8),
+                    for (final (i, issue) in visibleIssues.indexed)
+                      FadeSlideIn(
+                        key: ValueKey(issue.title),
+                        delay: i >= fixPage.animCap
+                            ? Duration.zero
+                            : Motion.stagger(i, base: 200, step: 80),
+                        offset: const Offset(-40, 0),
+                        child: Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: _IssueCard(issue: issue)),
+                      ),
+                    if (fixMore || fixPage.loadingMore.value)
+                      PagedListFooter(
+                        hasMore: fixMore,
+                        loading: fixPage.loadingMore.value,
+                        onLoadMore: () => fixPage.loadMore(issues.length),
+                      ),
+                    const SizedBox(height: 4),
+                  ],
+                  if (pending.isEmpty)
+                    FadeSlideIn(
                       child: Container(
                         padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
@@ -283,47 +308,52 @@ class SyncView extends GetView<SyncController> {
                                   style: jakarta(13, weight: FontWeight.w700))),
                         ]),
                       ),
-                    );
-                  }
-                  return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _SectionTitle(
-                            count: items.length,
-                            label: "En attente d'envoi",
-                            bg: AppColors.amberSoft,
-                            fg: AppColors.amberInk),
-                        const SizedBox(height: 8),
-                        FadeSlideIn(
-                          delay: const Duration(milliseconds: 350),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 2),
-                            decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(20)),
-                            child: AnimatedBuilder(
-                              animation: controller.send,
-                              builder: (_, __) {
-                                final done = online
-                                    ? controller.sentCount(items.length)
-                                    : 0;
-                                return Column(children: [
-                                  for (final (i, it) in items.indexed)
-                                    _PendingRow(
-                                        item: it,
-                                        last: i == items.length - 1,
-                                        state:
-                                            !online ? 0 : (i < done ? 2 : 1)),
-                                ]);
-                              },
-                            ),
-                          ),
+                    )
+                  else ...[
+                    _SectionTitle(
+                        count: pending.length,
+                        label: pending.length > pendPage.pageSize
+                            ? "En attente d'envoi · ${visiblePending.length}/${pending.length}"
+                            : "En attente d'envoi",
+                        bg: AppColors.amberSoft,
+                        fg: AppColors.amberInk),
+                    const SizedBox(height: 8),
+                    FadeSlideIn(
+                      delay: const Duration(milliseconds: 350),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 2),
+                        decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20)),
+                        child: AnimatedBuilder(
+                          animation: controller.send,
+                          builder: (_, __) {
+                            final done = online
+                                ? controller.sentCount(pending.length)
+                                : 0;
+                            return Column(children: [
+                              for (final (i, it) in visiblePending.indexed)
+                                _PendingRow(
+                                    item: it,
+                                    last: i == visiblePending.length - 1 &&
+                                        !pendMore,
+                                    state: !online ? 0 : (i < done ? 2 : 1)),
+                            ]);
+                          },
                         ),
-                      ]);
-                }),
-              ],
-            ),
+                      ),
+                    ),
+                    if (pendMore || pendPage.loadingMore.value)
+                      PagedListFooter(
+                        hasMore: pendMore,
+                        loading: pendPage.loadingMore.value,
+                        onLoadMore: () => pendPage.loadMore(pending.length),
+                      ),
+                  ],
+                ],
+              );
+            }),
           ),
         ]),
       ),

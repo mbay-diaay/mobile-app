@@ -12,6 +12,7 @@ import '../../services/technician_api_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
+import '../../widgets/local_paging.dart';
 import '../../widgets/permission_gate.dart';
 
 TechnicianApiService get _tech => Get.isRegistered<TechnicianApiService>()
@@ -23,8 +24,7 @@ InputDecoration _dec(String label) => InputDecoration(
       filled: true,
       fillColor: AppColors.sage,
       border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none),
+          borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
     );
 
 Widget _box({required Widget child}) => Container(
@@ -47,6 +47,7 @@ class TechPricesPage extends StatefulWidget {
 class _TechPricesPageState extends State<TechPricesPage> {
   final items = <Map<String, dynamic>>[].obs;
   final error = RxnString();
+  final paging = LocalPaging(pageSize: 30, animCap: 8);
   final product = TextEditingController(text: 'Oignon');
   final market = TextEditingController(text: 'Thiaroye');
   final price = TextEditingController();
@@ -62,6 +63,7 @@ class _TechPricesPageState extends State<TechPricesPage> {
     try {
       items.assignAll(await _tech.latestPrices());
       if (items.isEmpty) items.assignAll(await _tech.prices());
+      paging.reset();
     } on ApiException catch (e) {
       error.value = e.userMessage;
     }
@@ -121,76 +123,95 @@ class _TechPricesPageState extends State<TechPricesPage> {
         ),
         body: PermissionGate(
           permission: 'price.read',
-          child: Obx(() => ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  PermissionGate(
-                    permission: 'price.write',
-                    hideIfDenied: true,
-                    child: _box(
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Text('Relevé terrain',
-                                style: jakarta(15, weight: FontWeight.w800)),
-                            const SizedBox(height: 8),
-                            TextField(
-                                controller: product,
-                                decoration: _dec('Produit')),
-                            const SizedBox(height: 8),
-                            TextField(
-                                controller: market, decoration: _dec('Marché')),
-                            const SizedBox(height: 8),
-                            TextField(
-                              controller: price,
-                              keyboardType: TextInputType.number,
-                              inputFormatters: [
-                                FilteringTextInputFormatter.digitsOnly
-                              ],
-                              decoration: _dec('Prix (FCFA / kg)'),
-                            ),
-                            const SizedBox(height: 12),
-                            SwipeCta(
-                              label: 'Glissez pour enregistrer',
-                              icon: Symbols.sell_rounded,
-                              onConfirm: _create,
-                            ),
-                          ]),
-                    ),
+          child: Obx(() {
+            final all = items.toList();
+            final visible = paging.visibleOf(all);
+            final more = paging.hasMore(all.length);
+            return ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                PermissionGate(
+                  permission: 'price.write',
+                  hideIfDenied: true,
+                  child: _box(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text('Relevé terrain',
+                              style: jakarta(15, weight: FontWeight.w800)),
+                          const SizedBox(height: 8),
+                          TextField(
+                              controller: product, decoration: _dec('Produit')),
+                          const SizedBox(height: 8),
+                          TextField(
+                              controller: market, decoration: _dec('Marché')),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: price,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly
+                            ],
+                            decoration: _dec('Prix (FCFA / kg)'),
+                          ),
+                          const SizedBox(height: 12),
+                          SwipeCta(
+                            label: 'Glissez pour enregistrer',
+                            icon: Symbols.sell_rounded,
+                            onConfirm: _create,
+                          ),
+                        ]),
                   ),
-                  const SizedBox(height: 8),
-                  if (error.value != null)
-                    Text(error.value!,
-                        style: jakarta(13, color: AppColors.coral))
-                  else if (items.isEmpty)
-                    Text('Aucun prix relevé.',
-                        style: jakarta(13, color: AppColors.muted))
-                  else
-                    for (final e in items)
-                      _box(
-                        child: Row(children: [
-                          Expanded(
-                            child: Text(
-                              '${e['product'] ?? '?'} · ${e['market'] ?? ''} · ${e['priceFcfa'] ?? e['price'] ?? 0} F',
-                              style: jakarta(13, weight: FontWeight.w700),
+                ),
+                const SizedBox(height: 8),
+                if (error.value != null)
+                  Text(error.value!, style: jakarta(13, color: AppColors.coral))
+                else if (all.isEmpty)
+                  Text('Aucun prix relevé.',
+                      style: jakarta(13, color: AppColors.muted))
+                else ...[
+                  if (all.length > paging.pageSize)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        '${visible.length} / ${all.length} relevés',
+                        style: jakarta(11,
+                            weight: FontWeight.w600, color: AppColors.muted),
+                      ),
+                    ),
+                  for (final e in visible)
+                    _box(
+                      child: Row(children: [
+                        Expanded(
+                          child: Text(
+                            '${e['product'] ?? '?'} · ${e['market'] ?? ''} · ${e['priceFcfa'] ?? e['price'] ?? 0} F',
+                            style: jakarta(13, weight: FontWeight.w700),
+                          ),
+                        ),
+                        if (e['id'] != null)
+                          PermissionGate(
+                            permission: 'price.write',
+                            hideIfDenied: true,
+                            child: TextButton(
+                              onPressed: () => _cancel(e['id'].toString()),
+                              child: Text('Annuler',
+                                  style: jakarta(12,
+                                      weight: FontWeight.w700,
+                                      color: AppColors.coral)),
                             ),
                           ),
-                          if (e['id'] != null)
-                            PermissionGate(
-                              permission: 'price.write',
-                              hideIfDenied: true,
-                              child: TextButton(
-                                onPressed: () => _cancel(e['id'].toString()),
-                                child: Text('Annuler',
-                                    style: jakarta(12,
-                                        weight: FontWeight.w700,
-                                        color: AppColors.coral)),
-                              ),
-                            ),
-                        ]),
-                      ),
+                      ]),
+                    ),
+                  if (more || paging.loadingMore.value)
+                    PagedListFooter(
+                      hasMore: more,
+                      loading: paging.loadingMore.value,
+                      onLoadMore: () => paging.loadMore(all.length),
+                    ),
                 ],
-              )),
+              ],
+            );
+          }),
         ),
       ),
     );
@@ -209,6 +230,8 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
   final upcoming = <Map<String, dynamic>>[].obs;
   final ops = <Map<String, dynamic>>[].obs;
   final error = RxnString();
+  final upcomingPaging = LocalPaging(pageSize: 20, animCap: 6);
+  final opsPaging = LocalPaging(pageSize: 30, animCap: 8);
   final planId = TextEditingController();
   final kind = TextEditingController(text: 'semis');
   final note = TextEditingController();
@@ -224,6 +247,8 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
     try {
       upcoming.assignAll(await _tech.upcoming());
       ops.assignAll(await _tech.operations());
+      upcomingPaging.reset();
+      opsPaging.reset();
     } on ApiException catch (e) {
       error.value = e.userMessage;
     }
@@ -272,8 +297,8 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
   }
 
   Future<void> _photo(String id) async {
-    final file =
-        await ImagePicker().pickImage(source: ImageSource.camera, imageQuality: 70);
+    final file = await ImagePicker()
+        .pickImage(source: ImageSource.camera, imageQuality: 70);
     if (file == null) return;
     try {
       await _tech.uploadOperationPhoto(id, file.path);
@@ -305,117 +330,138 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
         ),
         body: PermissionGate(
           permission: 'operation.read',
-          child: Obx(() => ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  PermissionGate(
-                    permission: 'operation.write',
-                    hideIfDenied: true,
-                    child: _box(
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Text('Nouvelle opération',
-                                style: jakarta(15, weight: FontWeight.w800)),
-                            const SizedBox(height: 8),
-                            TextField(
-                                controller: planId,
-                                decoration: _dec('planId')),
-                            const SizedBox(height: 8),
-                            TextField(
-                                controller: kind, decoration: _dec('Type')),
-                            const SizedBox(height: 8),
-                            TextField(
-                                controller: note, decoration: _dec('Note')),
-                            const SizedBox(height: 12),
-                            SwipeCta(
-                              label: 'Glissez pour enregistrer',
-                              icon: Symbols.agriculture_rounded,
-                              onConfirm: _create,
-                            ),
-                          ]),
-                    ),
+          child: Obx(() {
+            final up = upcoming.toList();
+            final recent = ops.toList();
+            final upVis = upcomingPaging.visibleOf(up);
+            final opVis = opsPaging.visibleOf(recent);
+            final upMore = upcomingPaging.hasMore(up.length);
+            final opMore = opsPaging.hasMore(recent.length);
+            return ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                PermissionGate(
+                  permission: 'operation.write',
+                  hideIfDenied: true,
+                  child: _box(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text('Nouvelle opération',
+                              style: jakarta(15, weight: FontWeight.w800)),
+                          const SizedBox(height: 8),
+                          TextField(
+                              controller: planId, decoration: _dec('planId')),
+                          const SizedBox(height: 8),
+                          TextField(controller: kind, decoration: _dec('Type')),
+                          const SizedBox(height: 8),
+                          TextField(controller: note, decoration: _dec('Note')),
+                          const SizedBox(height: 12),
+                          SwipeCta(
+                            label: 'Glissez pour enregistrer',
+                            icon: Symbols.agriculture_rounded,
+                            onConfirm: _create,
+                          ),
+                        ]),
                   ),
-                  if (error.value != null)
-                    Text(error.value!,
-                        style: jakarta(13, color: AppColors.coral)),
-                  Text('À venir / en retard',
-                      style: jakarta(16, weight: FontWeight.w800)),
-                  const SizedBox(height: 8),
-                  if (upcoming.isEmpty)
-                    Text('Rien à signaler.',
-                        style: jakarta(12, color: AppColors.muted))
-                  else
-                    for (final e in upcoming.take(20))
-                      _box(
-                          child: Text(
-                              '${e['kind'] ?? e['step'] ?? 'Opération'} · ${e['producerName'] ?? e['planId'] ?? ''}',
-                              style: jakarta(13, weight: FontWeight.w600))),
-                  const SizedBox(height: 12),
-                  Text('Récentes', style: jakarta(16, weight: FontWeight.w800)),
-                  const SizedBox(height: 8),
-                  for (final e in ops.take(30))
+                ),
+                if (error.value != null)
+                  Text(error.value!,
+                      style: jakarta(13, color: AppColors.coral)),
+                Text(
+                    up.length > upcomingPaging.pageSize
+                        ? 'À venir / en retard · ${upVis.length}/${up.length}'
+                        : 'À venir / en retard',
+                    style: jakarta(16, weight: FontWeight.w800)),
+                const SizedBox(height: 8),
+                if (up.isEmpty)
+                  Text('Rien à signaler.',
+                      style: jakarta(12, color: AppColors.muted))
+                else ...[
+                  for (final e in upVis)
                     _box(
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${e['kind'] ?? '?'} · ${e['doneAt'] ?? ''} · ${e['id'] ?? ''}',
-                              style: jakarta(13, weight: FontWeight.w700),
-                            ),
-                            if (e['id'] != null)
-                              PermissionGate(
-                                permission: 'operation.write',
-                                hideIfDenied: true,
-                                child: Row(children: [
-                                  TextButton(
-                                    onPressed: () =>
-                                        _photo(e['id'].toString()),
-                                    child: Text('Photo',
-                                        style: jakarta(12,
-                                            weight: FontWeight.w700,
-                                            color: AppColors.forest)),
-                                  ),
-                                  TextButton(
-                                    onPressed: () =>
-                                        _patch(e['id'].toString()),
-                                    child: Text('Modifier',
-                                        style: jakarta(12,
-                                            weight: FontWeight.w700,
-                                            color: AppColors.forest)),
-                                  ),
-                                  TextButton(
-                                    onPressed: () async {
-                                      try {
-                                        await _tech.deleteOperationPhoto(
-                                            e['id'].toString(), 0);
-                                        showToast('Photo 0 retirée',
-                                            icon: Symbols
-                                                .check_circle_rounded);
-                                      } on ApiException catch (err) {
-                                        showToast(err.userMessage,
-                                            icon: Symbols.error_rounded);
-                                      }
-                                    },
-                                    child: Text('Photo−',
-                                        style: jakarta(12,
-                                            weight: FontWeight.w700,
-                                            color: AppColors.muted)),
-                                  ),
-                                  TextButton(
-                                    onPressed: () =>
-                                        _delete(e['id'].toString()),
-                                    child: Text('Supprimer',
-                                        style: jakarta(12,
-                                            weight: FontWeight.w700,
-                                            color: AppColors.coral)),
-                                  ),
-                                ]),
-                              ),
-                          ]),
+                        child: Text(
+                            '${e['kind'] ?? e['step'] ?? 'Opération'} · ${e['producerName'] ?? e['planId'] ?? ''}',
+                            style: jakarta(13, weight: FontWeight.w600))),
+                  if (upMore || upcomingPaging.loadingMore.value)
+                    PagedListFooter(
+                      hasMore: upMore,
+                      loading: upcomingPaging.loadingMore.value,
+                      onLoadMore: () => upcomingPaging.loadMore(up.length),
                     ),
                 ],
-              )),
+                const SizedBox(height: 12),
+                Text(
+                    recent.length > opsPaging.pageSize
+                        ? 'Récentes · ${opVis.length}/${recent.length}'
+                        : 'Récentes',
+                    style: jakarta(16, weight: FontWeight.w800)),
+                const SizedBox(height: 8),
+                for (final e in opVis)
+                  _box(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${e['kind'] ?? '?'} · ${e['doneAt'] ?? ''} · ${e['id'] ?? ''}',
+                            style: jakarta(13, weight: FontWeight.w700),
+                          ),
+                          if (e['id'] != null)
+                            PermissionGate(
+                              permission: 'operation.write',
+                              hideIfDenied: true,
+                              child: Row(children: [
+                                TextButton(
+                                  onPressed: () => _photo(e['id'].toString()),
+                                  child: Text('Photo',
+                                      style: jakarta(12,
+                                          weight: FontWeight.w700,
+                                          color: AppColors.forest)),
+                                ),
+                                TextButton(
+                                  onPressed: () => _patch(e['id'].toString()),
+                                  child: Text('Modifier',
+                                      style: jakarta(12,
+                                          weight: FontWeight.w700,
+                                          color: AppColors.forest)),
+                                ),
+                                TextButton(
+                                  onPressed: () async {
+                                    try {
+                                      await _tech.deleteOperationPhoto(
+                                          e['id'].toString(), 0);
+                                      showToast('Photo 0 retirée',
+                                          icon: Symbols.check_circle_rounded);
+                                    } on ApiException catch (err) {
+                                      showToast(err.userMessage,
+                                          icon: Symbols.error_rounded);
+                                    }
+                                  },
+                                  child: Text('Photo−',
+                                      style: jakarta(12,
+                                          weight: FontWeight.w700,
+                                          color: AppColors.muted)),
+                                ),
+                                TextButton(
+                                  onPressed: () => _delete(e['id'].toString()),
+                                  child: Text('Supprimer',
+                                      style: jakarta(12,
+                                          weight: FontWeight.w700,
+                                          color: AppColors.coral)),
+                                ),
+                              ]),
+                            ),
+                        ]),
+                  ),
+                if (opMore || opsPaging.loadingMore.value)
+                  PagedListFooter(
+                    hasMore: opMore,
+                    loading: opsPaging.loadingMore.value,
+                    onLoadMore: () => opsPaging.loadMore(recent.length),
+                  ),
+              ],
+            );
+          }),
         ),
       ),
     );
@@ -433,6 +479,7 @@ class TechDossiersPage extends StatefulWidget {
 class _TechDossiersPageState extends State<TechDossiersPage> {
   final items = <Map<String, dynamic>>[].obs;
   final error = RxnString();
+  final paging = LocalPaging(pageSize: 30, animCap: 8);
   final notes = TextEditingController();
 
   @override
@@ -445,6 +492,7 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
     error.value = null;
     try {
       items.assignAll(await _tech.dossiers());
+      paging.reset();
     } on ApiException catch (e) {
       error.value = e.userMessage;
     }
@@ -498,50 +546,70 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
         ),
         body: PermissionGate(
           permission: 'dossier.create',
-          child: Obx(() => ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  _box(
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text('Nouveau brouillon',
-                              style: jakarta(15, weight: FontWeight.w800)),
-                          const SizedBox(height: 8),
-                          TextField(
-                              controller: notes,
-                              maxLines: 2,
-                              decoration: _dec('Notes')),
-                          const SizedBox(height: 12),
-                          SwipeCta(
-                            label: 'Glissez pour créer',
-                            icon: Symbols.folder_rounded,
-                            onConfirm: _create,
-                          ),
-                        ]),
-                  ),
-                  if (error.value != null)
-                    Text(error.value!,
-                        style: jakarta(13, color: AppColors.coral))
-                  else if (items.isEmpty)
-                    Text('Aucun dossier.',
-                        style: jakarta(13, color: AppColors.muted))
-                  else
-                    for (final e in items)
-                      Pressable(
-                        onTap: e['id'] == null
-                            ? null
-                            : () => Get.to(() =>
-                                TechDossierDetailPage(id: e['id'].toString())),
-                        child: _box(
-                          child: Text(
-                            '${e['id'] ?? '?'} · ${e['status'] ?? 'brouillon'}',
-                            style: jakarta(13, weight: FontWeight.w700),
-                          ),
+          child: Obx(() {
+            final all = items.toList();
+            final visible = paging.visibleOf(all);
+            final more = paging.hasMore(all.length);
+            return ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                _box(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text('Nouveau brouillon',
+                            style: jakarta(15, weight: FontWeight.w800)),
+                        const SizedBox(height: 8),
+                        TextField(
+                            controller: notes,
+                            maxLines: 2,
+                            decoration: _dec('Notes')),
+                        const SizedBox(height: 12),
+                        SwipeCta(
+                          label: 'Glissez pour créer',
+                          icon: Symbols.folder_rounded,
+                          onConfirm: _create,
+                        ),
+                      ]),
+                ),
+                if (error.value != null)
+                  Text(error.value!, style: jakarta(13, color: AppColors.coral))
+                else if (all.isEmpty)
+                  Text('Aucun dossier.',
+                      style: jakarta(13, color: AppColors.muted))
+                else ...[
+                  if (all.length > paging.pageSize)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        '${visible.length} / ${all.length} dossiers',
+                        style: jakarta(11,
+                            weight: FontWeight.w600, color: AppColors.muted),
+                      ),
+                    ),
+                  for (final e in visible)
+                    Pressable(
+                      onTap: e['id'] == null
+                          ? null
+                          : () => Get.to(() =>
+                              TechDossierDetailPage(id: e['id'].toString())),
+                      child: _box(
+                        child: Text(
+                          '${e['id'] ?? '?'} · ${e['status'] ?? 'brouillon'}',
+                          style: jakarta(13, weight: FontWeight.w700),
                         ),
                       ),
+                    ),
+                  if (more || paging.loadingMore.value)
+                    PagedListFooter(
+                      hasMore: more,
+                      loading: paging.loadingMore.value,
+                      onLoadMore: () => paging.loadMore(all.length),
+                    ),
                 ],
-              )),
+              ],
+            );
+          }),
         ),
       ),
     );
@@ -689,7 +757,8 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
                     ]),
                     if (data?['documents'] is List) ...[
                       const SizedBox(height: 8),
-                      Text('Pièces', style: jakarta(15, weight: FontWeight.w800)),
+                      Text('Pièces',
+                          style: jakarta(15, weight: FontWeight.w800)),
                       for (final d in (data!['documents'] as List))
                         if (d is Map)
                           Row(children: [
@@ -819,8 +888,7 @@ class _TechAssistPlanPageState extends State<TechAssistPlanPage> {
                 style: jakarta(12, color: AppColors.muted),
               ),
               const SizedBox(height: 12),
-              TextField(
-                  controller: producerId, decoration: _dec('producerId')),
+              TextField(controller: producerId, decoration: _dec('producerId')),
               const SizedBox(height: 8),
               TextField(controller: name, decoration: _dec('Nom campagne')),
               const SizedBox(height: 12),
@@ -874,11 +942,13 @@ class _TechAgroBrowsePageState extends State<TechAgroBrowsePage> {
     error.value = null;
     lines.clear();
     try {
-      Future<void> add(String title, Future<List<Map<String, dynamic>>> f) async {
+      Future<void> add(
+          String title, Future<List<Map<String, dynamic>>> f) async {
         final list = await f;
         lines.add('— $title (${list.length}) —');
         for (final e in list.take(8)) {
-          lines.add(e.entries.take(4).map((x) => '${x.key}:${x.value}').join(' · '));
+          lines.add(
+              e.entries.take(4).map((x) => '${x.key}:${x.value}').join(' · '));
         }
       }
 
@@ -913,7 +983,8 @@ class _TechAgroBrowsePageState extends State<TechAgroBrowsePage> {
               padding: const EdgeInsets.all(16),
               children: [
                 if (error.value != null)
-                  Text(error.value!, style: jakarta(13, color: AppColors.coral)),
+                  Text(error.value!,
+                      style: jakarta(13, color: AppColors.coral)),
                 for (final l in lines)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 6),
@@ -984,8 +1055,7 @@ class _TechPerimeterPageState extends State<TechPerimeterPage> {
             Text('Vue d’ensemble', style: jakarta(16, weight: FontWeight.w800)),
             const SizedBox(height: 8),
             _box(
-                child: Text('${overview ?? prodStats ?? {}}',
-                    style: mono(11))),
+                child: Text('${overview ?? prodStats ?? {}}', style: mono(11))),
             const SizedBox(height: 12),
             Text('Coopératives (${scoops.length})',
                 style: jakarta(16, weight: FontWeight.w800)),

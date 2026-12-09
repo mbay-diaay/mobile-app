@@ -94,6 +94,7 @@ const Map<String, String> messagesFr = {
   'producers.title': 'Producteurs',
   'producers.search': 'Nom, village ou téléphone',
   'producers.count': '@count producteurs · SCOOP @scoop',
+  'producers.countPaged': '@shown / @count producteurs · SCOOP @scoop',
   'producers.empty': 'Aucun producteur trouvé',
   'producers.emptyHint': 'Vérifiez l\'orthographe ou créez une fiche.',
   'producers.archived': 'Fiches archivées · touchez une fiche pour la restaurer',

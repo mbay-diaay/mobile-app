@@ -7,10 +7,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/mock_data.dart';
 import 'api_client.dart';
 
-/// Annuaire des producteurs : `GET /producers` (pagination page/limit OpenAPI prod),
-/// cache `shared_preferences` pour consultation hors ligne.
+/// Annuaire des producteurs : `GET /producers`.
+///
+/// **Contrat actuel**
+/// - Client : boucle `page` / `limit` / `pages` (prod) ; fallback 1 page si
+///   la réponse n’expose pas `pages` (stub API `{ items, nextCursor }`).
+/// - UI : paging local (scroll infini) sur l’annuaire déjà en mémoire.
+/// - Besoin API : paging serveur stable (`page`/`limit` **ou** `cursor`) +
+///   total/filtre serveur, pour ne plus tout télécharger à l’activation à 3 k+.
+///   `fetchPage` / `ProducerPage` sont prêts pour brancher un loadMore remote.
 class ProducerRepository extends GetxService {
   static const _kCache = 'producers_cache';
+  static const defaultLimit = 100;
 
   final loading = false.obs;
   final lastError = Rxn<ApiException>();
@@ -33,6 +41,46 @@ class ProducerRepository extends GetxService {
     }
   }
 
+  /// Une page serveur — point d’extension pour le scroll infini remote.
+  Future<ProducerPage> fetchPage({
+    int page = 1,
+    int limit = defaultLimit,
+    String? q,
+  }) async {
+    final client = Get.find<ApiClient>();
+    final query = <String, String>{
+      'page': '$page',
+      'limit': '$limit',
+      if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
+    };
+    final data =
+        await client.get('/producers', query: query) as Map<String, dynamic>;
+    final batch = data['items'] as List? ?? const [];
+    final items = [
+      for (final j in batch)
+        fromApiJson(j as Map<String, dynamic>, scoops: _scoops)
+    ];
+    final pagesRaw = data['pages'];
+    final pages = (pagesRaw as num?)?.toInt();
+    final nextRaw = data['nextCursor']?.toString();
+    final nextCursor = (nextRaw == null ||
+            nextRaw.isEmpty ||
+            nextRaw == 'null' ||
+            nextRaw == 'undefined')
+        ? null
+        : nextRaw;
+    // Fin de page : nextCursor null ET (pas de pages OU page >= pages).
+    final hasMore = nextCursor != null || (pages != null && page < pages);
+    return ProducerPage(
+      items: items,
+      page: page,
+      pages: pages ?? (hasMore ? page + 1 : page),
+      nextCursor: hasMore ? nextCursor : null,
+      hasMore: hasMore,
+      rawItems: [for (final j in batch) j as Map<String, dynamic>],
+    );
+  }
+
   /// Récupère l'annuaire (toutes les pages) et met le cache à jour.
   /// Hors ligne ou en erreur : lève l'exception, le cache reste intact.
   Future<List<Producer>> fetch() async {
@@ -40,23 +88,21 @@ class ProducerRepository extends GetxService {
     loading.value = true;
     lastError.value = null;
     try {
+      await _loadScoops(client);
       final items = <Map<String, dynamic>>[];
       var page = 1;
       var pages = 1;
+      var guard = 0;
       do {
-        final data = await client.get('/producers', query: {
-          'page': page,
-          'limit': 100,
-        }) as Map<String, dynamic>;
-        final batch = data['items'] as List? ?? const [];
-        items.addAll([for (final j in batch) j as Map<String, dynamic>]);
-        pages = (data['pages'] as num?)?.toInt() ?? 1;
+        final chunk = await fetchPage(page: page, limit: defaultLimit);
+        items.addAll(chunk.rawItems);
+        pages = chunk.pages;
+        // Stub `{ items, nextCursor: null }` ou dernière page : stop.
+        if (!chunk.hasMore) break;
         page++;
-      } while (page <= pages);
-      await _loadScoops(client);
-      final list = [
-        for (final j in items) fromApiJson(j, scoops: _scoops)
-      ];
+        guard++;
+      } while (page <= pages && guard < 500);
+      final list = [for (final j in items) fromApiJson(j, scoops: _scoops)];
       (await SharedPreferences.getInstance())
           .setString(_kCache, jsonEncode(items));
       syncedAt.value = DateTime.now();
@@ -102,8 +148,7 @@ class ProducerRepository extends GetxService {
     final initials =
         '${first.isEmpty ? '' : first[0]}${last.isEmpty ? '' : last[0]}'
             .toUpperCase();
-    final phoneRaw =
-        (j['phone'] ?? j['phoneMasked'] ?? '').toString().trim();
+    final phoneRaw = (j['phone'] ?? j['phoneMasked'] ?? '').toString().trim();
     final scoopName = scoops[j['scoopId']?.toString()] ?? '';
     final village = (j['village'] ?? '').toString().trim();
     final status = (j['status'] ?? '').toString();
@@ -117,7 +162,8 @@ class ProducerRepository extends GetxService {
     return Producer(
       initials: initials.isEmpty ? '?' : initials,
       name: '$first $last'.trim().isEmpty ? code : '$first $last'.trim(),
-      village: village.isEmpty ? (scoopName.isEmpty ? '—' : scoopName) : village,
+      village:
+          village.isEmpty ? (scoopName.isEmpty ? '—' : scoopName) : village,
       age: _parseAge(j['age']),
       tint: MockData.tints[code.hashCode.abs() % MockData.tints.length],
       code: code,
@@ -168,4 +214,25 @@ class ProducerRepository extends GetxService {
     if (d.isEmpty) return null;
     return d.length == 9 ? '+221$d' : '+$d';
   }
+}
+
+/// Résultat d’une page `GET /producers` (page/limit ou cursor).
+class ProducerPage {
+  const ProducerPage({
+    required this.items,
+    required this.page,
+    required this.pages,
+    required this.hasMore,
+    this.nextCursor,
+    this.rawItems = const [],
+  });
+
+  final List<Producer> items;
+  final int page;
+  final int pages;
+  final bool hasMore;
+  final String? nextCursor;
+
+  /// JSON brut pour le cache offline (même forme que l’API).
+  final List<Map<String, dynamic>> rawItems;
 }

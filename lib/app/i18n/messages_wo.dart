@@ -126,6 +126,7 @@ const Map<String, String> brouillonsWo = {
   'producers.title': 'Ay beykat',
   'producers.search': 'Tur, dëkk walla telefon',
   'producers.count': '@count beykat · SCOOP @scoop',
+  'producers.countPaged': '@shown / @count beykat · SCOOP @scoop',
   'producers.empty': 'Amul beykat bu ñu gis',
   'producers.emptyHint': 'Seetal bind wi walla sos fiche.',
   'producers.archived': 'Fiches yu ñu aar',
