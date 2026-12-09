@@ -43,18 +43,20 @@ class ProducersService extends GetxService {
         'Coopérative introuvable sur le profil — impossible de créer le dossier.',
       );
     }
+    // DossierDraftDto : firstName/lastName/sex/age/phone/cni/village/orgId/createMember.
+    // Pas de notes / createdFrom / at / organisation / status.
     final draft = <String, dynamic>{
       'firstName': firstName,
       'lastName': lastName,
-      'status': status,
-      if (village != null && village.isNotEmpty) 'village': village,
-      if (phone != null && phone.isNotEmpty) 'phone': _normalizePhone(phone),
-      if (cni != null && cni.trim().isNotEmpty) 'cni': cni.trim(),
-      if (org != null && org.isNotEmpty) 'organisation': org,
-      if (sex != null && sex.isNotEmpty) 'sex': sex,
-      if (age != null && age > 0) 'age': age,
-      'createdFrom': 'mobile-tech',
-      'at': DateTime.now().toIso8601String(),
+      'sex': (sex == 'F' || sex == 'H') ? sex : 'H',
+      'age': (age != null && age > 0) ? age : null,
+      'phone': (phone != null && phone.isNotEmpty)
+          ? _normalizePhone(phone)
+          : '',
+      'cni': cni?.trim() ?? '',
+      'village': village ?? '',
+      'orgId': org ?? '',
+      'createMember': status == 'membre',
     };
     final created = await _client.post('/dossiers', body: {
       'scoopId': scoopId,

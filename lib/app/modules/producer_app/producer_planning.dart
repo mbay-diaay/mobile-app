@@ -5,9 +5,13 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
+import '../../core/phone_sn.dart';
 import '../../services/api_client.dart';
+import '../../services/auth_service.dart';
 import '../../services/producer_me_service.dart';
 import '../../widgets/buttons.dart';
+import '../../widgets/choice_sheet.dart';
+import '../../widgets/empty_state.dart';
 import '../../widgets/layout.dart';
 
 ProducerMeService get _me => Get.isRegistered<ProducerMeService>()
@@ -350,6 +354,8 @@ class _ProducerStatsPageState extends State<ProducerStatsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final coop = _scopeMap(stats, 'cooperative');
+    final perso = _scopeMap(stats, 'personnelle');
     return StatusBarStyle(
       dark: false,
       child: Scaffold(
@@ -377,13 +383,34 @@ class _ProducerStatsPageState extends State<ProducerStatsPage> {
                       'Hectares et production prévue — campagnes coop et personnelles séparées.',
                       style: jakarta(12, color: AppColors.muted),
                     ),
-                    const SizedBox(height: 12),
-                    _card(
-                      child: Text(
-                        _pretty(stats ?? const {}),
-                        style: mono(12, color: AppColors.ink),
-                      ),
+                    const SizedBox(height: 14),
+                    _StatsScopeCard(
+                      title: 'Campagnes coopérative',
+                      accent: AppColors.forest,
+                      data: coop,
                     ),
+                    const SizedBox(height: 12),
+                    _StatsScopeCard(
+                      title: 'Campagnes personnelles',
+                      accent: AppColors.lime,
+                      darkText: true,
+                      data: perso,
+                    ),
+                    if (_cropLines(perso).isNotEmpty ||
+                        _cropLines(coop).isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      Text('Par culture',
+                          style: jakarta(15, weight: FontWeight.w800)),
+                      const SizedBox(height: 8),
+                      for (final line in [
+                        ..._cropLines(coop, prefix: 'Coop'),
+                        ..._cropLines(perso, prefix: 'Perso'),
+                      ])
+                        _card(
+                          child: Text(line,
+                              style: jakarta(13, weight: FontWeight.w600)),
+                        ),
+                    ],
                   ],
                 ],
               ),
@@ -391,29 +418,109 @@ class _ProducerStatsPageState extends State<ProducerStatsPage> {
     );
   }
 
-  String _pretty(Map<String, dynamic> m) {
-    final buf = StringBuffer();
-    void walk(String prefix, dynamic v) {
-      if (v is Map) {
-        for (final e in v.entries) {
-          walk(prefix.isEmpty ? '${e.key}' : '$prefix.${e.key}', e.value);
-        }
-      } else if (v is List) {
-        buf.writeln('$prefix: ${v.length} élément(s)');
-        for (var i = 0; i < v.length && i < 12; i++) {
-          walk('$prefix[$i]', v[i]);
-        }
-      } else {
-        buf.writeln('$prefix: $v');
-      }
-    }
+  Map<String, dynamic> _scopeMap(Map<String, dynamic>? root, String key) {
+    final raw = root?[key];
+    if (raw is Map) return Map<String, dynamic>.from(raw);
+    return const {};
+  }
 
-    walk('', m);
-    return buf.isEmpty ? 'Aucune donnée.' : buf.toString();
+  List<String> _cropLines(Map<String, dynamic> scope, {String? prefix}) {
+    final byCrop = scope['byCrop'];
+    if (byCrop is! List || byCrop.isEmpty) return const [];
+    final out = <String>[];
+    for (final e in byCrop.take(8)) {
+      if (e is! Map) continue;
+      final crop = '${e['crop'] ?? e['name'] ?? '?'}';
+      final ha = e['areaHa'] ?? e['ha'];
+      final kg = e['expectedKg'] ?? e['kg'];
+      final bits = <String>[
+        if (prefix != null) prefix,
+        crop,
+        if (ha != null) '${_fmtNum(ha)} ha',
+        if (kg != null) '${_fmtNum(kg)} kg',
+      ];
+      out.add(bits.join(' · '));
+    }
+    return out;
   }
 }
 
-/// Dossier de recensement self-service producteur.
+class _StatsScopeCard extends StatelessWidget {
+  const _StatsScopeCard({
+    required this.title,
+    required this.accent,
+    required this.data,
+    this.darkText = false,
+  });
+
+  final String title;
+  final Color accent;
+  final Map<String, dynamic> data;
+  final bool darkText;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = darkText ? AppColors.ink : Colors.white;
+    final muted = darkText ? AppColors.muted : AppColors.white(.72);
+    final area = data['areaHa'];
+    final expected = data['expectedKg'];
+    final harvested = data['harvestedKg'];
+    final yieldKgHa = data['yieldKgHa'];
+    final campaigns = data['campaigns'];
+    final plans = data['plans'] is Map
+        ? (data['plans'] as Map)['total']
+        : data['plans'];
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: accent,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, style: jakarta(15, weight: FontWeight.w800, color: ink)),
+        const SizedBox(height: 12),
+        Row(children: [
+          _kpi(ink, muted, _fmtNum(area), 'Hectares'),
+          _kpi(ink, muted, _fmtNum(expected), 'Prévu (kg)'),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          _kpi(ink, muted, _fmtNum(harvested), 'Récolté (kg)'),
+          _kpi(
+            ink,
+            muted,
+            yieldKgHa == null ? '—' : _fmtNum(yieldKgHa),
+            'Rendement',
+          ),
+        ]),
+        const SizedBox(height: 10),
+        Text(
+          '${_fmtNum(campaigns)} campagne(s) · ${_fmtNum(plans)} plan(s)',
+          style: jakarta(12, color: muted),
+        ),
+      ]),
+    );
+  }
+
+  Widget _kpi(Color ink, Color muted, String value, String label) => Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(value, style: jakarta(20, weight: FontWeight.w800, color: ink)),
+          Text(label, style: jakarta(11, color: muted)),
+        ]),
+      );
+}
+
+String _fmtNum(dynamic v) {
+  if (v == null) return '0';
+  if (v is num) {
+    if (v == v.roundToDouble()) return '${v.round()}';
+    return v.toStringAsFixed(1);
+  }
+  return '$v';
+}
+
+/// Dossier de recensement self-service producteur (`DossierDraftDto`).
 class ProducerDossierPage extends StatefulWidget {
   const ProducerDossierPage({super.key});
 
@@ -424,12 +531,29 @@ class ProducerDossierPage extends StatefulWidget {
 class _ProducerDossierPageState extends State<ProducerDossierPage> {
   final items = <Map<String, dynamic>>[].obs;
   final error = RxnString();
-  final notes = TextEditingController();
+  final first = TextEditingController();
+  final last = TextEditingController();
+  final phone = TextEditingController();
+  final cni = TextEditingController();
+  final village = TextEditingController();
+  final age = TextEditingController();
+  final sex = ''.obs;
+  final orgId = ''.obs;
+  final createMember = true.obs;
+  final orgs = <PublicOrganisation>[].obs;
+  String scoopId = '';
+  bool prefilling = true;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _bootstrap();
+  }
+
+  Future<void> _bootstrap() async {
+    prefilling = true;
+    await Future.wait([_load(), _prefill()]);
+    if (mounted) setState(() => prefilling = false);
   }
 
   Future<void> _load() async {
@@ -441,24 +565,114 @@ class _ProducerDossierPageState extends State<ProducerDossierPage> {
     }
   }
 
-  Future<void> _create() async {
+  Future<void> _prefill() async {
     try {
       final me = await Get.find<ApiClient>().get('/me');
-      final scoopId = (me is Map ? me['scoopId'] : null)?.toString() ?? '';
-      if (scoopId.isEmpty) {
-        showToast('Coopérative introuvable sur le profil',
-            icon: Symbols.error_rounded);
-        return;
+      if (me is! Map) return;
+      scoopId = '${me['scoopId'] ?? ''}';
+      first.text = '${me['firstName'] ?? ''}'.trim();
+      last.text = '${me['lastName'] ?? ''}'.trim();
+      if (first.text.isEmpty && last.text.isEmpty) {
+        final name = '${me['name'] ?? ''}'.trim();
+        if (name.isNotEmpty) {
+          final parts = name.split(RegExp(r'\s+'));
+          first.text = parts.first;
+          if (parts.length > 1) last.text = parts.sublist(1).join(' ');
+        }
       }
+      final ph = '${me['phone'] ?? ''}'.trim();
+      if (ph.isNotEmpty) phone.text = PhoneSn.format(ph);
+      final sx = '${me['sex'] ?? ''}'.trim();
+      if (sx == 'F' || sx == 'H') sex.value = sx;
+      final a = me['age'];
+      if (a is num && a > 0) age.text = '${a.round()}';
+      final knownOrg =
+          '${me['organisationId'] ?? me['orgId'] ?? ''}'.trim();
+      if (scoopId.isNotEmpty) {
+        try {
+          orgs.assignAll(
+              await Get.find<AuthService>().listPublicOrganisations(scoopId));
+        } catch (_) {}
+      }
+      if (knownOrg.isNotEmpty) {
+        orgId.value = knownOrg;
+      } else if (orgs.length == 1) {
+        orgId.value = orgs.first.id;
+      }
+    } catch (_) {}
+  }
+
+  String? get _selectedOrgName {
+    final id = orgId.value;
+    for (final o in orgs) {
+      if (o.id == id) return o.name;
+    }
+    return id.isEmpty ? null : id;
+  }
+
+  Future<void> _pickOrg() async {
+    if (orgs.isEmpty) {
+      showToast('Aucune organisation pour cette coopérative',
+          icon: Symbols.error_rounded);
+      return;
+    }
+    final id = await showChoiceSheet(
+      title: 'Organisation',
+      selectedId: orgId.value,
+      items: [for (final o in orgs) ChoiceItem(id: o.id, label: o.name)],
+    );
+    if (id != null) orgId.value = id;
+  }
+
+  Future<void> _create() async {
+    if (scoopId.isEmpty) {
+      showToast('Coopérative introuvable sur le profil',
+          icon: Symbols.error_rounded);
+      return;
+    }
+    final f = first.text.trim();
+    final l = last.text.trim();
+    if (f.isEmpty || l.isEmpty) {
+      showToast('Prénom et nom requis', icon: Symbols.error_rounded);
+      return;
+    }
+    if (sex.value != 'F' && sex.value != 'H') {
+      showToast('Indiquez le sexe (F ou H)', icon: Symbols.error_rounded);
+      return;
+    }
+    if (!PhoneSn.isValid(phone.text)) {
+      showToast('Téléphone sénégalais invalide', icon: Symbols.error_rounded);
+      return;
+    }
+    if (cni.text.trim().isEmpty) {
+      showToast('CNI requise', icon: Symbols.error_rounded);
+      return;
+    }
+    if (village.text.trim().isEmpty) {
+      showToast('Village requis', icon: Symbols.error_rounded);
+      return;
+    }
+    if (orgId.value.isEmpty) {
+      showToast('Choisissez une organisation', icon: Symbols.error_rounded);
+      return;
+    }
+    final ageVal = int.tryParse(age.text.trim());
+    try {
+      // DossierDraftDto strict : pas de notes / createdFrom / at.
       await _me.createDossier(
         scoopId: scoopId,
         draft: {
-          'notes': notes.text.trim(),
-          'createdFrom': 'producer-app',
-          'at': DateTime.now().toIso8601String(),
+          'firstName': f,
+          'lastName': l,
+          'sex': sex.value,
+          'age': ageVal,
+          'phone': PhoneSn.forApi(phone.text),
+          'cni': cni.text.trim(),
+          'village': village.text.trim(),
+          'orgId': orgId.value,
+          'createMember': createMember.value,
         },
       );
-      notes.clear();
       await _load();
       showToast('Brouillon créé', icon: Symbols.check_circle_rounded);
     } on ApiException catch (e) {
@@ -478,7 +692,12 @@ class _ProducerDossierPageState extends State<ProducerDossierPage> {
 
   @override
   void dispose() {
-    notes.dispose();
+    first.dispose();
+    last.dispose();
+    phone.dispose();
+    cni.dispose();
+    village.dispose();
+    age.dispose();
     super.dispose();
   }
 
@@ -494,56 +713,139 @@ class _ProducerDossierPageState extends State<ProducerDossierPage> {
           foregroundColor: AppColors.ink,
           elevation: 0,
         ),
-        body: Obx(() => ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                _card(
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text('Nouveau brouillon',
-                            style: jakarta(15, weight: FontWeight.w800)),
-                        const SizedBox(height: 8),
-                        TextField(
-                            controller: notes,
-                            maxLines: 3,
-                            decoration: _dec('Notes')),
-                        const SizedBox(height: 12),
-                        SwipeCta(
-                          label: 'Glissez pour créer',
-                          icon: Symbols.folder_rounded,
-                          onConfirm: _create,
-                        ),
-                      ]),
-                ),
-                const SizedBox(height: 16),
-                if (error.value != null)
-                  Text(error.value!, style: jakarta(13, color: AppColors.coral))
-                else
-                  for (final e in items)
+        body: prefilling
+            ? const Center(
+                child: CircularProgressIndicator(color: AppColors.forest))
+            : Obx(() => ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
                     _card(
-                      child: Row(children: [
-                        Expanded(
-                          child: Text(
-                            '${e['id'] ?? '?'} · ${e['status'] ?? 'brouillon'}',
-                            style: jakarta(13, weight: FontWeight.w700),
-                          ),
-                        ),
-                        if (e['id'] != null &&
-                            (e['status'] == 'draft' ||
-                                e['status'] == 'brouillon' ||
-                                e['status'] == null))
-                          TextButton(
-                            onPressed: () => _submit(e['id'].toString()),
-                            child: Text('Soumettre',
-                                style: jakarta(12,
-                                    weight: FontWeight.w700,
-                                    color: AppColors.forest)),
-                          ),
-                      ]),
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text('Nouveau brouillon',
+                                style: jakarta(15, weight: FontWeight.w800)),
+                            const SizedBox(height: 8),
+                            TextField(
+                                controller: first, decoration: _dec('Prénom')),
+                            const SizedBox(height: 8),
+                            TextField(
+                                controller: last, decoration: _dec('Nom')),
+                            const SizedBox(height: 8),
+                            Text('Sexe',
+                                style: jakarta(12, color: AppColors.muted)),
+                            const SizedBox(height: 6),
+                            Obx(() => Row(children: [
+                                  for (final v in const ['F', 'H']) ...[
+                                    Expanded(
+                                      child: ChoiceChip(
+                                        label: Text(v == 'F' ? 'Femme' : 'Homme'),
+                                        selected: sex.value == v,
+                                        onSelected: (_) => sex.value = v,
+                                        selectedColor: AppColors.lime,
+                                      ),
+                                    ),
+                                    if (v == 'F') const SizedBox(width: 8),
+                                  ],
+                                ])),
+                            const SizedBox(height: 8),
+                            TextField(
+                              controller: phone,
+                              keyboardType: TextInputType.phone,
+                              decoration: _dec('Téléphone'),
+                              onChanged: (v) {
+                                final f = PhoneSn.format(v);
+                                if (f != v) {
+                                  phone.value = TextEditingValue(
+                                    text: f,
+                                    selection: TextSelection.collapsed(
+                                        offset: f.length),
+                                  );
+                                }
+                              },
+                            ),
+                            const SizedBox(height: 8),
+                            TextField(controller: cni, decoration: _dec('CNI')),
+                            const SizedBox(height: 8),
+                            TextField(
+                                controller: village,
+                                decoration: _dec('Village')),
+                            const SizedBox(height: 8),
+                            TextField(
+                              controller: age,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly
+                              ],
+                              decoration: _dec('Âge (optionnel)'),
+                            ),
+                            const SizedBox(height: 8),
+                            Obx(() => ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: Text('Organisation',
+                                      style: jakarta(13,
+                                          weight: FontWeight.w700)),
+                                  subtitle: Text(
+                                    _selectedOrgName ?? 'Choisir…',
+                                    style: jakarta(12, color: AppColors.muted),
+                                  ),
+                                  trailing: const Icon(
+                                      Symbols.expand_more_rounded),
+                                  onTap: _pickOrg,
+                                )),
+                            Obx(() => SwitchListTile.adaptive(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: Text('Créer aussi un membre',
+                                      style: jakarta(13,
+                                          weight: FontWeight.w700)),
+                                  value: createMember.value,
+                                  activeThumbColor: AppColors.forest,
+                                  onChanged: (v) => createMember.value = v,
+                                )),
+                            const SizedBox(height: 8),
+                            SwipeCta(
+                              label: 'Glissez pour créer',
+                              icon: Symbols.folder_rounded,
+                              onConfirm: _create,
+                            ),
+                          ]),
                     ),
-              ],
-            )),
+                    const SizedBox(height: 16),
+                    if (error.value != null)
+                      Text(error.value!,
+                          style: jakarta(13, color: AppColors.coral))
+                    else if (items.isEmpty)
+                      const EmptyState(
+                        title: 'Aucun dossier',
+                        subtitle:
+                            'Créez un brouillon avec vos informations d’identité pour le transmettre à la coopérative.',
+                        icon: Symbols.folder_rounded,
+                      )
+                    else
+                      for (final e in items)
+                        _card(
+                          child: Row(children: [
+                            Expanded(
+                              child: Text(
+                                '${e['id'] ?? '?'} · ${e['status'] ?? 'brouillon'}',
+                                style: jakarta(13, weight: FontWeight.w700),
+                              ),
+                            ),
+                            if (e['id'] != null &&
+                                (e['status'] == 'draft' ||
+                                    e['status'] == 'brouillon' ||
+                                    e['status'] == null))
+                              TextButton(
+                                onPressed: () => _submit(e['id'].toString()),
+                                child: Text('Soumettre',
+                                    style: jakarta(12,
+                                        weight: FontWeight.w700,
+                                        color: AppColors.forest)),
+                              ),
+                          ]),
+                        ),
+                  ],
+                )),
       ),
     );
   }

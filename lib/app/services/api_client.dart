@@ -55,11 +55,38 @@ class ApiException implements Exception {
         'NOT_FOUND' => message.isEmpty
             ? 'Cette fonction n’est pas encore disponible sur le serveur.'
             : message,
-        'BAD_REQUEST' => message.isEmpty
+        'BAD_REQUEST' || 'VALIDATION_ERROR' || 'VALIDATION' =>
+          _friendlyValidationMessage(message, details),
+        _ => _looksLikeValidationDump(message)
             ? 'Vérifiez les informations saisies.'
-            : 'Vérifiez les informations saisies : $message',
-        _ => message.isEmpty ? 'Une erreur est survenue.' : message,
+            : (message.isEmpty ? 'Une erreur est survenue.' : message),
       };
+
+  /// Évite d’afficher le dump brut class-validator (`[property x should…]`).
+  static String _friendlyValidationMessage(String message, dynamic details) {
+    if (_looksLikeValidationDump(message) ||
+        details is List ||
+        (details is Map && details['message'] is List)) {
+      return 'Vérifiez les informations saisies.';
+    }
+    final trimmed = message.trim();
+    if (trimmed.isEmpty) return 'Vérifiez les informations saisies.';
+    if (trimmed.length > 140) return 'Vérifiez les informations saisies.';
+    return trimmed.startsWith('Vérifiez')
+        ? trimmed
+        : 'Vérifiez les informations saisies.';
+  }
+
+  static bool _looksLikeValidationDump(String message) {
+    final m = message.toLowerCase();
+    return m.contains('should not exist') ||
+        m.contains('must be') ||
+        m.contains('must not') ||
+        m.contains('should be') ||
+        m.contains('conforming to') ||
+        m.contains('property ') ||
+        (m.startsWith('[') && m.contains(']'));
+  }
 
   @override
   String toString() => 'ApiException($code, $status, $message)';

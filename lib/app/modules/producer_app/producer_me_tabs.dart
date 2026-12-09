@@ -10,7 +10,21 @@ import '../../services/api_client.dart';
 import '../../services/producer_me_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
+import '../../widgets/empty_state.dart';
 import '../../widgets/layout.dart';
+
+/// Valeurs exactes `OwnExpenseDto.category` (OpenAPI) — labels UI séparés.
+const _expenseCategories = <(String, String)>[
+  ('intrants', 'Intrants'),
+  ("main-d'œuvre", 'Main-d’œuvre'),
+  ('transport', 'Transport'),
+  ('irrigation', 'Irrigation'),
+  ('location de matériel', 'Location de matériel'),
+  ('autre', 'Autre'),
+  ('amortissement', 'Amortissement'),
+  ('frais financiers', 'Frais financiers'),
+  ('foncier', 'Foncier'),
+];
 
 /// Accueil API producteur : `GET /me/summary` (+ NOT_LINKED).
 class ProducerMeHomeTab extends StatefulWidget {
@@ -267,6 +281,7 @@ class _ProducerExpensesPageState extends State<ProducerExpensesPage> {
   final crop = TextEditingController(text: 'Oignon');
   final label = TextEditingController();
   final amount = TextEditingController();
+  /// Valeur enum API (`main-d'œuvre`, …), pas le libellé affiché.
   final category = 'intrants'.obs;
 
   ProducerMeService get _svc => Get.isRegistered<ProducerMeService>()
@@ -357,14 +372,18 @@ class _ProducerExpensesPageState extends State<ProducerExpensesPage> {
                 else if (error.value != null)
                   Text(error.value!, style: jakarta(13, color: AppColors.coral))
                 else if (items.isEmpty)
-                  Text('Aucune charge saisie.',
-                      style: jakarta(13, color: AppColors.muted))
+                  const EmptyState(
+                    title: 'Aucune charge saisie',
+                    subtitle:
+                        'Enregistrez vos dépenses (intrants, main-d’œuvre, transport…) pour suivre votre compte d’exploitation.',
+                    icon: Symbols.payments_rounded,
+                  )
                 else
                   for (final e in items)
                     _line(
                       title: '${e['label'] ?? e['category'] ?? 'Charge'}',
                       sub:
-                          '${e['amountFcfa'] ?? e['amount'] ?? 0} F · ${e['crop'] ?? ''}',
+                          '${e['amountFcfa'] ?? e['amount'] ?? 0} F · ${_expenseCategoryLabel((e['category'] ?? '').toString())} · ${e['crop'] ?? ''}',
                       onCancel: e['id'] != null
                           ? () => _cancel(e['id'].toString())
                           : null,
@@ -389,13 +408,9 @@ class _ProducerExpensesPageState extends State<ProducerExpensesPage> {
           Obx(() => DropdownButtonFormField<String>(
                 value: category.value,
                 decoration: _dec('Catégorie'),
-                items: const [
-                  DropdownMenuItem(value: 'intrants', child: Text('Intrants')),
-                  DropdownMenuItem(
-                      value: 'main_oeuvre', child: Text('Main-d’œuvre')),
-                  DropdownMenuItem(
-                      value: 'transport', child: Text('Transport')),
-                  DropdownMenuItem(value: 'autre', child: Text('Autre')),
+                items: [
+                  for (final c in _expenseCategories)
+                    DropdownMenuItem(value: c.$1, child: Text(c.$2)),
                 ],
                 onChanged: (v) {
                   if (v != null) category.value = v;
@@ -432,9 +447,9 @@ class _ProducerSalesPageState extends State<ProducerSalesPage> {
   final items = <Map<String, dynamic>>[].obs;
   final busy = false.obs;
   final error = RxnString();
-  final product = TextEditingController(text: 'Oignon');
+  final crop = TextEditingController(text: 'Oignon');
   final qty = TextEditingController();
-  final amount = TextEditingController();
+  final pricePerKg = TextEditingController();
 
   ProducerMeService get _svc => Get.isRegistered<ProducerMeService>()
       ? Get.find<ProducerMeService>()
@@ -459,23 +474,32 @@ class _ProducerSalesPageState extends State<ProducerSalesPage> {
   }
 
   Future<void> _create() async {
-    final amt = int.tryParse(amount.text.replaceAll(' ', '')) ?? 0;
-    final q = double.tryParse(qty.text.replaceAll(',', '.')) ?? 0;
-    if (product.text.trim().isEmpty || amt <= 0) {
-      showToast('Produit et montant requis', icon: Symbols.error_rounded);
+    final cropName = crop.text.trim();
+    final q = double.tryParse(qty.text.replaceAll(',', '.').trim()) ?? 0;
+    final price = int.tryParse(pricePerKg.text.replaceAll(' ', '')) ?? 0;
+    if (cropName.isEmpty) {
+      showToast('Indiquez la culture', icon: Symbols.error_rounded);
+      return;
+    }
+    if (q < 0.01) {
+      showToast('Quantité minimale : 0,01 kg', icon: Symbols.error_rounded);
+      return;
+    }
+    if (price < 1) {
+      showToast('Prix au kg requis (FCFA)', icon: Symbols.error_rounded);
       return;
     }
     busy.value = true;
     try {
+      // OwnSaleDto : crop, quantityKg, pricePerKgFcfa, saleDate — pas product/qty/unit/amountFcfa.
       await _svc.createSale({
-        'product': product.text.trim(),
-        'qty': q,
-        'unit': 'kg',
-        'amountFcfa': amt,
+        'crop': cropName,
+        'quantityKg': q,
+        'pricePerKgFcfa': price,
         'saleDate': DateTime.now().toIso8601String().substring(0, 10),
       });
       qty.clear();
-      amount.clear();
+      pricePerKg.clear();
       await _load();
       showToast('Vente envoyée (à valider)',
           icon: Symbols.check_circle_rounded);
@@ -497,9 +521,9 @@ class _ProducerSalesPageState extends State<ProducerSalesPage> {
 
   @override
   void dispose() {
-    product.dispose();
+    crop.dispose();
     qty.dispose();
-    amount.dispose();
+    pricePerKg.dispose();
     super.dispose();
   }
 
@@ -530,7 +554,7 @@ class _ProducerSalesPageState extends State<ProducerSalesPage> {
                             style: jakarta(15, weight: FontWeight.w800)),
                         const SizedBox(height: 8),
                         TextField(
-                            controller: product, decoration: _dec('Produit')),
+                            controller: crop, decoration: _dec('Culture')),
                         const SizedBox(height: 8),
                         TextField(
                             controller: qty,
@@ -539,12 +563,12 @@ class _ProducerSalesPageState extends State<ProducerSalesPage> {
                             decoration: _dec('Quantité (kg)')),
                         const SizedBox(height: 8),
                         TextField(
-                          controller: amount,
+                          controller: pricePerKg,
                           keyboardType: TextInputType.number,
                           inputFormatters: [
                             FilteringTextInputFormatter.digitsOnly
                           ],
-                          decoration: _dec('Montant (FCFA)'),
+                          decoration: _dec('Prix au kg (FCFA)'),
                         ),
                         const SizedBox(height: 12),
                         SwipeCta(
@@ -557,12 +581,18 @@ class _ProducerSalesPageState extends State<ProducerSalesPage> {
                 const SizedBox(height: 16),
                 if (error.value != null)
                   Text(error.value!, style: jakarta(13, color: AppColors.coral))
+                else if (items.isEmpty)
+                  const EmptyState(
+                    title: 'Aucune vente',
+                    subtitle:
+                        'Déclarez une vente (culture, quantité, prix au kg). Elle partira en validation coopérative.',
+                    icon: Symbols.shopping_bag_rounded,
+                  )
                 else
                   for (final e in items)
                     _line(
-                      title: '${e['product'] ?? 'Vente'}',
-                      sub:
-                          '${e['amountFcfa'] ?? e['amount'] ?? 0} F · ${_statusLabel(e)}',
+                      title: '${e['crop'] ?? e['product'] ?? 'Vente'}',
+                      sub: _saleSub(e),
                       onCancel: (e['validationStatus'] == 'a_valider' ||
                                   e['validationStatus'] == 'pending' ||
                                   e['status'] == 'a_valider') &&
@@ -574,6 +604,24 @@ class _ProducerSalesPageState extends State<ProducerSalesPage> {
             )),
       ),
     );
+  }
+
+  String _saleSub(Map<String, dynamic> e) {
+    final qtyVal = e['quantityKg'] ?? e['qty'];
+    final price = e['pricePerKgFcfa'];
+    final total = e['totalFcfa'] ??
+        e['amountFcfa'] ??
+        e['amount'] ??
+        (qtyVal is num && price is num
+            ? (qtyVal * price).round()
+            : null);
+    final parts = <String>[
+      if (qtyVal != null) '$qtyVal kg',
+      if (price != null) '$price F/kg',
+      if (total != null) '$total F',
+      _statusLabel(e),
+    ];
+    return parts.join(' · ');
   }
 
   String _statusLabel(Map<String, dynamic> e) {
@@ -643,12 +691,17 @@ class _ProducerCreditsPageState extends State<ProducerCreditsPage> {
                   if (error != null)
                     Text(error!, style: jakarta(13, color: AppColors.coral))
                   else if (items.isEmpty)
-                    Text('Aucun crédit.',
-                        style: jakarta(13, color: AppColors.muted))
+                    const EmptyState(
+                      title: 'Aucun crédit en cours',
+                      subtitle:
+                          'Quand votre coopérative vous accorde un crédit, le montant restant dû apparaîtra ici.',
+                      icon: Symbols.account_balance_wallet_rounded,
+                    )
                   else
                     for (final e in items)
                       _line(
-                        title: '${e['label'] ?? e['product'] ?? 'Crédit'}',
+                        title:
+                            '${e['label'] ?? e['product'] ?? e['crop'] ?? 'Crédit'}',
                         sub:
                             'Reste ${e['remainingFcfa'] ?? e['due'] ?? e['amountFcfa'] ?? 0} F',
                       ),
@@ -657,6 +710,13 @@ class _ProducerCreditsPageState extends State<ProducerCreditsPage> {
       ),
     );
   }
+}
+
+String _expenseCategoryLabel(String value) {
+  for (final c in _expenseCategories) {
+    if (c.$1 == value) return c.$2;
+  }
+  return value.isEmpty ? '—' : value;
 }
 
 Widget _line({
