@@ -9,33 +9,19 @@
 
 Salut Aldrich —
 
-Côté **mobile** on a :
+Côté **mobile** (déjà poussé) :
 
-1. Auth producteur alignée tech (login + inscription « Je suis nouveau », œil confirm code indépendant, SwipeCta lisible).
-2. Shell producteur qui consomme `/me/*` (summary, sales, expenses, campaigns, plans, stats, credits) + écrans finances / cultures / carte.
-3. Script de seed HTTP (sans credentials commités) :
-   ```bash
-   cd mbay-diaay-mobile
-   export PRODUCER_PHONE='…'   # format SN, ex. 77 123 45 67
-   export PRODUCER_CODE='…'    # 5 chiffres (hors git)
-   # optionnel : export API_URL=https://api.mbaydiaay.com/v1
-   ./tools/seed_producer_demo.sh
-   ```
-   Le script fait `POST /auth/phone/sign-in` puis crée campagne, plan, charges, ventes via `/me/*`.
+1. Auth producteur (login + inscription « Je suis nouveau »).
+2. Shell producteur : finances, cultures, carte, crédits — via `/me/*`.
+3. Seed HTTP démo (campagne / plan / charges / ventes) : `./tools/seed_producer_demo.sh` (phone + code en env, rien en git).
+4. UI « Mon compte » propre (plus de JSON brut).
+5. Doc : https://github.com/mbay-diaay/mobile-app/blob/main/docs/ALDRICH_SEED_PRODUCTEUR.md
 
-**Ce dont on a besoin en BDD / API pour que le parcours soit utile :**
+**Action BDD prioritaire** : attacher **des parcelles GPS** (lat/lng + surface + culture) au compte producteur de test — la carte / « Mes parcelles » ne peut pas les créer via `/me/*` (à faire en BDD ou flux technicien `POST /producers/:id/plots`).
 
-| # | Exigence | Pourquoi |
-|---|---|---|
-| 1 | Compte **producteur** avec ce téléphone, **validé** (pas pending), rôle `producteur` | Sinon sign-in 401 / INVALID_CREDENTIALS / pending |
-| 2 | Code 5 chiffres synchronisé avec le hash auth téléphone | Même contrat que tech : `phone` + `password` sur `/auth/phone/sign-in` |
-| 3 | Producteur **relié** à une fiche / SCOOP (pas `NOT_LINKED` sur `GET /me/summary`) | Accueil + stats vides sinon |
-| 4 | `POST/GET /me/campaigns`, `/me/plans`, `/me/expenses`, `/me/sales`, `GET /me/stats` ouverts au rôle producteur | Seed + écrans finances / planning |
-| 5 | **Parcelles GPS** (lat/lng + surface + culture) attachées au producteur | Carte / « Mes parcelles » — **pas** créables via `/me/*` aujourd’hui ; à provisionner en BDD ou via flux technicien (`POST /producers/:id/plots` / outil admin) |
-| 6 | (Souhaitable) 1–2 ventes en statut validé + charges sur les mêmes cultures | CA / solde lisibles dans « Mes finances » |
-| 7 | Confirmer le format téléphone accepté (`77 123 45 67` vs `+221…`) | Mobile envoie `PhoneSn.forApi` → `77 123 45 67` |
+Aussi utile : compte validé + lié SCOOP ; confirmer format tel (`77 123 45 67`).
 
-Merci de confirmer quand le compte est prêt / si le seed a planté (on a loggé le HTTP + body).
+Merci de ping quand les plots sont en base.
 
 — Mobile
 
@@ -80,4 +66,5 @@ Noter HTTP + `code` JSON (`INVALID_CREDENTIALS`, `ACCOUNT_PENDING`, `NOT_FOUND`,
 - Responsive grille « Saisies rapides » (titres / sous-titres : `maxLines: 1` + ellipsis, icônes un peu plus compactes).
 - Auth producteur : header / champs / CTA calqués sur `phone.dart` ; `confirmHidden` indépendant à l’inscription.
 - `SwipeCta` : typo adaptée largeurs étroites.
+- Écran **Mon compte** : plus de dumps JSON — préférences (empty state / langue), branding (logo `Image.network` + libellés), réglages publics (« Portail : non configuré » si `siteGate` null).
 - Pas de credentials dans git ; seed uniquement via env.
