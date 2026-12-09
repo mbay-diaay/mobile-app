@@ -179,17 +179,19 @@ class SurveyController extends GetxController {
     locating.value = true;
     try {
       _serviceOff = !await Geolocator.isLocationServiceEnabled();
-      if (_serviceOff)
+      if (_serviceOff) {
         return _problem('La localisation du téléphone est désactivée.');
+      }
       var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied)
+      if (perm == LocationPermission.denied) {
         perm = await Geolocator.requestPermission();
+      }
       if (perm == LocationPermission.denied ||
           perm == LocationPermission.deniedForever) {
         return _problem("Mbay Diaay n'a pas accès à la position du téléphone.");
       }
     } catch (e) {
-      debugPrint("[ERROR][Survey.startGps] ${e}");
+      debugPrint("[ERROR][Survey.startGps] $e");
       return _problem('GPS indisponible sur ce téléphone.');
     }
     if (isClosed) return;
@@ -480,29 +482,39 @@ class SurveyController extends GetxController {
   /// Consigne affichée en haut, comme « Déplacez l'iPhone… » dans Mesures.
   (IconData, String) get hint {
     final n = points.length;
-    if (gpsProblem.value != null)
+    if (gpsProblem.value != null) {
       return (Symbols.location_off_rounded, 'Position indisponible');
-    if (locating.value)
+    }
+    if (locating.value) {
       return (Symbols.satellite_alt_rounded, 'Recherche du signal GPS…');
-    if (crossed.value) return (Symbols.warning_rounded, 'Le contour se croise');
-    if (closed.value)
+    }
+    if (crossed.value) {
+      return (Symbols.warning_rounded, 'Le contour se croise');
+    }
+    if (closed.value) {
       return (
         Symbols.check_circle_rounded,
         'Contour fermé · touchez ✓ pour enregistrer'
       );
-    if (measuring.value > 0)
+    }
+    if (measuring.value > 0) {
       return (
         Symbols.my_location_rounded,
         'Mesure ${measuring.value} / 5… restez immobile'
       );
-    if (weak)
+    }
+    if (weak) {
       return (
         Symbols.gps_off_rounded,
         'GPS imprécis (± ${accuracy.value.round()} m)'
       );
-    if (snapping)
+    }
+    if (snapping) {
       return (Symbols.join_rounded, 'Touchez + pour fermer le contour');
-    if (n == 0) return (Symbols.flag_rounded, 'Au premier angle, touchez +');
+    }
+    if (n == 0) {
+      return (Symbols.flag_rounded, 'Au premier angle, touchez +');
+    }
     return (
       Symbols.directions_walk_rounded,
       "Allez à l'angle ${n + 1}, puis touchez +"
@@ -807,8 +819,9 @@ class _SurveyPainter extends CustomPainter {
       for (var i = 0; i < pts.length - 1; i++)
         (pts[i], pts[i + 1], points[i], points[i + 1])
     ];
-    if ((closed || crossed) && pts.length >= 3)
+    if ((closed || crossed) && pts.length >= 3) {
       sides.add((pts.last, pts.first, points.last, points.first));
+    }
     for (final (a, b, _, _) in sides) {
       canvas.drawLine(a, b, shadow);
       canvas.drawLine(a, b, solid);
@@ -855,8 +868,9 @@ class _SurveyPainter extends CustomPainter {
 
     // Longueur de chaque côté.
     for (final (a, b, wa, wb) in sides) {
-      if ((b - a).distance > 56)
+      if ((b - a).distance > 56) {
         _pill(canvas, (a + b) / 2, _fmtM(meters(wa, wb)));
+      }
     }
 
     // Point où le contour se coupe.
@@ -1250,7 +1264,7 @@ class _CameraViewState extends State<_CameraView> with WidgetsBindingObserver {
       }
       setState(() => _cam = cam);
     } catch (e) {
-      debugPrint("[ERROR][Survey._CameraView._start] ${e}");
+      debugPrint("[ERROR][Survey._CameraView._start] $e");
       // Pas de caméra (simulateur) ou accès refusé.
       if (mounted) widget.c.cameraUnavailable();
     } finally {
@@ -1815,7 +1829,7 @@ class _PointsSheetState extends State<_PointsSheet> {
       showToast('Position introuvable. Réessayez à découvert.',
           icon: Symbols.location_searching_rounded);
     } catch (e) {
-      debugPrint("[ERROR][Survey._locate] ${e}");
+      debugPrint("[ERROR][Survey._locate] $e");
       showToast('Position indisponible sur ce téléphone.',
           icon: Symbols.location_off_rounded);
     } finally {

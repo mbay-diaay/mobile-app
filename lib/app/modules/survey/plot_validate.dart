@@ -26,7 +26,7 @@ class PlotValidateController extends GetxController {
     final args = (Get.arguments as Map?) ?? {};
     owner = (args['owner'] as Producer?) ?? MockData.producers[5];
     plot = (args['plot'] as Plot?) ??
-        Plot('PA-0000', '0,20 ha', '—', 'Relevée', AppColors.blueSoft,
+        const Plot('PA-0000', '0,20 ha', '—', 'Relevée', AppColors.blueSoft,
             AppColors.blueInk);
   }
 

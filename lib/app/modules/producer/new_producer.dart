@@ -1092,7 +1092,7 @@ class _CniSlot extends StatelessWidget {
 
 /// Choix de la source d'une photo de CNI : appareil photo ou galerie.
 class SourceSheet extends StatelessWidget {
-  const SourceSheet({required this.front, required this.hasPhoto});
+  const SourceSheet({super.key, required this.front, required this.hasPhoto});
   final bool front;
   final bool hasPhoto;
 
@@ -1134,7 +1134,8 @@ class SourceSheet extends StatelessWidget {
 
 class SourceTile extends StatelessWidget {
   const SourceTile(
-      {required this.icon,
+      {super.key,
+      required this.icon,
       required this.bg,
       required this.title,
       required this.sub,

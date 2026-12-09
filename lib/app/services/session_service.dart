@@ -1,8 +1,6 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart' as drift;
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart' show Color, IconData;
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -674,7 +672,7 @@ class SessionService extends GetxService {
       await hydrateCommerce();
       return null;
     } on ApiException catch (e) {
-      debugPrint("[ERROR][SessionService.refreshProducers] ${e}");
+      debugPrint("[ERROR][SessionService.refreshProducers] $e");
       // Hors ligne : on réhydrate quand même le journal Drift local.
       await hydrateLocalProducers();
       await hydrateCommerce();
@@ -782,9 +780,10 @@ class SessionService extends GetxService {
           Symbols.person_add_rounded, 'Nouvelle fiche · ${p.name}'));
       if (queueRemote) unawaited(_pushCreate(p, first, last));
     }
-    if (cniPhotos && !synced)
+    if (cniPhotos && !synced) {
       pending.add(
           PendingItem(Symbols.badge_rounded, 'CNI recto + verso · ${p.name}'));
+    }
     refreshTodoCount();
     return p;
   }
@@ -803,8 +802,9 @@ class SessionService extends GetxService {
   }
 
   void _queue(IconData icon, String label) {
-    if (!pending.any((x) => x.label == label))
+    if (!pending.any((x) => x.label == label)) {
       pending.add(PendingItem(icon, label));
+    }
   }
 
   /// Modifie la fiche (le code et la date d'enregistrement restent inchangés).
@@ -1227,25 +1227,6 @@ class SessionService extends GetxService {
       out.add((day: day, sales: t.sales, expenses: t.expenses));
     }
     return out;
-  }
-
-  /// Envoie la parcelle si une route write existe ; sinon outbox (voir [sendPlot]).
-  Future<void> _pushPlot(Producer owner, Plot plot) async {
-    if (owner.remoteId == null || plot.remoteId != null) return;
-    final id = await sendPlot(owner, plot);
-    if (id == null) return;
-    final list = plots[owner.code] ?? const <Plot>[];
-    final i = list.indexWhere((x) => x.code == plot.code);
-    if (i >= 0) {
-      plots[owner.code] = [...list]..[i] = list[i].withRemoteId(id);
-    }
-    pending.removeWhere((x) => x.label == 'Parcelle relevée · ${plot.code}');
-    try {
-      await _pushCrops(owner, plot.code);
-    } on ApiException catch (e) {
-      debugPrint('[ERROR][SessionService._pushPlot.crops] $e');
-      lastSyncError.value = e.userMessage;
-    }
   }
 
   /// Enregistre les cultures de la parcelle (une liste par saison, les vides sont ignorées).

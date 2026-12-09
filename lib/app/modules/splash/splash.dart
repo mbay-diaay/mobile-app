@@ -121,17 +121,17 @@ class SplashView extends GetView<SplashController> {
               ),
             Center(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                FadeSlideIn(
+                const FadeSlideIn(
                   offset: Offset.zero,
                   scale: .2,
-                  duration: const Duration(milliseconds: 1100),
+                  duration: Duration(milliseconds: 1100),
                   curve: Curves.elasticOut,
-                  child: const BrandLogo.tile(size: 96),
+                  child: BrandLogo.tile(size: 96),
                 ),
                 const SizedBox(height: 28),
-                FadeSlideIn(
-                  delay: const Duration(milliseconds: 450),
-                  child: const BrandLogo(
+                const FadeSlideIn(
+                  delay: Duration(milliseconds: 450),
+                  child: BrandLogo(
                     variant: BrandLogoVariant.inverse,
                     size: 44,
                     wordmark: true,

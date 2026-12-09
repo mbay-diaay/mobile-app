@@ -197,7 +197,7 @@ class ApiClient extends GetxService {
     if (res.statusCode == 401 && auth) {
       if (protectSeedSession || !hadRemoteJwt) {
         debugPrint(
-            '[SESSION] IGNORE 401 on $path (seed=${protectSeedSession} hadJwt=$hadRemoteJwt)');
+            '[SESSION] IGNORE 401 on $path (seed=$protectSeedSession hadJwt=$hadRemoteJwt)');
         return _decodeOrThrow(res);
       }
       if (_refreshToken == null) {

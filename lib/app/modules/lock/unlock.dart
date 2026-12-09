@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
-import 'package:flutter/foundation.dart';
-
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
@@ -30,13 +28,15 @@ class UnlockController extends GetxController {
     if (entry.value.length >= 4 || success.value) return;
     error.value = false;
     entry.value += d;
-    if (entry.value.length == 4)
+    if (entry.value.length == 4) {
       Future.delayed(const Duration(milliseconds: 180), _check);
+    }
   }
 
   void backspace() {
-    if (entry.value.isNotEmpty)
+    if (entry.value.isNotEmpty) {
       entry.value = entry.value.substring(0, entry.value.length - 1);
+    }
   }
 
   Future<void> _check() async {

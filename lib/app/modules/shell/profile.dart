@@ -298,7 +298,7 @@ Future<void> _connectApi(BuildContext context) async {
       icon: Symbols.check_circle_rounded,
     );
   } catch (e) {
-    debugPrint("[ERROR][Profile._connectApi] ${e}");
+    debugPrint("[ERROR][Profile._connectApi] $e");
     showToast('Connexion API impossible', icon: Symbols.cloud_off_rounded);
   }
 }
