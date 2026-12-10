@@ -12,7 +12,7 @@ import '../../widgets/animations.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/layout.dart';
 
-/// Liste complète des cultures en cours (seed ou plans / stats API).
+/// Liste complète des cultures (« Mes cultures ») — seed ou plans / stats API.
 class ProducerCropsListPage extends StatefulWidget {
   const ProducerCropsListPage({super.key});
 
@@ -41,7 +41,8 @@ class _ProducerCropsListPageState extends State<ProducerCropsListPage> {
           for (final c in ProducerCatalog.cropsInProgress)
             _CropListItem(
               crop: c.crop,
-              detail: '${c.plot} · ${c.ha.toStringAsFixed(2).replaceAll('.', ',')} ha · ${c.status}',
+              detail:
+                  '${c.plot} · ${c.ha.toStringAsFixed(2).replaceAll('.', ',')} ha · ${c.status}',
               plot: c.plot,
               ha: c.ha,
               status: c.status,
@@ -67,15 +68,19 @@ class _ProducerCropsListPageState extends State<ProducerCropsListPage> {
       List<Map<String, dynamic>> plans = const [];
       Map<String, dynamic>? stats;
       try {
-        plans = await svc.plans();
+        plans = await svc.plans().timeout(const Duration(seconds: 12));
       } catch (_) {}
       try {
-        stats = await svc.stats();
+        stats = await svc.stats().timeout(const Duration(seconds: 12));
       } catch (_) {}
       final built = _fromPlans(plans);
       if (!mounted) return;
       setState(() {
         items = built.isNotEmpty ? built : _fromStats(stats);
+        if (items.isEmpty) {
+          error ??=
+              'Aucune culture trouvée dans vos plans. Créez un plan ou réessayez.';
+        }
         loading = false;
       });
     } on ApiException catch (e) {
@@ -87,7 +92,8 @@ class _ProducerCropsListPageState extends State<ProducerCropsListPage> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        error = 'Impossible de charger les cultures.';
+        error =
+            'Impossible de charger les cultures (délai dépassé ou réseau).';
         loading = false;
       });
     }
@@ -118,8 +124,10 @@ class _ProducerCropsListPageState extends State<ProducerCropsListPage> {
             p['areaHa'] ??
             p['ha'] ??
             p['surfaceHa'];
-        final plot = '${line['plotCode'] ?? line['plot'] ?? p['plotCode'] ?? p['plot'] ?? ''}'
-            .trim();
+        final plot =
+            '${line['plotCode'] ?? line['plot'] ?? p['plotCode'] ?? p['plot'] ?? ''}'
+                .trim();
+        final sowing = '${line['sowingMonth'] ?? p['sowingMonth'] ?? ''}'.trim();
         final merged = Map<String, dynamic>.from(p)..addAll(line);
         out.add(_CropListItem(
           crop: crop,
@@ -128,6 +136,7 @@ class _ProducerCropsListPageState extends State<ProducerCropsListPage> {
             if (ha is num)
               '${ha.toStringAsFixed(2).replaceAll('.', ',')} ha',
             if (campaign.isNotEmpty) campaign,
+            if (sowing.isNotEmpty) 'semis $sowing',
             status,
           ].join(' · '),
           plot: plot.isEmpty ? null : plot,
@@ -162,7 +171,7 @@ class _ProducerCropsListPageState extends State<ProducerCropsListPage> {
             if (ha is num)
               '${ha.toStringAsFixed(2).replaceAll('.', ',')} ha',
             if (kg is num) '${kg.round()} kg prévus',
-            key == 'cooperative' ? 'coop' : 'perso',
+            key == 'cooperative' ? 'coopérative' : 'personnel',
           ].join(' · '),
           ha: ha is num ? ha.toDouble() : null,
           statsCrop: Map<String, dynamic>.from(e),
@@ -193,30 +202,49 @@ class _ProducerCropsListPageState extends State<ProducerCropsListPage> {
       child: Scaffold(
         backgroundColor: AppColors.cream,
         appBar: AppBar(
-          title: Text('Cultures en cours', style: display(20)),
+          leading: IconButton(
+            onPressed: Get.back,
+            icon: const Icon(Symbols.arrow_back_rounded),
+          ),
+          title: Text('Mes cultures', style: display(20)),
           backgroundColor: AppColors.cream,
           foregroundColor: AppColors.ink,
           elevation: 0,
           actions: [
             if (!seedMode)
               IconButton(
-                onPressed: _loadApi,
+                onPressed: loading ? null : _loadApi,
                 icon: const Icon(Symbols.refresh_rounded),
               ),
           ],
         ),
         body: loading
-            ? const Center(
-                child: CircularProgressIndicator(color: AppColors.forest))
+            ? Column(
+                children: [
+                  const Expanded(
+                    child: Center(
+                      child: CircularProgressIndicator(color: AppColors.forest),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
+                    child: Text(
+                      'Chargement de vos cultures…\nVous pouvez revenir en arrière à tout moment.',
+                      textAlign: TextAlign.center,
+                      style: jakarta(12.5, color: AppColors.muted, height: 1.35),
+                    ),
+                  ),
+                ],
+              )
             : items.isEmpty
                 ? EmptyState(
                     icon: Symbols.eco_rounded,
-                    title: 'Aucune culture en cours',
+                    title: 'Aucune culture pour l’instant',
                     subtitle: error ??
                         'Vos plans de culture apparaîtront ici dès qu’ils seront saisis.',
-                    actionLabel: seedMode ? null : 'Voir les plans',
+                    actionLabel: seedMode ? 'Retour' : 'Planifier une culture',
                     onAction: seedMode
-                        ? null
+                        ? Get.back
                         : () => Get.toNamed(Routes.producerPlans),
                   )
                 : ListView.separated(
@@ -227,8 +255,8 @@ class _ProducerCropsListPageState extends State<ProducerCropsListPage> {
                       if (i == 0) {
                         return Text(
                           seedMode
-                              ? 'Aperçu démo — touchez une culture pour la fiche (SAP, charges, CA).'
-                              : 'Touchez une culture pour ouvrir sa fiche.',
+                              ? 'Aperçu démo — touchez une culture pour la fiche (cycle, charges, CA).'
+                              : '${items.length} culture(s) — touchez pour ouvrir la fiche.',
                           style: jakarta(12.5, color: AppColors.muted),
                         );
                       }
@@ -259,8 +287,7 @@ class _ProducerCropsListPageState extends State<ProducerCropsListPage> {
                               const SizedBox(width: 12),
                               Expanded(
                                 child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.start,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(item.crop,
                                         style: jakarta(15,

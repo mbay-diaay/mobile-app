@@ -7,8 +7,10 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../data/producer_catalog.dart';
+import '../../data/producer_seed.dart';
 import '../../services/api_client.dart';
 import '../../services/producer_me_service.dart';
+import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/layout.dart';
@@ -39,12 +41,7 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
   Future<void> _boot() async {
     final args = Get.arguments;
     if (args is Map && args['seed'] == true) {
-      setState(() {
-        seedMode = true;
-        points = ProducerCatalog.plotMapPoints;
-        loading = false;
-      });
-      WidgetsBinding.instance.addPostFrameCallback((_) => _fitAll());
+      _applySeed();
       return;
     }
     if (args is List<ProducerPlotMapPoint>) {
@@ -55,7 +52,34 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) => _fitAll());
       return;
     }
+    // Compte seed / aperçu sans argument explicite → catalogue GPS local.
+    if (_isLocalSeedUser()) {
+      _applySeed();
+      return;
+    }
     await _loadApi();
+  }
+
+  bool _isLocalSeedUser() {
+    try {
+      final session = Get.find<SessionService>();
+      final id = session.producerUser.value?.id ?? '';
+      return id == ProducerSeed.id ||
+          id == 'seed-producer-push' ||
+          id == 'preview';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _applySeed() {
+    setState(() {
+      seedMode = true;
+      points = ProducerCatalog.plotMapPoints;
+      loading = false;
+      error = points.isEmpty ? 'Les parcelles démo n’ont pas de coordonnées.' : null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _fitAll());
   }
 
   Future<void> _loadApi() async {
@@ -69,17 +93,33 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
           : Get.put(ProducerMeService(), permanent: true);
       Map<String, dynamic>? summary;
       Map<String, dynamic>? stats;
+      List<Map<String, dynamic>> apiPlots = const [];
       try {
-        summary = await svc.summary();
+        summary = await svc.summary().timeout(const Duration(seconds: 12));
       } catch (_) {}
       try {
-        stats = await svc.stats();
+        stats = await svc.stats().timeout(const Duration(seconds: 12));
       } catch (_) {}
-      final parsed = _extractPoints(summary, stats);
+      try {
+        final producerId = await svc
+            .resolveProducerId(summary: summary)
+            .timeout(const Duration(seconds: 8));
+        if (producerId != null && producerId.isNotEmpty) {
+          apiPlots = await svc
+              .plotsForProducer(producerId)
+              .timeout(const Duration(seconds: 12));
+        }
+      } catch (_) {}
+
+      final parsed = _extractPoints(summary, stats, apiPlots);
       if (!mounted) return;
       setState(() {
         points = parsed;
         loading = false;
+        if (parsed.isEmpty) {
+          error =
+              'Aucune parcelle avec GPS pour l’instant. Dès qu’un relevé est lié à votre fiche, elle apparaîtra ici.';
+        }
       });
       WidgetsBinding.instance.addPostFrameCallback((_) => _fitAll());
     } on ApiException catch (e) {
@@ -92,7 +132,8 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        error = 'Impossible de charger les positions des parcelles.';
+        error =
+            'Impossible de charger la carte (délai dépassé ou réseau).';
         loading = false;
         points = const [];
       });
@@ -102,6 +143,7 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
   List<ProducerPlotMapPoint> _extractPoints(
     Map<String, dynamic>? summary,
     Map<String, dynamic>? stats,
+    List<Map<String, dynamic>> apiPlots,
   ) {
     final out = <ProducerPlotMapPoint>[];
     void absorb(dynamic raw) {
@@ -114,20 +156,23 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
         final code =
             '${m['code'] ?? m['plotCode'] ?? m['id'] ?? 'Parcelle'}'.trim();
         final label =
-            '${m['crop'] ?? m['culture'] ?? m['label'] ?? m['name'] ?? code}'
+            '${m['crop'] ?? m['culture'] ?? m['label'] ?? m['name'] ?? m['landmark'] ?? code}'
                 .trim();
-        final ha = m['areaHa'] ?? m['ha'] ?? m['surfaceHa'];
+        final ha = m['areaHa'] ?? m['ha'] ?? m['surfaceHa'] ?? m['declaredAreaHa'];
         out.add(ProducerPlotMapPoint(
           code: code.isEmpty ? 'Parcelle' : code,
           label: label.isEmpty ? code : label,
           lat: coords.$1,
           lng: coords.$2,
-          village: m['village']?.toString() ?? m['locality']?.toString(),
+          village: m['village']?.toString() ??
+              m['locality']?.toString() ??
+              m['landmark']?.toString(),
           ha: ha is num ? ha.toDouble() : null,
         ));
       }
     }
 
+    absorb(apiPlots);
     if (summary != null) {
       absorb(summary['plots']);
       absorb(summary['plotSummaries']);
@@ -140,7 +185,6 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
         if (scope is Map) absorb(scope['plots']);
       }
     }
-    // Dédupliquer par code.
     final seen = <String>{};
     return [
       for (final p in out)
@@ -164,8 +208,19 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
       lng ??= geo['lng'] as num? ??
           geo['longitude'] as num? ??
           geo['lon'] as num?;
+      final coords = geo['coordinates'];
+      // GeoJSON Point : [lng, lat]
+      if ((lat == null || lng == null) && coords is List && coords.length >= 2) {
+        final a = coords[0];
+        final b = coords[1];
+        if (a is num && b is num) {
+          lng ??= a;
+          lat ??= b;
+        }
+      }
     }
     if (lat == null || lng == null) return null;
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
     return (lat.toDouble(), lng.toDouble());
   }
 
@@ -192,6 +247,10 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
       child: Scaffold(
         backgroundColor: AppColors.cream,
         appBar: AppBar(
+          leading: IconButton(
+            onPressed: Get.back,
+            icon: const Icon(Symbols.arrow_back_rounded),
+          ),
           title: Text('Carte des parcelles', style: display(20)),
           backgroundColor: AppColors.cream,
           foregroundColor: AppColors.ink,
@@ -199,14 +258,30 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
           actions: [
             if (!seedMode)
               IconButton(
-                onPressed: _loadApi,
+                onPressed: loading ? null : _loadApi,
                 icon: const Icon(Symbols.refresh_rounded),
               ),
           ],
         ),
         body: loading
-            ? const Center(
-                child: CircularProgressIndicator(color: AppColors.forest))
+            ? Column(
+                children: [
+                  const Expanded(
+                    child: Center(
+                      child:
+                          CircularProgressIndicator(color: AppColors.forest),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
+                    child: Text(
+                      'Chargement de la carte… Vous pouvez revenir en arrière.',
+                      textAlign: TextAlign.center,
+                      style: jakarta(12.5, color: AppColors.muted),
+                    ),
+                  ),
+                ],
+              )
             : points.isEmpty
                 ? EmptyState(
                     icon: Symbols.map_rounded,
@@ -214,7 +289,9 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
                     subtitle: error ??
                         (seedMode
                             ? 'Les parcelles démo n’ont pas de coordonnées.'
-                            : 'L’API ne fournit pas encore de coordonnées pour vos parcelles. Elles apparaîtront ici dès qu’un relevé GPS sera lié.'),
+                            : 'L’API ne fournit pas encore de coordonnées pour vos parcelles.'),
+                    actionLabel: 'Retour',
+                    onAction: Get.back,
                   )
                 : Stack(children: [
                     Positioned.fill(

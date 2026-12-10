@@ -111,7 +111,8 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
     }
 
     try {
-      final built = await _buildFromApi();
+      final built = await _buildFromApi()
+          .timeout(const Duration(seconds: 12));
       if (mounted) {
         setState(() {
           detail = built;
@@ -130,7 +131,8 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
     } catch (_) {
       if (mounted) {
         setState(() {
-          error = 'Impossible de charger le détail de la culture.';
+          error =
+              'Chargement trop long ou indisponible. Voici ce que l’on sait déjà.';
           detail = _minimalShell();
           loading = false;
         });
@@ -401,28 +403,40 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
       child: Scaffold(
         backgroundColor: AppColors.cream,
         body: SafeArea(
-          child: loading
-              ? const Center(
-                  child:
-                      CircularProgressIndicator(color: AppColors.forest))
-              : FillScroll(
-                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      item(Row(children: [
-                        SquareIconButton(onTap: Get.back),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text('Fiche culture', style: display(22)),
-                        ),
-                        if (fromApi)
-                          const Chip2(
-                            label: 'API',
-                            bg: AppColors.sage,
-                            fg: AppColors.forest,
-                          ),
-                      ])),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                child: Row(children: [
+                  SquareIconButton(onTap: Get.back),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      args.crop.isEmpty ? 'Fiche culture' : args.crop,
+                      style: display(22),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (fromApi)
+                    const Chip2(
+                      label: 'API',
+                      bg: AppColors.sage,
+                      fg: AppColors.forest,
+                    ),
+                ]),
+              ),
+              Expanded(
+                child: loading
+                    ? const Center(
+                        child: CircularProgressIndicator(
+                            color: AppColors.forest))
+                    : FillScroll(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
                       if (error != null) ...[
                         const SizedBox(height: 10),
                         item(Text(error!,
@@ -509,9 +523,12 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
                               child: item(_SaleRow(point: s)),
                             ),
                       ],
-                    ],
-                  ),
-                ),
+                          ],
+                        ),
+                      ),
+              ),
+            ],
+          ),
         ),
       ),
     );

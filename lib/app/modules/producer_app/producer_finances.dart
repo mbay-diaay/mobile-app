@@ -12,7 +12,7 @@ import '../../widgets/animations.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/layout.dart';
 
-/// Mes finances : charges / gains par culture + trame CA.
+/// Mes finances : dépenses, ventes, par culture — « comprendre mon argent ».
 class ProducerFinancesPage extends StatefulWidget {
   const ProducerFinancesPage({super.key});
 
@@ -30,6 +30,8 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
   int expenses = 0;
   String? campaign;
   List<ProducerCropFinanceRow> byCrop = const [];
+  List<_MoneyLine> expenseLines = const [];
+  List<_MoneyLine> saleLines = const [];
 
   @override
   void initState() {
@@ -47,6 +49,29 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
         expenses = ProducerCatalog.demoExpensesFcfa;
         campaign = ProducerCatalog.demoCampaignLabel;
         byCrop = ProducerCatalog.financeByCrop;
+        expenseLines = [
+          for (final d in ProducerCatalog.cropDetails)
+            for (final e in d.expenses)
+              _MoneyLine(
+                title: e.label,
+                sub: '${d.crop} · ${e.when} · ${e.category}',
+                amount: e.amountFcfa,
+                tone: _MoneyTone.out,
+              ),
+        ];
+        saleLines = [
+          for (final d in ProducerCatalog.cropDetails)
+            for (final s in d.sales)
+              _MoneyLine(
+                title: d.crop,
+                sub:
+                    '${s.when} · ${s.qtyKg.toStringAsFixed(0)} kg · ${_saleStatusFr(s.status)}',
+                amount: s.amountFcfa,
+                tone: s.status.contains('valid')
+                    ? _MoneyTone.inOk
+                    : _MoneyTone.inPending,
+              ),
+        ];
         loading = false;
       });
       return;
@@ -68,13 +93,14 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
       List<Map<String, dynamic>> expenseItems = const [];
       List<Map<String, dynamic>> saleItems = const [];
       try {
-        summary = await svc.summary();
+        summary = await svc.summary().timeout(const Duration(seconds: 12));
       } catch (_) {}
       try {
-        expenseItems = await svc.expenses();
+        expenseItems =
+            await svc.expenses().timeout(const Duration(seconds: 12));
       } catch (_) {}
       try {
-        saleItems = await svc.sales();
+        saleItems = await svc.sales().timeout(const Duration(seconds: 12));
       } catch (_) {}
 
       final fromSummaryValidated =
@@ -101,6 +127,8 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
             summary?['campaignName']?.toString() ??
             summary?['currentCampaign']?.toString();
         byCrop = aggregated;
+        expenseLines = _expenseLinesOf(expenseItems);
+        saleLines = _saleLinesOf(saleItems);
         loading = false;
       });
     } on ApiException catch (ex) {
@@ -112,10 +140,65 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        error = 'Impossible de charger vos finances.';
+        error = 'Impossible de charger vos finances (délai ou réseau).';
         loading = false;
       });
     }
+  }
+
+  List<_MoneyLine> _expenseLinesOf(List<Map<String, dynamic>> items) {
+    final out = <_MoneyLine>[];
+    for (final e in items) {
+      final status = '${e['status'] ?? e['validationStatus'] ?? ''}'
+          .toLowerCase();
+      if (status.contains('annul') || status.contains('cancel')) continue;
+      final amount = ((e['amountFcfa'] ?? e['amount'] ?? 0) as num).round();
+      final crop = '${e['crop'] ?? e['culture'] ?? ''}'.trim();
+      final cat = '${e['category'] ?? ''}'.trim();
+      final when = '${e['expenseDate'] ?? e['date'] ?? e['createdAt'] ?? ''}'
+          .trim();
+      out.add(_MoneyLine(
+        title: '${e['label'] ?? e['category'] ?? 'Dépense'}',
+        sub: [
+          if (crop.isNotEmpty) crop,
+          if (cat.isNotEmpty) cat,
+          if (when.isNotEmpty) when,
+        ].join(' · '),
+        amount: amount,
+        tone: _MoneyTone.out,
+      ));
+    }
+    return out;
+  }
+
+  List<_MoneyLine> _saleLinesOf(List<Map<String, dynamic>> items) {
+    final out = <_MoneyLine>[];
+    for (final s in items) {
+      final status =
+          '${s['validationStatus'] ?? s['status'] ?? ''}'.toLowerCase();
+      if (status.contains('annul') || status.contains('cancel')) continue;
+      final amount = _saleAmount(s);
+      final crop = '${s['crop'] ?? s['product'] ?? s['culture'] ?? 'Vente'}'
+          .trim();
+      final qty = s['quantityKg'] ?? s['qtyKg'] ?? s['qty'];
+      final when = '${s['saleDate'] ?? s['date'] ?? s['createdAt'] ?? ''}'
+          .trim();
+      out.add(_MoneyLine(
+        title: crop.isEmpty ? 'Vente' : crop,
+        sub: [
+          if (when.isNotEmpty) when,
+          if (qty != null) '$qty kg',
+          _saleStatusFr(status),
+        ].join(' · '),
+        amount: amount,
+        tone: status.contains('valid') && !status.contains('a_valider')
+            ? _MoneyTone.inOk
+            : status.contains('refus')
+                ? _MoneyTone.out
+                : _MoneyTone.inPending,
+      ));
+    }
+    return out;
   }
 
   List<ProducerCropFinanceRow> _aggregateByCrop(
@@ -154,11 +237,6 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
       final acc = map[crop] ??= _Acc();
       if (status.contains('valid') && !status.contains('a_valider')) {
         acc.validated += amount;
-      } else if (status.contains('a_valider') ||
-          status.contains('pending') ||
-          status.contains('attente') ||
-          status.isEmpty) {
-        acc.pending += amount;
       } else {
         acc.pending += amount;
       }
@@ -201,22 +279,45 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
       child: Scaffold(
         backgroundColor: AppColors.cream,
         appBar: AppBar(
-          title: Text('Mes finances', style: display(20)),
+          leading: IconButton(
+            onPressed: Get.back,
+            icon: const Icon(Symbols.arrow_back_rounded),
+          ),
+          title: Text('Comprendre mon argent', style: display(20)),
           backgroundColor: AppColors.cream,
           foregroundColor: AppColors.ink,
           elevation: 0,
           actions: [
             if (!seedMode)
               IconButton(
-                onPressed: _loadApi,
+                onPressed: loading ? null : _loadApi,
                 icon: const Icon(Symbols.refresh_rounded),
               ),
           ],
         ),
         body: loading
-            ? const Center(
-                child: CircularProgressIndicator(color: AppColors.forest))
-            : error != null && byCrop.isEmpty && validated == 0
+            ? Column(
+                children: [
+                  const Expanded(
+                    child: Center(
+                      child:
+                          CircularProgressIndicator(color: AppColors.forest),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
+                    child: Text(
+                      'Chargement… Vous pouvez revenir en arrière.',
+                      textAlign: TextAlign.center,
+                      style: jakarta(12.5, color: AppColors.muted),
+                    ),
+                  ),
+                ],
+              )
+            : error != null &&
+                    byCrop.isEmpty &&
+                    validated == 0 &&
+                    expenseLines.isEmpty
                 ? EmptyState(
                     icon: Symbols.account_balance_wallet_rounded,
                     title: 'Finances indisponibles',
@@ -230,15 +331,15 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
                       FadeSlideIn(
                         child: Text(
                           seedMode
-                              ? 'Aperçu démo — charges et ventes par culture, campagne $campaign.'
-                              : 'Ce que vous dépensez et gagnez, culture par culture.',
+                              ? 'Aperçu démo — dépenses, ventes et solde par culture ($campaign).'
+                              : 'Dépenses effectuées, ventes encaissées ou en attente, culture par culture.',
                           style: jakarta(12.5, color: AppColors.muted),
                         ),
                       ),
                       const SizedBox(height: 14),
                       FadeSlideIn(
                         delay: const Duration(milliseconds: 60),
-                        child: _CaFrame(
+                        child: _MoneyOverview(
                           validated: validated,
                           pending: pending,
                           expenses: expenses,
@@ -248,7 +349,42 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
                       ),
                       const SizedBox(height: 18),
                       FadeSlideIn(
-                        delay: const Duration(milliseconds: 100),
+                        delay: const Duration(milliseconds: 90),
+                        child: Text('Dépenses effectuées',
+                            style: jakarta(16, weight: FontWeight.w800)),
+                      ),
+                      const SizedBox(height: 8),
+                      if (expenseLines.isEmpty)
+                        const _SoftEmpty(
+                          text:
+                              'Aucune dépense enregistrée pour l’instant.',
+                        )
+                      else
+                        for (final (i, line) in expenseLines.indexed)
+                          FadeSlideIn(
+                            delay: Duration(milliseconds: 100 + i * 30),
+                            child: _MoneyLineCard(line: line),
+                          ),
+                      const SizedBox(height: 18),
+                      FadeSlideIn(
+                        delay: const Duration(milliseconds: 120),
+                        child: Text('Rentrées / ventes',
+                            style: jakarta(16, weight: FontWeight.w800)),
+                      ),
+                      const SizedBox(height: 8),
+                      if (saleLines.isEmpty)
+                        const _SoftEmpty(
+                          text: 'Aucune vente déclarée pour l’instant.',
+                        )
+                      else
+                        for (final (i, line) in saleLines.indexed)
+                          FadeSlideIn(
+                            delay: Duration(milliseconds: 130 + i * 30),
+                            child: _MoneyLineCard(line: line),
+                          ),
+                      const SizedBox(height: 18),
+                      FadeSlideIn(
+                        delay: const Duration(milliseconds: 150),
                         child: Text('Par culture',
                             style: jakarta(16, weight: FontWeight.w800)),
                       ),
@@ -258,7 +394,7 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
                           icon: Symbols.eco_rounded,
                           title: 'Pas encore de ventilation',
                           subtitle:
-                              'Les charges et ventes rattachées à une culture apparaîtront ici.',
+                              'Les dépenses et ventes rattachées à une culture apparaîtront ici.',
                         )
                       else
                         for (final (i, row) in byCrop.indexed)
@@ -266,7 +402,7 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
                             padding: EdgeInsets.only(
                                 bottom: i < byCrop.length - 1 ? 10 : 0),
                             child: FadeSlideIn(
-                              delay: Duration(milliseconds: 120 + i * 40),
+                              delay: Duration(milliseconds: 160 + i * 40),
                               child: _CropFinanceCard(
                                 row: row,
                                 onTap: () => Get.toNamed(
@@ -284,13 +420,13 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
                       const SizedBox(height: 18),
                       FadeSlideIn(
                         delay: const Duration(milliseconds: 220),
-                        child: Text('Raccourcis',
+                        child: Text('Aller plus loin',
                             style: jakarta(16, weight: FontWeight.w800)),
                       ),
                       const SizedBox(height: 8),
                       _LinkRow(
                         icon: Symbols.eco_rounded,
-                        title: 'Cultures en cours',
+                        title: 'Mes cultures',
                         onTap: () => Get.toNamed(
                           Routes.producerCrops,
                           arguments: {'seed': seedMode},
@@ -311,6 +447,13 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
   }
 }
 
+String _saleStatusFr(String status) {
+  final s = status.toLowerCase();
+  if (s.contains('refus')) return 'refusée';
+  if (s.contains('valid') && !s.contains('a_valider')) return 'validée';
+  return 'en attente';
+}
+
 class _Acc {
   int expenses = 0;
   int validated = 0;
@@ -318,8 +461,23 @@ class _Acc {
   String? campaign;
 }
 
-class _CaFrame extends StatelessWidget {
-  const _CaFrame({
+enum _MoneyTone { out, inOk, inPending }
+
+class _MoneyLine {
+  const _MoneyLine({
+    required this.title,
+    required this.sub,
+    required this.amount,
+    required this.tone,
+  });
+  final String title;
+  final String sub;
+  final int amount;
+  final _MoneyTone tone;
+}
+
+class _MoneyOverview extends StatelessWidget {
+  const _MoneyOverview({
     required this.validated,
     required this.pending,
     required this.expenses,
@@ -347,7 +505,7 @@ class _CaFrame extends StatelessWidget {
           const Icon(Symbols.payments_rounded, color: AppColors.lime, size: 22),
           const SizedBox(width: 8),
           Expanded(
-            child: Text('Chiffre d’affaires',
+            child: Text('Ce que j’ai gagné',
                 style: jakarta(14,
                     weight: FontWeight.w700, color: AppColors.white(.75))),
           ),
@@ -368,13 +526,13 @@ class _CaFrame extends StatelessWidget {
         Text(_fmtFcfa(validated),
             style: jakarta(28,
                 weight: FontWeight.w800, color: Colors.white, tracking: -.02)),
-        Text('Validé · total annoncé ${_fmtFcfa(totalCa)}',
+        Text('Ventes validées · total annoncé ${_fmtFcfa(totalCa)}',
             style: jakarta(12, color: AppColors.white(.65))),
         const SizedBox(height: 16),
         Row(children: [
           Expanded(
             child: _MiniStat(
-              label: 'Validé',
+              label: 'Ventes validées',
               value: _fmtFcfa(validated),
               tint: AppColors.lime,
             ),
@@ -382,7 +540,7 @@ class _CaFrame extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: _MiniStat(
-              label: 'En attente',
+              label: 'Ventes en attente',
               value: _fmtFcfa(pending),
               tint: AppColors.amberSoft,
             ),
@@ -392,7 +550,7 @@ class _CaFrame extends StatelessWidget {
         Row(children: [
           Expanded(
             child: _MiniStat(
-              label: 'Charges',
+              label: 'Dépenses effectuées',
               value: _fmtFcfa(expenses),
               tint: AppColors.white(.9),
             ),
@@ -400,7 +558,7 @@ class _CaFrame extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: _MiniStat(
-              label: 'Solde (validé − charges)',
+              label: 'Reste (validé − dépenses)',
               value: _fmtFcfa(net),
               tint: net >= 0 ? AppColors.lime : AppColors.coral,
             ),
@@ -426,7 +584,7 @@ class _CaFrame extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            'Répartition CA : validé ${_pct(validated, totalCa)} · en attente ${_pct(pending, totalCa)}',
+            'Part validée ${_pct(validated, totalCa)} · encore en attente ${_pct(pending, totalCa)}',
             style: jakarta(11, color: AppColors.white(.6)),
           ),
         ],
@@ -464,6 +622,66 @@ class _MiniStat extends StatelessWidget {
         const SizedBox(height: 2),
         Text(label, style: jakarta(10.5, color: AppColors.white(.65))),
       ]),
+    );
+  }
+}
+
+class _MoneyLineCard extends StatelessWidget {
+  const _MoneyLineCard({required this.line});
+  final _MoneyLine line;
+
+  @override
+  Widget build(BuildContext context) {
+    final sign = line.tone == _MoneyTone.out ? '−' : '+';
+    final color = switch (line.tone) {
+      _MoneyTone.out => AppColors.coral,
+      _MoneyTone.inOk => AppColors.forest,
+      _MoneyTone.inPending => AppColors.amberInk,
+    };
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.sage),
+      ),
+      child: Row(children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(line.title, style: jakarta(14, weight: FontWeight.w800)),
+              if (line.sub.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(line.sub, style: jakarta(11.5, color: AppColors.muted)),
+              ],
+            ],
+          ),
+        ),
+        Text('$sign ${_fmtFcfa(line.amount)}',
+            style: jakarta(13, weight: FontWeight.w800, color: color)),
+      ]),
+    );
+  }
+}
+
+class _SoftEmpty extends StatelessWidget {
+  const _SoftEmpty({required this.text});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.sage),
+      ),
+      child: Text(text, style: jakarta(13, color: AppColors.muted)),
     );
   }
 }
@@ -508,9 +726,9 @@ class _CropFinanceCard extends StatelessWidget {
           ],
           const SizedBox(height: 10),
           Row(children: [
-            _chip('Charges', _fmtFcfa(row.expensesFcfa)),
+            _chip('Dépenses', _fmtFcfa(row.expensesFcfa)),
             const SizedBox(width: 6),
-            _chip('CA validé', _fmtFcfa(row.revenueValidatedFcfa)),
+            _chip('Validé', _fmtFcfa(row.revenueValidatedFcfa)),
             const SizedBox(width: 6),
             _chip('En attente', _fmtFcfa(row.revenuePendingFcfa)),
           ]),

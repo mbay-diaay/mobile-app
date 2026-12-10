@@ -96,6 +96,47 @@ class ProducerMeService extends GetxService {
     return Map<String, dynamic>.from(data as Map);
   }
 
+  /// Parcelles liées au producteur (`GET /plots?producerId=`), si l’id est connu.
+  Future<List<Map<String, dynamic>>> plotsForProducer(String producerId) async {
+    if (producerId.trim().isEmpty) return const [];
+    final data = await _client.get('/plots', query: {
+      'producerId': producerId.trim(),
+      'limit': 200,
+      'page': 1,
+    });
+    return _items(data);
+  }
+
+  /// Résout un éventuel `producerId` depuis `/me` ou un résumé déjà chargé.
+  Future<String?> resolveProducerId({Map<String, dynamic>? summary}) async {
+    String? pick(Map? m) {
+      if (m == null) return null;
+      for (final k in [
+        'producerId',
+        'producer_id',
+        'linkedProducerId',
+        'ficheId',
+      ]) {
+        final v = '${m[k] ?? ''}'.trim();
+        if (v.isNotEmpty) return v;
+      }
+      final nested = m['producer'];
+      if (nested is Map) {
+        final id = '${nested['id'] ?? nested['producerId'] ?? ''}'.trim();
+        if (id.isNotEmpty) return id;
+      }
+      return null;
+    }
+
+    final fromSummary = pick(summary);
+    if (fromSummary != null) return fromSummary;
+    try {
+      final me = await _client.get('/me');
+      if (me is Map) return pick(Map<String, dynamic>.from(me));
+    } catch (_) {}
+    return null;
+  }
+
   /// Dossiers du producteur (même contrat `/dossiers`, périmètre serveur).
   Future<List<Map<String, dynamic>>> dossiers() async {
     final data = await _client.get('/dossiers', query: {'page': 1, 'limit': 50});

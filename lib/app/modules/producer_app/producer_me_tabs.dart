@@ -12,6 +12,7 @@ import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/layout.dart';
+import 'producer_form_fields.dart';
 
 /// Valeurs exactes `OwnExpenseDto.category` (OpenAPI) — labels UI séparés.
 const _expenseCategories = <(String, String)>[
@@ -134,7 +135,7 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
                 _heroMetrics(summary ?? const {}, stats),
                 const SizedBox(height: 14),
                 Row(children: [
-                  Text('Cultures en cours',
+                  Text('Mes cultures',
                       style: jakarta(16, weight: FontWeight.w800)),
                   const Spacer(),
                   Pressable(
@@ -148,11 +149,12 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
                 ..._cropFrame(),
                 const SizedBox(height: 10),
                 SwipeCta.dark(
-                  label: 'Glissez pour voir les cultures en cours',
+                  label: 'Glissez pour ouvrir Mes cultures',
                   onConfirm: () async => Get.toNamed(Routes.producerCrops),
                 ),
                 const SizedBox(height: 14),
-                Text('Suivi', style: jakarta(16, weight: FontWeight.w800)),
+                Text('Mon argent',
+                    style: jakarta(16, weight: FontWeight.w800)),
                 const SizedBox(height: 8),
                 _kpiGrid(summary ?? const {}),
                 const SizedBox(height: 14),
@@ -188,7 +190,7 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
                   Expanded(
                     child: _ActionTile(
                       icon: Symbols.payments_rounded,
-                      title: 'Charges',
+                      title: 'Dépenses',
                       onTap: () => Get.to(() => const ProducerExpensesPage()),
                     ),
                   ),
@@ -266,8 +268,8 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
             title: 'Chiffre d’affaires',
             value: _fmtFcfaHome(ca),
             sub: pending > 0
-                ? '+ ${_fmtFcfaHome(pending)} en attente'
-                : 'Ventes validées · détail',
+                ? '+ ${_fmtFcfaHome(pending)} encore en attente'
+                : 'Ventes déjà validées',
             lime: true,
             onTap: () => Get.toNamed(Routes.producerFinances),
           ),
@@ -280,7 +282,7 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
             value: area == null
                 ? '—'
                 : '${area.toStringAsFixed(2).replaceAll('.', ',')} ha',
-            sub: 'Carte / stats',
+            sub: 'Voir la carte GPS',
             lime: false,
             onTap: () => Get.toNamed(Routes.producerPlotsMap),
           ),
@@ -289,7 +291,8 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
       const SizedBox(height: 10),
       _card(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Trame CA', style: jakarta(13, weight: FontWeight.w800)),
+          Text('Comprendre mon argent',
+              style: jakarta(13, weight: FontWeight.w800)),
           const SizedBox(height: 8),
           Row(children: [
             Expanded(
@@ -298,7 +301,7 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
                   children: [
                     Text(_fmtFcfaHome(ca),
                         style: jakarta(15, weight: FontWeight.w800)),
-                    Text('Validé',
+                    Text('Ventes validées',
                         style: jakarta(11, color: AppColors.muted)),
                   ]),
             ),
@@ -308,7 +311,7 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
                   children: [
                     Text(_fmtFcfaHome(pending),
                         style: jakarta(15, weight: FontWeight.w800)),
-                    Text('En attente',
+                    Text('Ventes en attente',
                         style: jakarta(11, color: AppColors.muted)),
                   ]),
             ),
@@ -449,13 +452,13 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
     num n(String k) => (s[k] as num?) ?? 0;
     return Column(children: [
       Row(children: [
-        _kpi('Charges', _fmtFcfaHome(n('expensesTotal'))),
+        _kpi('Dépenses effectuées', _fmtFcfaHome(n('expensesTotal'))),
         const SizedBox(width: 8),
         _kpi('Ventes en attente', _fmtFcfaHome(n('salesPendingTotal'))),
       ]),
       const SizedBox(height: 8),
       Row(children: [
-        _kpi('Reste dû', _fmtFcfaHome(n('creditsDue'))),
+        _kpi('Crédit à rembourser', _fmtFcfaHome(n('creditsDue'))),
         const SizedBox(width: 8),
         _kpi('Ventes validées', _fmtFcfaHome(n('salesValidatedTotal'))),
       ]),
@@ -644,7 +647,7 @@ class _ProducerExpensesPageState extends State<ProducerExpensesPage> {
   final items = <Map<String, dynamic>>[].obs;
   final busy = false.obs;
   final error = RxnString();
-  final crop = TextEditingController(text: 'Oignon');
+  final crop = ''.obs;
   final label = TextEditingController();
   final amount = TextEditingController();
   /// Valeur enum API (`main-d'œuvre`, …), pas le libellé affiché.
@@ -673,7 +676,12 @@ class _ProducerExpensesPageState extends State<ProducerExpensesPage> {
   }
 
   Future<void> _create() async {
+    final cropName = crop.value.trim();
     final amt = int.tryParse(amount.text.replaceAll(' ', '')) ?? 0;
+    if (cropName.isEmpty) {
+      showToast('Choisissez une culture', icon: Symbols.error_rounded);
+      return;
+    }
     if (label.text.trim().isEmpty || amt <= 0) {
       showToast('Libellé et montant requis', icon: Symbols.error_rounded);
       return;
@@ -681,7 +689,7 @@ class _ProducerExpensesPageState extends State<ProducerExpensesPage> {
     busy.value = true;
     try {
       await _svc.createExpense({
-        'crop': crop.text.trim(),
+        'crop': cropName,
         'category': category.value,
         'label': label.text.trim(),
         'amountFcfa': amt,
@@ -690,7 +698,7 @@ class _ProducerExpensesPageState extends State<ProducerExpensesPage> {
       label.clear();
       amount.clear();
       await _load();
-      showToast('Charge enregistrée', icon: Symbols.check_circle_rounded);
+      showToast('Dépense enregistrée', icon: Symbols.check_circle_rounded);
     } on ApiException catch (e) {
       showToast(e.userMessage, icon: Symbols.error_rounded);
     } finally {
@@ -709,7 +717,6 @@ class _ProducerExpensesPageState extends State<ProducerExpensesPage> {
 
   @override
   void dispose() {
-    crop.dispose();
     label.dispose();
     amount.dispose();
     super.dispose();
@@ -721,7 +728,11 @@ class _ProducerExpensesPageState extends State<ProducerExpensesPage> {
       dark: false,
       child: Scaffold(
         appBar: AppBar(
-          title: Text('Mes charges', style: display(20)),
+          leading: IconButton(
+            onPressed: Get.back,
+            icon: const Icon(Symbols.arrow_back_rounded),
+          ),
+          title: Text('Mes dépenses', style: display(20)),
           backgroundColor: AppColors.cream,
           foregroundColor: AppColors.ink,
           elevation: 0,
@@ -739,15 +750,15 @@ class _ProducerExpensesPageState extends State<ProducerExpensesPage> {
                   Text(error.value!, style: jakarta(13, color: AppColors.coral))
                 else if (items.isEmpty)
                   const EmptyState(
-                    title: 'Aucune charge saisie',
+                    title: 'Aucune dépense saisie',
                     subtitle:
-                        'Enregistrez vos dépenses (intrants, main-d’œuvre, transport…) pour suivre votre compte d’exploitation.',
+                        'Enregistrez vos dépenses (intrants, main-d’œuvre, transport…) pour comprendre votre argent.',
                     icon: Symbols.payments_rounded,
                   )
                 else
                   for (final e in items)
                     _line(
-                      title: '${e['label'] ?? e['category'] ?? 'Charge'}',
+                      title: '${e['label'] ?? e['category'] ?? 'Dépense'}',
                       sub:
                           '${e['amountFcfa'] ?? e['amount'] ?? 0} F · ${_expenseCategoryLabel((e['category'] ?? '').toString())} · ${e['crop'] ?? ''}',
                       onCancel: e['id'] != null
@@ -765,15 +776,16 @@ class _ProducerExpensesPageState extends State<ProducerExpensesPage> {
         decoration: BoxDecoration(
             color: Colors.white, borderRadius: BorderRadius.circular(18)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('Nouvelle charge', style: jakarta(15, weight: FontWeight.w800)),
+          Text('Nouvelle dépense', style: jakarta(15, weight: FontWeight.w800)),
           const SizedBox(height: 10),
-          TextField(
-              controller: crop,
-              decoration: _dec('Culture')),
+          Obx(() => ProducerCropPicker(
+                value: crop.value,
+                onChanged: (v) => crop.value = v,
+              )),
           const SizedBox(height: 8),
           Obx(() => DropdownButtonFormField<String>(
                 value: category.value,
-                decoration: _dec('Catégorie'),
+                decoration: producerFieldDecoration('Catégorie'),
                 items: [
                   for (final c in _expenseCategories)
                     DropdownMenuItem(value: c.$1, child: Text(c.$2)),
@@ -783,13 +795,15 @@ class _ProducerExpensesPageState extends State<ProducerExpensesPage> {
                 },
               )),
           const SizedBox(height: 8),
-          TextField(controller: label, decoration: _dec('Libellé')),
+          TextField(
+              controller: label,
+              decoration: producerFieldDecoration('Libellé')),
           const SizedBox(height: 8),
           TextField(
             controller: amount,
             keyboardType: TextInputType.number,
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            decoration: _dec('Montant (FCFA)'),
+            decoration: producerFieldDecoration('Montant (FCFA)'),
           ),
           const SizedBox(height: 12),
           SwipeCta(
@@ -813,7 +827,7 @@ class _ProducerSalesPageState extends State<ProducerSalesPage> {
   final items = <Map<String, dynamic>>[].obs;
   final busy = false.obs;
   final error = RxnString();
-  final crop = TextEditingController(text: 'Oignon');
+  final crop = ''.obs;
   final qty = TextEditingController();
   final pricePerKg = TextEditingController();
 
@@ -840,11 +854,11 @@ class _ProducerSalesPageState extends State<ProducerSalesPage> {
   }
 
   Future<void> _create() async {
-    final cropName = crop.text.trim();
+    final cropName = crop.value.trim();
     final q = double.tryParse(qty.text.replaceAll(',', '.').trim()) ?? 0;
     final price = int.tryParse(pricePerKg.text.replaceAll(' ', '')) ?? 0;
     if (cropName.isEmpty) {
-      showToast('Indiquez la culture', icon: Symbols.error_rounded);
+      showToast('Choisissez une culture', icon: Symbols.error_rounded);
       return;
     }
     if (q < 0.01) {
@@ -887,7 +901,6 @@ class _ProducerSalesPageState extends State<ProducerSalesPage> {
 
   @override
   void dispose() {
-    crop.dispose();
     qty.dispose();
     pricePerKg.dispose();
     super.dispose();
@@ -899,6 +912,10 @@ class _ProducerSalesPageState extends State<ProducerSalesPage> {
       dark: false,
       child: Scaffold(
         appBar: AppBar(
+          leading: IconButton(
+            onPressed: Get.back,
+            icon: const Icon(Symbols.arrow_back_rounded),
+          ),
           title: Text('Mes ventes', style: display(20)),
           backgroundColor: AppColors.cream,
           foregroundColor: AppColors.ink,
@@ -919,14 +936,17 @@ class _ProducerSalesPageState extends State<ProducerSalesPage> {
                         Text('Nouvelle vente',
                             style: jakarta(15, weight: FontWeight.w800)),
                         const SizedBox(height: 8),
-                        TextField(
-                            controller: crop, decoration: _dec('Culture')),
+                        Obx(() => ProducerCropPicker(
+                              value: crop.value,
+                              onChanged: (v) => crop.value = v,
+                            )),
                         const SizedBox(height: 8),
                         TextField(
                             controller: qty,
                             keyboardType: const TextInputType.numberWithOptions(
                                 decimal: true),
-                            decoration: _dec('Quantité (kg)')),
+                            decoration:
+                                producerFieldDecoration('Quantité (kg)')),
                         const SizedBox(height: 8),
                         TextField(
                           controller: pricePerKg,
@@ -934,7 +954,8 @@ class _ProducerSalesPageState extends State<ProducerSalesPage> {
                           inputFormatters: [
                             FilteringTextInputFormatter.digitsOnly
                           ],
-                          decoration: _dec('Prix au kg (FCFA)'),
+                          decoration:
+                              producerFieldDecoration('Prix au kg (FCFA)'),
                         ),
                         const SizedBox(height: 12),
                         SwipeCta(
@@ -1112,11 +1133,3 @@ Widget _line({
       ]),
     );
 
-InputDecoration _dec(String label) => InputDecoration(
-      labelText: label,
-      filled: true,
-      fillColor: AppColors.sage,
-      border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none),
-    );

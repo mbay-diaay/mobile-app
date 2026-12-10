@@ -9,20 +9,22 @@ import '../../core/phone_sn.dart';
 import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
 import '../../services/producer_me_service.dart';
+import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/choice_sheet.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/layout.dart';
+import 'producer_form_fields.dart';
 
 ProducerMeService get _me => Get.isRegistered<ProducerMeService>()
     ? Get.find<ProducerMeService>()
     : Get.put(ProducerMeService(), permanent: true);
 
-String _today() => DateTime.now().toIso8601String().substring(0, 10);
+String _today() => isoDate(DateTime.now());
 
 String _inMonths(int m) {
-  final d = DateTime.now().add(Duration(days: 30 * m));
-  return d.toIso8601String().substring(0, 10);
+  final now = DateTime.now();
+  return isoDate(DateTime(now.year, now.month + m, now.day));
 }
 
 /// Campagnes personnelles + coop (`GET/POST /me/campaigns`).
@@ -112,15 +114,19 @@ class _ProducerCampaignsPageState extends State<ProducerCampaignsPage> {
                         Text('Nouvelle campagne personnelle',
                             style: jakarta(15, weight: FontWeight.w800)),
                         const SizedBox(height: 8),
-                        TextField(controller: name, decoration: _dec('Nom')),
+                        TextField(
+                            controller: name,
+                            decoration: producerFieldDecoration('Nom')),
                         const SizedBox(height: 8),
                         TextField(
                             controller: start,
-                            decoration: _dec('Début (AAAA-MM-JJ)')),
+                            decoration: producerFieldDecoration(
+                                'Début (AAAA-MM-JJ)')),
                         const SizedBox(height: 8),
                         TextField(
                             controller: end,
-                            decoration: _dec('Fin (AAAA-MM-JJ)')),
+                            decoration: producerFieldDecoration(
+                                'Fin (AAAA-MM-JJ)')),
                         const SizedBox(height: 12),
                         SwipeCta(
                           label: 'Glissez pour créer',
@@ -192,9 +198,13 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
   final items = <Map<String, dynamic>>[].obs;
   final error = RxnString();
   final campaign = TextEditingController();
-  final crop = TextEditingController(text: 'Oignon');
-  final area = TextEditingController(text: '1');
-  final expected = TextEditingController(text: '20000');
+  final crop = ''.obs;
+  final area = TextEditingController();
+  final expected = TextEditingController();
+  DateTime sowingDate = DateTime.now();
+
+  DateTime get harvestEstimate =>
+      estimateHarvestDate(sowingDate, crop.value);
 
   @override
   void initState() {
@@ -211,23 +221,35 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
     }
   }
 
+  Future<void> _pickSowing() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: sowingDate,
+      firstDate: DateTime(DateTime.now().year - 1),
+      lastDate: DateTime(DateTime.now().year + 2),
+      helpText: 'Date de semis',
+      cancelText: 'Annuler',
+      confirmText: 'Choisir',
+    );
+    if (picked != null) setState(() => sowingDate = picked);
+  }
+
   Future<void> _create() async {
     final ha = double.tryParse(area.text.replaceAll(',', '.')) ?? 0;
     final kg = int.tryParse(expected.text.replaceAll(' ', '')) ?? 0;
-    if (campaign.text.trim().isEmpty || crop.text.trim().isEmpty || ha <= 0) {
+    final cropName = crop.value.trim();
+    if (campaign.text.trim().isEmpty || cropName.isEmpty || ha <= 0) {
       showToast('Campagne, culture et surface requis',
           icon: Symbols.error_rounded);
       return;
     }
     try {
-      final now = DateTime.now();
-      final sowingMonth =
-          '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}';
+      final sowingMonth = isoMonth(sowingDate);
       await _me.createPlan({
         'campaign': campaign.text.trim(),
         'lines': [
           {
-            'crop': crop.text.trim(),
+            'crop': cropName,
             'areaHa': ha,
             'expectedKg': kg,
             // Contrat API : YYYY-MM (pas un entier de mois).
@@ -235,8 +257,13 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
           }
         ],
       });
+      area.clear();
+      expected.clear();
       await _load();
-      showToast('Plan enregistré', icon: Symbols.check_circle_rounded);
+      showToast(
+        'Plan enregistré · récolte estimée ${formatProducerDate(harvestEstimate)}',
+        icon: Symbols.check_circle_rounded,
+      );
     } on ApiException catch (e) {
       showToast(e.userMessage, icon: Symbols.error_rounded);
     }
@@ -245,7 +272,6 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
   @override
   void dispose() {
     campaign.dispose();
-    crop.dispose();
     area.dispose();
     expected.dispose();
     super.dispose();
@@ -258,7 +284,11 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
       child: Scaffold(
         backgroundColor: AppColors.cream,
         appBar: AppBar(
-          title: Text('Mes plans', style: display(20)),
+          leading: IconButton(
+            onPressed: Get.back,
+            icon: const Icon(Symbols.arrow_back_rounded),
+          ),
+          title: Text('Planifier mes cultures', style: display(20)),
           backgroundColor: AppColors.cream,
           foregroundColor: AppColors.ink,
           elevation: 0,
@@ -272,19 +302,76 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
                       children: [
                         Text('Nouveau plan',
                             style: jakarta(15, weight: FontWeight.w800)),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Choisissez une culture, la date de semis — la récolte estimée se calcule automatiquement.',
+                          style: jakarta(12, color: AppColors.muted, height: 1.35),
+                        ),
+                        const SizedBox(height: 12),
                         TextField(
                             controller: campaign,
-                            decoration: _dec('Campagne (nom)')),
+                            decoration: producerFieldDecoration(
+                                'Campagne (nom)')),
                         const SizedBox(height: 8),
-                        TextField(
-                            controller: crop, decoration: _dec('Culture')),
+                        Obx(() => ProducerCropPicker(
+                              value: crop.value,
+                              onChanged: (v) {
+                                crop.value = v;
+                                setState(() {});
+                              },
+                            )),
+                        const SizedBox(height: 8),
+                        Pressable(
+                          onTap: _pickSowing,
+                          child: InputDecorator(
+                            decoration: producerFieldDecoration(
+                              'Date de semis',
+                              suffixIcon:
+                                  const Icon(Symbols.calendar_month_rounded),
+                            ),
+                            child: Text(
+                              formatProducerDate(sowingDate),
+                              style: jakarta(15, weight: FontWeight.w700),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppColors.sage,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Row(children: [
+                            const Icon(Symbols.agriculture_rounded,
+                                color: AppColors.forest, size: 22),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('Récolte estimée',
+                                      style: jakarta(11,
+                                          color: AppColors.muted)),
+                                  Text(
+                                    crop.value.trim().isEmpty
+                                        ? 'Choisissez d’abord une culture'
+                                        : '${formatProducerDate(harvestEstimate)} · +${harvestMonthsForCrop(crop.value)} mois',
+                                    style: jakarta(14,
+                                        weight: FontWeight.w800),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ]),
+                        ),
                         const SizedBox(height: 8),
                         TextField(
                           controller: area,
                           keyboardType: const TextInputType.numberWithOptions(
                               decimal: true),
-                          decoration: _dec('Surface (ha)'),
+                          decoration:
+                              producerFieldDecoration('Surface (ha)'),
                         ),
                         const SizedBox(height: 8),
                         TextField(
@@ -293,7 +380,8 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
                           inputFormatters: [
                             FilteringTextInputFormatter.digitsOnly
                           ],
-                          decoration: _dec('Production prévue (kg)'),
+                          decoration: producerFieldDecoration(
+                              'Production prévue (kg)'),
                         ),
                         const SizedBox(height: 12),
                         SwipeCta(
@@ -304,21 +392,60 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
                       ]),
                 ),
                 const SizedBox(height: 16),
+                Text('Plans enregistrés',
+                    style: jakarta(15, weight: FontWeight.w800)),
+                const SizedBox(height: 8),
                 if (error.value != null)
                   Text(error.value!, style: jakarta(13, color: AppColors.coral))
                 else if (items.isEmpty)
-                  Text('Aucun plan.', style: jakarta(13, color: AppColors.muted))
+                  const EmptyState(
+                    title: 'Aucun plan',
+                    subtitle:
+                        'Planifiez une culture ci-dessus pour la retrouver ici avec sa période de semis.',
+                    icon: Symbols.agriculture_rounded,
+                  )
                 else
-                  for (final e in items)
-                    _card(
-                      child: Text(
-                        '${e['campaign'] ?? e['campaignName'] ?? '?'} · ${e['status'] ?? ''} · ${e['id'] ?? ''}',
-                        style: jakarta(13, weight: FontWeight.w700),
-                      ),
-                    ),
+                  for (final e in items) _planCard(e),
               ],
             )),
       ),
+    );
+  }
+
+  Widget _planCard(Map<String, dynamic> e) {
+    final campaignName =
+        '${e['campaign'] ?? e['campaignName'] ?? 'Campagne'}'.trim();
+    final status = '${e['status'] ?? ''}'.trim();
+    final lines = e['lines'];
+    final crops = <String>[];
+    if (lines is List) {
+      for (final line in lines) {
+        if (line is! Map) continue;
+        final c = '${line['crop'] ?? line['culture'] ?? ''}'.trim();
+        final sow = '${line['sowingMonth'] ?? ''}'.trim();
+        if (c.isEmpty) continue;
+        crops.add(sow.isEmpty ? c : '$c · semis $sow');
+      }
+    }
+    if (crops.isEmpty) {
+      final c = '${e['crop'] ?? e['culture'] ?? ''}'.trim();
+      if (c.isNotEmpty) crops.add(c);
+    }
+    return _card(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(
+          [campaignName, if (status.isNotEmpty) status].join(' · '),
+          style: jakarta(14, weight: FontWeight.w800),
+        ),
+        if (crops.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          for (final line in crops)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Text(line, style: jakarta(12.5, color: AppColors.muted)),
+            ),
+        ],
+      ]),
     );
   }
 }
@@ -348,9 +475,11 @@ class _ProducerStatsPageState extends State<ProducerStatsPage> {
       error = null;
     });
     try {
-      stats = await _me.stats();
+      stats = await _me.stats().timeout(const Duration(seconds: 12));
     } on ApiException catch (e) {
       error = e.userMessage;
+    } catch (_) {
+      error = 'Impossible de charger les statistiques.';
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -360,23 +489,50 @@ class _ProducerStatsPageState extends State<ProducerStatsPage> {
   Widget build(BuildContext context) {
     final coop = _scopeMap(stats, 'cooperative');
     final perso = _scopeMap(stats, 'personnelle');
+    final persoAlt = _scopeMap(stats, 'personal');
+    final persoMerged = perso.isNotEmpty ? perso : persoAlt;
+    final cropRows = [
+      ..._cropRows(coop, scopeLabel: 'Coopérative'),
+      ..._cropRows(persoMerged, scopeLabel: 'Personnel'),
+    ];
     return StatusBarStyle(
       dark: false,
       child: Scaffold(
         backgroundColor: AppColors.cream,
         appBar: AppBar(
+          leading: IconButton(
+            onPressed: Get.back,
+            icon: const Icon(Symbols.arrow_back_rounded),
+          ),
           title: Text('Mes statistiques', style: display(20)),
           backgroundColor: AppColors.cream,
           foregroundColor: AppColors.ink,
           elevation: 0,
           actions: [
             IconButton(
-                onPressed: _load, icon: const Icon(Symbols.refresh_rounded))
+                onPressed: loading ? null : _load,
+                icon: const Icon(Symbols.refresh_rounded))
           ],
         ),
         body: loading
-            ? const Center(
-                child: CircularProgressIndicator(color: AppColors.forest))
+            ? Column(
+                children: [
+                  const Expanded(
+                    child: Center(
+                      child:
+                          CircularProgressIndicator(color: AppColors.forest),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
+                    child: Text(
+                      'Chargement… Vous pouvez revenir en arrière.',
+                      textAlign: TextAlign.center,
+                      style: jakarta(12.5, color: AppColors.muted),
+                    ),
+                  ),
+                ],
+              )
             : ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
@@ -384,8 +540,8 @@ class _ProducerStatsPageState extends State<ProducerStatsPage> {
                     Text(error!, style: jakarta(13, color: AppColors.coral))
                   else ...[
                     Text(
-                      'Hectares et production prévue — campagnes coop et personnelles séparées.',
-                      style: jakarta(12, color: AppColors.muted),
+                      'Vue claire de vos hectares et de la production — coopérative et personnel séparés.',
+                      style: jakarta(13, color: AppColors.muted, height: 1.35),
                     ),
                     const SizedBox(height: 14),
                     _StatsScopeCard(
@@ -398,22 +554,70 @@ class _ProducerStatsPageState extends State<ProducerStatsPage> {
                       title: 'Campagnes personnelles',
                       accent: AppColors.lime,
                       darkText: true,
-                      data: perso,
+                      data: persoMerged,
                     ),
-                    if (_cropLines(perso).isNotEmpty ||
-                        _cropLines(coop).isNotEmpty) ...[
-                      const SizedBox(height: 16),
-                      Text('Par culture',
-                          style: jakarta(15, weight: FontWeight.w800)),
+                    if (cropRows.isNotEmpty) ...[
+                      const SizedBox(height: 18),
+                      Text('Détail par culture',
+                          style: jakarta(16, weight: FontWeight.w800)),
                       const SizedBox(height: 8),
-                      for (final line in [
-                        ..._cropLines(coop, prefix: 'Coop'),
-                        ..._cropLines(perso, prefix: 'Perso'),
-                      ])
-                        _card(
-                          child: Text(line,
-                              style: jakarta(13, weight: FontWeight.w600)),
+                      for (final row in cropRows)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: _card(
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  width: 40,
+                                  height: 40,
+                                  decoration: BoxDecoration(
+                                    color: AppColors.sage,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: const Icon(Symbols.eco_rounded,
+                                      color: AppColors.forest, size: 20),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(row.crop,
+                                          style: jakarta(14,
+                                              weight: FontWeight.w800)),
+                                      const SizedBox(height: 2),
+                                      Text(row.scope,
+                                          style: jakarta(11,
+                                              color: AppColors.muted)),
+                                      const SizedBox(height: 8),
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 6,
+                                        children: [
+                                          if (row.ha != null)
+                                            _statChip('${row.ha} ha'),
+                                          if (row.kg != null)
+                                            _statChip('${row.kg} kg prévus'),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
+                    ] else ...[
+                      const SizedBox(height: 16),
+                      const EmptyState(
+                        title: 'Pas encore de détail par culture',
+                        subtitle:
+                            'Dès que des plans ou surfaces sont renseignés, le détail apparaîtra ici.',
+                        icon: Symbols.bar_chart_rounded,
+                      ),
                     ],
                   ],
                 ],
@@ -428,25 +632,50 @@ class _ProducerStatsPageState extends State<ProducerStatsPage> {
     return const {};
   }
 
-  List<String> _cropLines(Map<String, dynamic> scope, {String? prefix}) {
-    final byCrop = scope['byCrop'];
+  List<_CropStatRow> _cropRows(
+    Map<String, dynamic> data, {
+    required String scopeLabel,
+  }) {
+    final byCrop = data['byCrop'];
     if (byCrop is! List || byCrop.isEmpty) return const [];
-    final out = <String>[];
-    for (final e in byCrop.take(8)) {
+    final out = <_CropStatRow>[];
+    for (final e in byCrop.take(12)) {
       if (e is! Map) continue;
-      final crop = '${e['crop'] ?? e['name'] ?? '?'}';
+      final crop = '${e['crop'] ?? e['name'] ?? ''}'.trim();
+      if (crop.isEmpty) continue;
       final ha = e['areaHa'] ?? e['ha'];
       final kg = e['expectedKg'] ?? e['kg'];
-      final bits = <String>[
-        if (prefix != null) prefix,
-        crop,
-        if (ha != null) '${_fmtNum(ha)} ha',
-        if (kg != null) '${_fmtNum(kg)} kg',
-      ];
-      out.add(bits.join(' · '));
+      out.add(_CropStatRow(
+        crop: crop,
+        scope: scopeLabel,
+        ha: ha == null ? null : _fmtNum(ha),
+        kg: kg == null ? null : _fmtNum(kg),
+      ));
     }
     return out;
   }
+
+  Widget _statChip(String text) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: AppColors.sage,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Text(text, style: jakarta(11.5, weight: FontWeight.w700)),
+      );
+}
+
+class _CropStatRow {
+  const _CropStatRow({
+    required this.crop,
+    required this.scope,
+    this.ha,
+    this.kg,
+  });
+  final String crop;
+  final String scope;
+  final String? ha;
+  final String? kg;
 }
 
 class _StatsScopeCard extends StatelessWidget {
@@ -495,7 +724,7 @@ class _StatsScopeCard extends StatelessWidget {
             ink,
             muted,
             yieldKgHa == null ? '—' : _fmtNum(yieldKgHa),
-            'Rendement',
+            'Rendement kg/ha',
           ),
         ]),
         const SizedBox(height: 10),
@@ -509,8 +738,10 @@ class _StatsScopeCard extends StatelessWidget {
 
   Widget _kpi(Color ink, Color muted, String value, String label) => Expanded(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(value, style: jakarta(20, weight: FontWeight.w800, color: ink)),
-          Text(label, style: jakarta(11, color: muted)),
+          Text(value,
+              style: jakarta(22, weight: FontWeight.w800, color: ink)),
+          const SizedBox(height: 2),
+          Text(label, style: jakarta(11.5, color: muted)),
         ]),
       );
 }
@@ -519,7 +750,7 @@ String _fmtNum(dynamic v) {
   if (v == null) return '0';
   if (v is num) {
     if (v == v.roundToDouble()) return '${v.round()}';
-    return v.toStringAsFixed(1);
+    return v.toStringAsFixed(1).replaceAll('.', ',');
   }
   return '$v';
 }

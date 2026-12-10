@@ -141,10 +141,10 @@ class ProducerHomeView extends GetView<ProducerHomeController> {
                         ? _PlotsTab(bottom: bottom)
                         : _ApiMeShortcutTab(
                             bottom: bottom,
-                            title: 'Parcelles & crédits',
+                            title: 'Parcelles',
                             subtitle:
-                                'Carte GPS si l’API fournit des coords ; crédits via /me/credits.',
-                            actionLabel: 'Carte des parcelles',
+                                'Carte GPS de vos parcelles (si un relevé est lié).',
+                            actionLabel: 'Ouvrir la carte GPS',
                             onAction: () =>
                                 Get.toNamed(Routes.producerPlotsMap),
                           ),
@@ -154,22 +154,14 @@ class ProducerHomeView extends GetView<ProducerHomeController> {
                             bottom: bottom,
                             title: 'Ventes',
                             subtitle:
-                                'Saisie et suivi (à valider / validée / refusée) via /me/sales.',
+                                'Déclarez une vente : culture, quantité, prix — validation coopérative.',
                             actionLabel: 'Ouvrir mes ventes',
                             onAction: () =>
                                 Get.to(() => const ProducerSalesPage()),
                           ),
-                    3 => c.isSeed
-                        ? _AlertsTab(bottom: bottom)
-                        : _ApiMeShortcutTab(
-                            bottom: bottom,
-                            title: 'Charges',
-                            subtitle:
-                                'Enregistrez et annulez vos charges via /me/expenses.',
-                            actionLabel: 'Ouvrir mes charges',
-                            onAction: () =>
-                                Get.to(() => const ProducerExpensesPage()),
-                          ),
+                    // Onglet 3 = Alertes (seed catalogue ou empty API) —
+                    // jamais les charges (raccourci Accueil › Charges).
+                    3 => _AlertsTab(bottom: bottom),
                     _ => _ProfileTab(bottom: bottom),
                   },
                 ),
