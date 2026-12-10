@@ -1054,8 +1054,10 @@ class _TechPerimeterPageState extends State<TechPerimeterPage> {
               Text(error!, style: jakarta(13, color: AppColors.coral)),
             Text('Vue d’ensemble', style: jakarta(16, weight: FontWeight.w800)),
             const SizedBox(height: 8),
-            _box(
-                child: Text('${overview ?? prodStats ?? {}}', style: mono(11))),
+            _box(child: _PerimeterStatsBlock(
+              overview: overview,
+              prodStats: prodStats,
+            )),
             const SizedBox(height: 12),
             Text('Coopératives (${scoops.length})',
                 style: jakarta(16, weight: FontWeight.w800)),
@@ -1102,5 +1104,135 @@ class _TechPerimeterPageState extends State<TechPerimeterPage> {
         ),
       ),
     );
+  }
+}
+
+/// Affiche stats overview / producteurs en libellés, jamais Map.toString().
+class _PerimeterStatsBlock extends StatelessWidget {
+  const _PerimeterStatsBlock({this.overview, this.prodStats});
+
+  final Map<String, dynamic>? overview;
+  final Map<String, dynamic>? prodStats;
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = <(String, String)>[
+      ..._flatRows(overview, prefix: ''),
+      ..._flatRows(prodStats, prefix: overview == null ? '' : 'Producteurs · '),
+    ];
+    if (rows.isEmpty) {
+      return Row(
+        children: [
+          const Icon(Symbols.info_rounded, size: 18, color: AppColors.muted),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text('Aucune statistique disponible pour ce périmètre.',
+                style: jakarta(13, color: AppColors.muted, height: 1.35)),
+          ),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final r in rows.take(16))
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 140,
+                  child: Text(r.$1,
+                      style: jakarta(12,
+                          color: AppColors.muted, weight: FontWeight.w600)),
+                ),
+                Expanded(
+                  child: Text(r.$2,
+                      style: jakarta(13,
+                          weight: FontWeight.w600, color: AppColors.ink)),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  List<(String, String)> _flatRows(Map<String, dynamic>? map,
+      {required String prefix}) {
+    if (map == null || map.isEmpty) return const [];
+    final out = <(String, String)>[];
+    void walk(String path, dynamic value, {int depth = 0}) {
+      if (value == null) return;
+      if (value is Map) {
+        if (depth >= 2 || value.isEmpty) {
+          final parts = <String>[];
+          value.forEach((k, v) {
+            if (v == null) return;
+            if (v is Map || v is List) return;
+            parts.add('${_label('$k')} : ${_fmt(v)}');
+          });
+          if (parts.isNotEmpty) {
+            out.add(('$prefix$path', parts.join(' · ')));
+          }
+          return;
+        }
+        value.forEach((k, v) {
+          final next = path.isEmpty ? _label('$k') : '$path · ${_label('$k')}';
+          walk(next, v, depth: depth + 1);
+        });
+        return;
+      }
+      if (value is List) {
+        out.add(('$prefix$path', '${value.length} élément(s)'));
+        return;
+      }
+      out.add(('$prefix$path', _fmt(value)));
+    }
+
+    map.forEach((k, v) => walk(_label(k), v));
+    return out;
+  }
+
+  String _label(String key) {
+    switch (key) {
+      case 'producers':
+      case 'producersCount':
+      case 'totalProducers':
+        return 'Producteurs';
+      case 'plots':
+      case 'plotsCount':
+      case 'totalPlots':
+        return 'Parcelles';
+      case 'areaHa':
+      case 'totalAreaHa':
+        return 'Hectares';
+      case 'scoops':
+      case 'scoopsCount':
+        return 'Coopératives';
+      case 'campaigns':
+      case 'campaignsCount':
+        return 'Campagnes';
+      case 'active':
+        return 'Actifs';
+      case 'pending':
+        return 'En attente';
+      case 'archived':
+        return 'Archivés';
+      default:
+        if (key.isEmpty) return key;
+        return key[0].toUpperCase() + key.substring(1);
+    }
+  }
+
+  String _fmt(dynamic v) {
+    if (v is bool) return v ? 'Oui' : 'Non';
+    if (v is num) {
+      if (v == v.roundToDouble()) return '${v.round()}';
+      return v.toStringAsFixed(1).replaceAll('.', ',');
+    }
+    final s = '$v'.trim();
+    return s.isEmpty ? '—' : s;
   }
 }
