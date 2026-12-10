@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -8,6 +10,7 @@ import '../../core/app_theme.dart';
 import '../../data/producer_catalog.dart';
 import '../../services/api_client.dart';
 import '../../services/producer_me_service.dart';
+import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
@@ -75,67 +78,107 @@ class ProducerCropDetailPage extends StatefulWidget {
 class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
   late final ProducerCropArgs args;
   ProducerCropDetail? detail;
-  bool loading = true;
+  /// Enrichissement API en cours — le contenu (shell) est déjà visible.
+  bool refreshing = false;
   String? error;
   bool fromApi = false;
   String? sapNote;
   String? phytoNoteApi;
+  Timer? _hardDeadline;
 
   @override
   void initState() {
     super.initState();
     args = ProducerCropArgs.fromArguments(Get.arguments);
-    _load();
+    // Jamais de spinner plein écran : shell immédiat, puis enrichissement.
+    detail = _immediateDetail();
+    unawaited(_load());
   }
 
-  Future<void> _load() async {
-    setState(() {
-      loading = true;
-      error = null;
-    });
+  @override
+  void dispose() {
+    _hardDeadline?.cancel();
+    super.dispose();
+  }
 
-    if (args.seed) {
-      final seed = ProducerCatalog.cropDetailFor(
+  /// Contenu affiché en <1 frame (seed catalogue ou coquille args).
+  ProducerCropDetail _immediateDetail() {
+    final demo = Get.isRegistered<SessionService>() &&
+        Get.find<SessionService>().isDemoSeed;
+    if (args.seed || demo) {
+      return ProducerCatalog.cropDetailFor(
             plotCode: args.plotCode,
             crop: args.crop,
           ) ??
           _fallbackSeed();
-      if (mounted) {
-        setState(() {
-          detail = seed;
-          fromApi = false;
-          loading = false;
-        });
-      }
+    }
+    return _minimalShell();
+  }
+
+  Future<void> _load() async {
+    final demo = Get.isRegistered<SessionService>() &&
+        Get.find<SessionService>().isDemoSeed;
+    if (args.seed || demo) {
+      if (!mounted) return;
+      setState(() {
+        detail = ProducerCatalog.cropDetailFor(
+              plotCode: args.plotCode,
+              crop: args.crop,
+            ) ??
+            _fallbackSeed();
+        fromApi = false;
+        refreshing = false;
+        error = null;
+      });
       return;
     }
 
+    if (!mounted) return;
+    setState(() {
+      refreshing = true;
+      error = null;
+    });
+
+    // Filet de sécurité : si l’API bloque (fromStream sans timeout, etc.),
+    // on coupe le bandeau « actualisation » au plus tard à 8 s.
+    _hardDeadline?.cancel();
+    _hardDeadline = Timer(const Duration(seconds: 8), () {
+      if (!mounted || !refreshing) return;
+      setState(() {
+        refreshing = false;
+        error ??=
+            'Actualisation trop longue. Les infos de base restent affichées.';
+        detail ??= _minimalShell();
+      });
+    });
+
     try {
-      final built = await _buildFromApi()
-          .timeout(const Duration(seconds: 12));
-      if (mounted) {
-        setState(() {
-          detail = built;
-          fromApi = true;
-          loading = false;
-        });
-      }
+      final built = await _buildFromApi().timeout(const Duration(seconds: 6));
+      if (!mounted) return;
+      setState(() {
+        detail = built;
+        fromApi = true;
+        refreshing = false;
+      });
     } on ApiException catch (e) {
-      if (mounted) {
-        setState(() {
-          error = e.userMessage;
-          detail = _minimalShell();
-          loading = false;
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        error = e.userMessage;
+        detail ??= _minimalShell();
+        refreshing = false;
+      });
     } catch (_) {
-      if (mounted) {
-        setState(() {
-          error =
-              'Chargement trop long ou indisponible. Voici ce que l’on sait déjà.';
-          detail = _minimalShell();
-          loading = false;
-        });
+      if (!mounted) return;
+      setState(() {
+        error =
+            'Chargement trop long ou indisponible. Voici ce que l’on sait déjà.';
+        detail ??= _minimalShell();
+        refreshing = false;
+      });
+    } finally {
+      _hardDeadline?.cancel();
+      if (mounted && refreshing) {
+        setState(() => refreshing = false);
       }
     }
   }
@@ -186,17 +229,18 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
         ? Get.find<ProducerMeService>()
         : Get.put(ProducerMeService(), permanent: true);
 
+    const perCall = Duration(seconds: 4);
     List<Map<String, dynamic>> expenses = const [];
     List<Map<String, dynamic>> sales = const [];
     Map<String, dynamic>? stats;
     try {
-      expenses = await svc.expenses();
+      expenses = await svc.expenses().timeout(perCall);
     } catch (_) {}
     try {
-      sales = await svc.sales();
+      sales = await svc.sales().timeout(perCall);
     } catch (_) {}
     try {
-      stats = await svc.stats();
+      stats = await svc.stats().timeout(perCall);
     } catch (_) {}
 
     final cropKey = args.crop.trim().toLowerCase();
@@ -428,15 +472,33 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
                 ]),
               ),
               Expanded(
-                child: loading
-                    ? const Center(
-                        child: CircularProgressIndicator(
-                            color: AppColors.forest))
-                    : FillScroll(
+                child: FillScroll(
                         padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                      if (refreshing) ...[
+                        const SizedBox(height: 8),
+                        item(Row(
+                          children: [
+                            const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: AppColors.forest,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Actualisation des charges et ventes…',
+                                style: jakarta(12, color: AppColors.muted),
+                              ),
+                            ),
+                          ],
+                        )),
+                      ],
                       if (error != null) ...[
                         const SizedBox(height: 10),
                         item(Text(error!,

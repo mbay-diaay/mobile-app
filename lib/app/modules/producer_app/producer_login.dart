@@ -6,7 +6,6 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
-import '../../core/app_theme.dart';
 import '../../core/phone_sn.dart';
 import '../../data/producer_seed.dart';
 import '../../routes/app_routes.dart';
@@ -14,9 +13,13 @@ import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
+import '../../widgets/auth_form.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
 
+/// Connexion producteur — **même trame** que `activation/phone.dart` mode
+/// `LoginMode.password` (header forêt + IconTile + RisingSheet + champs
+/// AuthField + bandeau + SwipeCta sticky + seed).
 class ProducerLoginController extends GetxController {
   final phone = TextEditingController();
   final password = TextEditingController();
@@ -29,6 +32,7 @@ class ProducerLoginController extends GetxController {
   final rev = 0.obs;
 
   final _codeRe = RegExp(r'^\d{5}$');
+  bool _focusDisposed = false;
 
   bool get valid {
     rev.value;
@@ -51,8 +55,20 @@ class ProducerLoginController extends GetxController {
     touch();
   }
 
+  void requestPassFocus() {
+    if (isClosed || _focusDisposed) return;
+    passFocus.requestFocus();
+  }
+
+  void _unfocusAll() {
+    if (isClosed || _focusDisposed) return;
+    phoneFocus.unfocus();
+    passFocus.unfocus();
+  }
+
   Future<void> enterSeed() async {
     if (kReleaseMode) return;
+    _unfocusAll();
     final session = Get.find<SessionService>();
     await session.setAppRole(AppRole.producer);
     await session.saveProducerUser(ProducerSeed.user);
@@ -60,11 +76,14 @@ class ProducerLoginController extends GetxController {
   }
 
   Future<void> submit() async {
-    if (!valid || busy.value) {
+    if (busy.value) return;
+    if (!valid) {
       error.value = 'Téléphone sénégalais et code à 5 chiffres requis.';
+      HapticFeedback.heavyImpact();
       shake.value++;
       return;
     }
+    _unfocusAll();
     busy.value = true;
     error.value = null;
     try {
@@ -125,13 +144,9 @@ class ProducerLoginController extends GetxController {
     }
   }
 
-  void requestPassFocus() {
-    if (isClosed) return;
-    passFocus.requestFocus();
-  }
-
   @override
   void onClose() {
+    _focusDisposed = true;
     try {
       phoneFocus.unfocus();
       passFocus.unfocus();
@@ -154,9 +169,8 @@ class ProducerLoginView extends GetView<ProducerLoginController> {
   @override
   Widget build(BuildContext context) {
     final c = controller;
-    // Même trame que `activation/phone.dart` (header forêt + RisingSheet +
-    // champs bordure forêt / halo lime). CTA juste sous le formulaire —
-    // pas de Spacer sticky qui crée un grand vide sur macOS.
+    // Structure = phone.dart mode Connexion : SafeArea header → RisingSheet →
+    // Column(Expanded FillScroll + SwipeCta sticky + liens).
     return StatusBarStyle(
       dark: true,
       child: Scaffold(
@@ -203,246 +217,107 @@ class ProducerLoginView extends GetView<ProducerLoginController> {
           ),
           Expanded(
             child: RisingSheet(
-              child: Obx(() => FillScroll(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const _FieldLabel('TÉLÉPHONE'),
-                        const SizedBox(height: 10),
-                        Shake(
-                          trigger: c.shake.value,
-                          child: _Field(
-                            controller: c.phone,
-                            focus: c.phoneFocus,
-                            hint: '77 123 45 67',
-                            icon: Symbols.call_rounded,
-                            keyboard: TextInputType.phone,
-                            onChanged: () {},
-                            onText: c.onPhoneChanged,
-                            onSubmitted: c.requestPassFocus,
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        const _FieldLabel('CODE DE CONNEXION'),
-                        const SizedBox(height: 10),
-                        _Field(
-                          controller: c.password,
-                          focus: c.passFocus,
-                          hint: '48291',
-                          icon: Symbols.pin_rounded,
-                          obscure: c.hidden.value,
-                          keyboard: TextInputType.number,
-                          formatters: [
-                            FilteringTextInputFormatter.digitsOnly,
-                            LengthLimitingTextInputFormatter(5),
-                          ],
-                          onChanged: c.touch,
-                          onSubmitted: c.submit,
-                          trailing: GestureDetector(
-                            onTap: c.hidden.toggle,
-                            child: Sym(
-                                c.hidden.value
-                                    ? Symbols.visibility_rounded
-                                    : Symbols.visibility_off_rounded,
-                                size: 22,
-                                color: AppColors.muted),
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        _Banner(
-                          message: c.error.value,
-                          hint: 'auth.prod.hintLogin'.tr,
-                        ),
-                        const SizedBox(height: 20),
-                        FadeSlideIn(
-                          delay: const Duration(milliseconds: 600),
-                          child: SwipeCta(
-                            label: 'Glissez pour vous connecter',
-                            busyLabel: 'Connexion…',
-                            onConfirm:
-                                c.valid && !c.busy.value ? c.submit : null,
-                          ),
-                        ),
-                        if (!kReleaseMode) ...[
-                          const SizedBox(height: 4),
-                          TextButton(
-                            onPressed: c.busy.value ? null : c.enterSeed,
-                            child: Text(
-                              'auth.prod.seed'.tr,
-                              textAlign: TextAlign.center,
-                              style: jakarta(14,
-                                  weight: FontWeight.w800,
-                                  color: AppColors.forest),
+              child: Obx(() {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: FillScroll(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const AuthFieldLabel('TÉLÉPHONE'),
+                            const SizedBox(height: 10),
+                            Shake(
+                              trigger: c.shake.value,
+                              child: AuthField(
+                                controller: c.phone,
+                                focus: c.phoneFocus,
+                                hint: '77 123 45 67',
+                                icon: Symbols.call_rounded,
+                                keyboard: TextInputType.phone,
+                                onChanged: () {},
+                                onText: c.onPhoneChanged,
+                                onSubmitted: c.requestPassFocus,
+                              ),
                             ),
-                          ),
-                        ],
-                      ],
+                            const SizedBox(height: 16),
+                            const AuthFieldLabel('CODE DE CONNEXION'),
+                            const SizedBox(height: 10),
+                            AuthField(
+                              controller: c.password,
+                              focus: c.passFocus,
+                              hint: '48291',
+                              icon: Symbols.pin_rounded,
+                              obscure: c.hidden.value,
+                              keyboard: TextInputType.number,
+                              formatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                                LengthLimitingTextInputFormatter(5),
+                              ],
+                              onChanged: c.touch,
+                              onSubmitted: c.submit,
+                              trailing: GestureDetector(
+                                onTap: c.hidden.toggle,
+                                child: Sym(
+                                    c.hidden.value
+                                        ? Symbols.visibility_rounded
+                                        : Symbols.visibility_off_rounded,
+                                    size: 22,
+                                    color: AppColors.muted),
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            AuthInfoBanner(
+                              message: c.error.value,
+                              hint: 'auth.prod.hintLogin'.tr,
+                              tone: c.error.value == null
+                                  ? AuthBannerTone.info
+                                  : AuthBannerTone.error,
+                            ),
+                            const Spacer(),
+                            const SizedBox(height: 8),
+                          ],
+                        ),
+                      ),
                     ),
-                  )),
+                    // CTA sticky — même placement que phone.dart.
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(0, 8, 0, 4),
+                      child: FadeSlideIn(
+                        delay: const Duration(milliseconds: 600),
+                        child: SwipeCta(
+                          label: 'Glissez pour vous connecter',
+                          busyLabel: 'Connexion…',
+                          onConfirm: c.busy.value ? null : c.submit,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => Get.toNamed(Routes.producerRegister),
+                      child: Text(
+                        'Créer un compte',
+                        style: jakarta(14,
+                            weight: FontWeight.w800, color: AppColors.forest),
+                      ),
+                    ),
+                    if (!kReleaseMode)
+                      TextButton(
+                        onPressed: c.busy.value ? null : c.enterSeed,
+                        child: Text(
+                          'auth.prod.seed'.tr,
+                          textAlign: TextAlign.center,
+                          style: jakarta(14,
+                              weight: FontWeight.w800, color: AppColors.forest),
+                        ),
+                      ),
+                  ],
+                );
+              }),
             ),
           ),
         ]),
       ),
-    );
-  }
-}
-
-class _FieldLabel extends StatelessWidget {
-  const _FieldLabel(this.text);
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Text(text,
-      style: jakarta(11,
-          weight: FontWeight.w700, tracking: .06, color: AppColors.muted));
-}
-
-class _Field extends StatefulWidget {
-  const _Field({
-    required this.controller,
-    required this.focus,
-    required this.hint,
-    required this.icon,
-    required this.onChanged,
-    required this.onSubmitted,
-    this.onText,
-    this.keyboard,
-    this.formatters,
-    this.obscure = false,
-    this.trailing,
-  });
-
-  final TextEditingController controller;
-  final FocusNode focus;
-  final String hint;
-  final IconData icon;
-  final VoidCallback onChanged;
-  final VoidCallback onSubmitted;
-  final ValueChanged<String>? onText;
-  final TextInputType? keyboard;
-  final List<TextInputFormatter>? formatters;
-  final bool obscure;
-  final Widget? trailing;
-
-  @override
-  State<_Field> createState() => _FieldState();
-}
-
-class _FieldState extends State<_Field> {
-  bool _focused = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _focused = widget.focus.hasFocus;
-    widget.focus.addListener(_onFocus);
-  }
-
-  @override
-  void didUpdateWidget(covariant _Field oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.focus != widget.focus) {
-      oldWidget.focus.removeListener(_onFocus);
-      widget.focus.addListener(_onFocus);
-      _focused = widget.focus.hasFocus;
-    }
-  }
-
-  @override
-  void dispose() {
-    try {
-      widget.focus.removeListener(_onFocus);
-    } catch (_) {}
-    super.dispose();
-  }
-
-  void _onFocus() {
-    if (!mounted) return;
-    try {
-      final next = widget.focus.hasFocus;
-      if (next != _focused) setState(() => _focused = next);
-    } catch (_) {}
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedContainer(
-      duration: Motion.medium,
-      height: 60,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.forest, width: 2),
-        boxShadow: _focused
-            ? [
-                BoxShadow(
-                    color: AppColors.lime.withValues(alpha: .7),
-                    spreadRadius: 4)
-              ]
-            : const [],
-      ),
-      child: Row(children: [
-        Sym(widget.icon, size: 22, color: AppColors.forest),
-        const SizedBox(width: 12),
-        Expanded(
-          child: TextField(
-            controller: widget.controller,
-            focusNode: widget.focus,
-            keyboardType: widget.keyboard,
-            inputFormatters: widget.formatters,
-            obscureText: widget.obscure,
-            autocorrect: false,
-            enableSuggestions: false,
-            textInputAction:
-                widget.obscure ? TextInputAction.done : TextInputAction.next,
-            onChanged: (v) {
-              if (widget.onText != null) {
-                widget.onText!(v);
-              } else {
-                widget.onChanged();
-              }
-            },
-            onSubmitted: (_) => widget.onSubmitted(),
-            style: jakarta(16, weight: FontWeight.w700),
-            decoration: InputDecoration(
-              border: InputBorder.none,
-              hintText: widget.hint,
-              hintStyle: jakarta(15, color: AppColors.muted),
-            ),
-          ),
-        ),
-        if (widget.trailing != null) widget.trailing!,
-      ]),
-    );
-  }
-}
-
-class _Banner extends StatelessWidget {
-  const _Banner({required this.message, required this.hint});
-  final String? message;
-  final String hint;
-
-  @override
-  Widget build(BuildContext context) {
-    final bad = message != null;
-    return AnimatedContainer(
-      duration: Motion.medium,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-          color: bad ? AppColors.redSoft : AppColors.sage,
-          borderRadius: BorderRadius.circular(16)),
-      child: Row(children: [
-        Sym(bad ? Symbols.error_rounded : Symbols.info_rounded,
-            size: 20, color: bad ? AppColors.redInk : AppColors.forest),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(message ?? hint,
-              style: jakarta(13,
-                  color: bad ? AppColors.redInk : AppColors.inkSoft,
-                  weight: bad ? FontWeight.w700 : FontWeight.w500)),
-        ),
-      ]),
     );
   }
 }

@@ -13,24 +13,33 @@ import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
 import '../../widgets/animations.dart';
+import '../../widgets/auth_form.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/choice_sheet.dart';
 import '../../widgets/layout.dart';
 
+/// Inscription producteur — même patterns auth que `phone.dart` mode first
+/// (RisingSheet, AuthField, AuthInfoBanner, SwipeCta sticky).
 class ProducerRegisterController extends GetxController {
   final phone = TextEditingController();
   final first = TextEditingController();
   final last = TextEditingController();
   final code = TextEditingController();
   final confirm = TextEditingController();
+
+  final phoneFocus = FocusNode();
+  final firstFocus = FocusNode();
+  final lastFocus = FocusNode();
+  final codeFocus = FocusNode();
+  final confirmFocus = FocusNode();
+
   final hidden = true.obs;
-  /// Masquage indépendant du champ « confirmer le code » (comme tech).
   final confirmHidden = true.obs;
   final busy = false.obs;
   final error = RxnString();
   final errorActionLabel = RxnString();
   VoidCallback? errorAction;
-  final waiting = false.obs;
+  final bannerTone = AuthBannerTone.info.obs;
   final shake = 0.obs;
   final rev = 0.obs;
   final doneMessage = RxnString();
@@ -44,6 +53,7 @@ class ProducerRegisterController extends GetxController {
   final sex = ''.obs;
 
   final _codeRe = RegExp(r'^\d{5}$');
+  bool _focusDisposed = false;
 
   String? get selectedScoopName {
     final id = scoopId.value;
@@ -101,8 +111,8 @@ class ProducerRegisterController extends GetxController {
   bool get valid {
     rev.value;
     return PhoneSn.isValid(phone.text) &&
-        first.text.trim().isNotEmpty &&
-        last.text.trim().isNotEmpty &&
+        first.text.trim().length >= 2 &&
+        last.text.trim().length >= 2 &&
         (sex.value == 'F' || sex.value == 'H') &&
         _codeRe.hasMatch(code.text) &&
         confirm.text == code.text &&
@@ -113,7 +123,7 @@ class ProducerRegisterController extends GetxController {
     error.value = null;
     errorActionLabel.value = null;
     errorAction = null;
-    waiting.value = false;
+    bannerTone.value = AuthBannerTone.info;
   }
 
   void touch() {
@@ -123,11 +133,11 @@ class ProducerRegisterController extends GetxController {
 
   void _fail(String message,
       {bool shakeIt = true,
-      bool isWaiting = false,
+      AuthBannerTone tone = AuthBannerTone.error,
       String? actionLabel,
       VoidCallback? action}) {
     error.value = message;
-    waiting.value = isWaiting;
+    bannerTone.value = tone;
     errorActionLabel.value = actionLabel;
     errorAction = action;
     if (shakeIt) {
@@ -145,6 +155,11 @@ class ProducerRegisterController extends GetxController {
       );
     }
     touch();
+  }
+
+  void _requestFocus(FocusNode node) {
+    if (isClosed || _focusDisposed) return;
+    node.requestFocus();
   }
 
   Future<void> chooseScoop(String? id) async {
@@ -182,7 +197,8 @@ class ProducerRegisterController extends GetxController {
   }
 
   Future<void> submit() async {
-    if (!valid || busy.value) {
+    if (busy.value) return;
+    if (!valid) {
       if (!PhoneSn.isValid(phone.text)) {
         _fail('Numéro sénégalais invalide (ex. 77 123 45 67).');
       } else if (!_codeRe.hasMatch(code.text) || confirm.text != code.text) {
@@ -220,7 +236,7 @@ class ProducerRegisterController extends GetxController {
       _fail(
         e.userMessage,
         shakeIt: !pending,
-        isWaiting: pending,
+        tone: pending ? AuthBannerTone.waiting : AuthBannerTone.error,
         actionLabel: e.isNetwork
             ? 'Réessayer'
             : (pending ? 'Compris' : 'Changer de coop'),
@@ -235,11 +251,35 @@ class ProducerRegisterController extends GetxController {
 
   @override
   void onClose() {
+    _focusDisposed = true;
+    for (final n in [
+      phoneFocus,
+      firstFocus,
+      lastFocus,
+      codeFocus,
+      confirmFocus,
+    ]) {
+      try {
+        n.unfocus();
+      } catch (_) {}
+    }
     phone.dispose();
     first.dispose();
     last.dispose();
     code.dispose();
     confirm.dispose();
+    final nodes = [
+      phoneFocus,
+      firstFocus,
+      lastFocus,
+      codeFocus,
+      confirmFocus,
+    ];
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final n in nodes) {
+        n.dispose();
+      }
+    });
     super.onClose();
   }
 }
@@ -335,9 +375,12 @@ class ProducerRegisterView extends GetView<ProducerRegisterController> {
                           ),
                         ),
                       ),
-                      SwipeCta(
-                        label: 'Glissez pour vous connecter',
-                        onConfirm: () => Get.offNamed(Routes.producerLogin),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(0, 8, 0, 4),
+                        child: SwipeCta(
+                          label: 'Glissez pour vous connecter',
+                          onConfirm: () => Get.offNamed(Routes.producerLogin),
+                        ),
                       ),
                     ],
                   );
@@ -350,45 +393,50 @@ class ProducerRegisterView extends GetView<ProducerRegisterController> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            _label('TÉLÉPHONE *'),
-                            const SizedBox(height: 8),
-                            Shake(
-                              trigger: c.shake.value,
-                              child: _field(
-                                c.phone,
-                                '77 123 45 67',
-                                Symbols.call_rounded,
-                                keyboard: TextInputType.phone,
-                                onChanged: c.onPhoneChanged,
-                              ),
-                            ),
-                            const SizedBox(height: 12),
                             Row(children: [
                               Expanded(
-                                  child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  _label('PRÉNOM *'),
-                                  const SizedBox(height: 8),
-                                  _field(c.first, null, Symbols.badge_rounded,
-                                      onChanged: (_) => c.touch()),
-                                ],
-                              )),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    const AuthFieldLabel('PRÉNOM'),
+                                    const SizedBox(height: 10),
+                                    AuthField(
+                                      controller: c.first,
+                                      focus: c.firstFocus,
+                                      hint: 'Seydou',
+                                      icon: Symbols.badge_rounded,
+                                      onChanged: c.touch,
+                                      onSubmitted: () =>
+                                          c._requestFocus(c.lastFocus),
+                                    ),
+                                  ],
+                                ),
+                              ),
                               const SizedBox(width: 10),
                               Expanded(
-                                  child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  _label('NOM *'),
-                                  const SizedBox(height: 8),
-                                  _field(c.last, null, Symbols.badge_rounded,
-                                      onChanged: (_) => c.touch()),
-                                ],
-                              )),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    const AuthFieldLabel('NOM'),
+                                    const SizedBox(height: 10),
+                                    AuthField(
+                                      controller: c.last,
+                                      focus: c.lastFocus,
+                                      hint: 'Diop',
+                                      icon: Symbols.badge_rounded,
+                                      onChanged: c.touch,
+                                      onSubmitted: () =>
+                                          c._requestFocus(c.phoneFocus),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ]),
-                            const SizedBox(height: 12),
-                            _label('SEXE *'),
-                            const SizedBox(height: 8),
+                            const SizedBox(height: 16),
+                            const AuthFieldLabel('SEXE'),
+                            const SizedBox(height: 10),
                             Row(children: [
                               for (final (label, value) in [
                                 ('Femme', 'F'),
@@ -411,8 +459,7 @@ class ProducerRegisterView extends GetView<ProducerRegisterController> {
                                             : Colors.white,
                                         borderRadius: BorderRadius.circular(16),
                                         border: Border.all(
-                                            color: AppColors.forest,
-                                            width: 1.5),
+                                            color: AppColors.forest, width: 2),
                                       ),
                                       alignment: Alignment.center,
                                       child: Text(label,
@@ -426,14 +473,34 @@ class ProducerRegisterView extends GetView<ProducerRegisterController> {
                                 ),
                               ],
                             ]),
-                            const SizedBox(height: 12),
+                            const SizedBox(height: 16),
+                            const AuthFieldLabel('TÉLÉPHONE'),
+                            const SizedBox(height: 10),
+                            Shake(
+                              trigger: c.shake.value,
+                              child: AuthField(
+                                controller: c.phone,
+                                focus: c.phoneFocus,
+                                hint: '77 123 45 67',
+                                icon: Symbols.call_rounded,
+                                keyboard: TextInputType.phone,
+                                onChanged: () {},
+                                onText: c.onPhoneChanged,
+                                onSubmitted: () =>
+                                    c._requestFocus(c.codeFocus),
+                              ),
+                            ),
+                            const SizedBox(height: 16),
                             if (c.loadingScoops.value)
-                              const Center(
-                                  child: CircularProgressIndicator(
-                                      color: AppColors.forest))
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 12),
+                                child: Center(
+                                    child: CircularProgressIndicator(
+                                        color: AppColors.forest)),
+                              )
                             else
                               ChoiceField(
-                                label: 'COOPÉRATIVE *',
+                                label: 'COOPÉRATIVE',
                                 placeholder: c.scoops.isEmpty
                                     ? 'Aucune coopérative ouverte'
                                     : 'Choisir une coopérative',
@@ -442,7 +509,7 @@ class ProducerRegisterView extends GetView<ProducerRegisterController> {
                                 onTap: c.openScoopSheet,
                               ),
                             if (c.organisations.length > 1) ...[
-                              const SizedBox(height: 12),
+                              const SizedBox(height: 16),
                               ChoiceField(
                                 label: 'GIE (FACULTATIF)',
                                 placeholder: 'Aucun · toucher pour choisir',
@@ -450,11 +517,12 @@ class ProducerRegisterView extends GetView<ProducerRegisterController> {
                                 onTap: c.openOrgSheet,
                               ),
                             ],
-                            const SizedBox(height: 12),
-                            const _FieldLabel('CODE À 5 CHIFFRES *'),
+                            const SizedBox(height: 16),
+                            const AuthFieldLabel('CODE À 5 CHIFFRES'),
                             const SizedBox(height: 10),
-                            _AuthField(
+                            AuthField(
                               controller: c.code,
+                              focus: c.codeFocus,
                               hint: '48291',
                               icon: Symbols.pin_rounded,
                               obscure: c.hidden.value,
@@ -463,7 +531,9 @@ class ProducerRegisterView extends GetView<ProducerRegisterController> {
                                 FilteringTextInputFormatter.digitsOnly,
                                 LengthLimitingTextInputFormatter(5),
                               ],
-                              onChanged: (_) => c.touch(),
+                              onChanged: c.touch,
+                              onSubmitted: () =>
+                                  c._requestFocus(c.confirmFocus),
                               trailing: GestureDetector(
                                 onTap: c.hidden.toggle,
                                 child: Sym(
@@ -474,11 +544,12 @@ class ProducerRegisterView extends GetView<ProducerRegisterController> {
                                     color: AppColors.muted),
                               ),
                             ),
-                            const SizedBox(height: 12),
-                            const _FieldLabel('CONFIRMER LE CODE *'),
+                            const SizedBox(height: 16),
+                            const AuthFieldLabel('CONFIRMER LE CODE'),
                             const SizedBox(height: 10),
-                            _AuthField(
+                            AuthField(
                               controller: c.confirm,
+                              focus: c.confirmFocus,
                               hint: 'Retapez le code',
                               icon: Symbols.lock_rounded,
                               obscure: c.confirmHidden.value,
@@ -487,7 +558,8 @@ class ProducerRegisterView extends GetView<ProducerRegisterController> {
                                 FilteringTextInputFormatter.digitsOnly,
                                 LengthLimitingTextInputFormatter(5),
                               ],
-                              onChanged: (_) => c.touch(),
+                              onChanged: c.touch,
+                              onSubmitted: c.submit,
                               trailing: GestureDetector(
                                 onTap: c.confirmHidden.toggle,
                                 child: Sym(
@@ -499,26 +571,39 @@ class ProducerRegisterView extends GetView<ProducerRegisterController> {
                               ),
                             ),
                             const SizedBox(height: 14),
-                            _Banner(
+                            AuthInfoBanner(
                               message: c.error.value,
                               hint:
                                   'Après inscription, la coopérative valide votre demande avant la première connexion.',
-                              waiting: c.waiting.value,
+                              tone: c.error.value == null
+                                  ? AuthBannerTone.info
+                                  : c.bannerTone.value,
                               actionLabel: c.errorActionLabel.value,
                               onAction: c.errorAction,
                             ),
-                            const SizedBox(height: 20),
-                            FadeSlideIn(
-                              delay: Motion.stagger(3),
-                              child: SwipeCta(
-                                label: 'Glissez pour m’inscrire',
-                                busyLabel: 'Envoi…',
-                                onConfirm:
-                                    c.valid && !c.busy.value ? c.submit : null,
-                              ),
-                            ),
+                            const Spacer(),
+                            const SizedBox(height: 8),
                           ],
                         ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(0, 8, 0, 4),
+                      child: FadeSlideIn(
+                        delay: Motion.stagger(3),
+                        child: SwipeCta(
+                          label: 'Glissez pour m’inscrire',
+                          busyLabel: 'Envoi…',
+                          onConfirm: c.busy.value ? null : c.submit,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => Get.offNamed(Routes.producerLogin),
+                      child: Text(
+                        'Se connecter',
+                        style: jakarta(14,
+                            weight: FontWeight.w800, color: AppColors.forest),
                       ),
                     ),
                   ],
@@ -527,184 +612,6 @@ class ProducerRegisterView extends GetView<ProducerRegisterController> {
             ),
           ),
         ]),
-      ),
-    );
-  }
-
-  Widget _label(String t) => _FieldLabel(t);
-
-  Widget _field(
-    TextEditingController ctl,
-    String? hint,
-    IconData icon, {
-    bool obscure = false,
-    TextInputType? keyboard,
-    List<TextInputFormatter>? formatters,
-    ValueChanged<String>? onChanged,
-    Widget? trailing,
-  }) =>
-      _AuthField(
-        controller: ctl,
-        hint: hint,
-        icon: icon,
-        obscure: obscure,
-        keyboard: keyboard,
-        formatters: formatters,
-        onChanged: onChanged,
-        trailing: trailing,
-      );
-}
-
-class _FieldLabel extends StatelessWidget {
-  const _FieldLabel(this.text);
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Text(text,
-      style: jakarta(11,
-          weight: FontWeight.w700, tracking: .06, color: AppColors.muted));
-}
-
-/// Champ aligné login tech / producteur (bordure forêt + halo focus).
-class _AuthField extends StatefulWidget {
-  const _AuthField({
-    required this.controller,
-    required this.icon,
-    this.hint,
-    this.obscure = false,
-    this.keyboard,
-    this.formatters,
-    this.onChanged,
-    this.trailing,
-  });
-
-  final TextEditingController controller;
-  final IconData icon;
-  final String? hint;
-  final bool obscure;
-  final TextInputType? keyboard;
-  final List<TextInputFormatter>? formatters;
-  final ValueChanged<String>? onChanged;
-  final Widget? trailing;
-
-  @override
-  State<_AuthField> createState() => _AuthFieldState();
-}
-
-class _AuthFieldState extends State<_AuthField> {
-  late final FocusNode _focus = FocusNode();
-  bool _focused = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _focus.addListener(_onFocus);
-  }
-
-  @override
-  void dispose() {
-    _focus.removeListener(_onFocus);
-    _focus.dispose();
-    super.dispose();
-  }
-
-  void _onFocus() {
-    if (!mounted) return;
-    final next = _focus.hasFocus;
-    if (next != _focused) setState(() => _focused = next);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedContainer(
-      duration: Motion.medium,
-      height: 60,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.forest, width: 2),
-        boxShadow: _focused
-            ? [
-                BoxShadow(
-                    color: AppColors.lime.withValues(alpha: .7),
-                    spreadRadius: 4)
-              ]
-            : const [],
-      ),
-      child: Row(children: [
-        Sym(widget.icon, size: 22, color: AppColors.forest),
-        const SizedBox(width: 12),
-        Expanded(
-          child: TextField(
-            controller: widget.controller,
-            focusNode: _focus,
-            obscureText: widget.obscure,
-            keyboardType: widget.keyboard,
-            inputFormatters: widget.formatters,
-            autocorrect: false,
-            enableSuggestions: false,
-            onChanged: widget.onChanged,
-            style: jakarta(16, weight: FontWeight.w700),
-            decoration: InputDecoration(
-              border: InputBorder.none,
-              hintText: widget.hint,
-              hintStyle: jakarta(15, color: AppColors.muted),
-            ),
-          ),
-        ),
-        if (widget.trailing != null) widget.trailing!,
-      ]),
-    );
-  }
-}
-
-class _Banner extends StatelessWidget {
-  const _Banner({
-    required this.message,
-    required this.hint,
-    this.waiting = false,
-    this.actionLabel,
-    this.onAction,
-  });
-  final String? message;
-  final String hint;
-  final bool waiting;
-  final String? actionLabel;
-  final VoidCallback? onAction;
-
-  @override
-  Widget build(BuildContext context) {
-    final has = message != null;
-    final bad = has && !waiting;
-    final bg = bad
-        ? AppColors.redSoft
-        : (waiting ? AppColors.amberSoft : AppColors.sage);
-    final fg = bad
-        ? AppColors.redInk
-        : (waiting ? AppColors.amberInk : AppColors.inkSoft);
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration:
-          BoxDecoration(color: bg, borderRadius: BorderRadius.circular(14)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(message ?? hint,
-              style: jakarta(12,
-                  color: fg, weight: has ? FontWeight.w700 : FontWeight.w500)),
-          if (actionLabel != null && onAction != null) ...[
-            const SizedBox(height: 10),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Pressable(
-                onTap: onAction,
-                child: Text(actionLabel!,
-                    style: jakarta(12, weight: FontWeight.w800, color: fg)),
-              ),
-            ),
-          ],
-        ],
       ),
     );
   }

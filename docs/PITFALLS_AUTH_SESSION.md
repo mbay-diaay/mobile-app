@@ -3,7 +3,7 @@
 **Public** : devs mobile + Clément (store / build).  
 **Contexte** : incidents Q&A déc. 2026 (seed Fatou, Reconnexion, navigation GetX).
 
-Voir aussi : [`QA_LOCAL.md`](./QA_LOCAL.md) · [`AUTHENTIFICATION_TECHNICIEN.md`](./AUTHENTIFICATION_TECHNICIEN.md).
+Voir aussi : [`QA_LOCAL.md`](./QA_LOCAL.md) · [`AUTHENTIFICATION_TECHNICIEN.md`](./AUTHENTIFICATION_TECHNICIEN.md) · [`PITFALLS_UI_AUTH.md`](./PITFALLS_UI_AUTH.md) (alignement UI producteur = technicien).
 
 ---
 
@@ -95,3 +95,4 @@ Réf. : `phone.dart`, `producer_register.dart`, `choice_sheet.dart`.
 - [ ] Pas d’`Obx(() => GetMaterialApp(…))`.
 - [ ] Dropdowns longs → `isExpanded` + ellipsis.
 - [ ] Aucun secret API (e-mail/MDP/OTP prod) dans les docs versionnées ; demander à Produit.
+- [ ] UI auth producteur = patterns `phone.dart` / `auth_form.dart` — voir [`PITFALLS_UI_AUTH.md`](./PITFALLS_UI_AUTH.md).
