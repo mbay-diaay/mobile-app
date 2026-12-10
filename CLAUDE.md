@@ -13,10 +13,10 @@ flutter pub get
 flutter run                 # Android or iOS (portrait only)
 ./tools/check_analyze.sh    # CI : flutter analyze --no-fatal-infos (0 issues avant commit/push)
 dart format lib
-./tools/stop_local.sh       # fin de test : tue flutter run + mbay_diaay (évite la relance auto)
+./tools/stop_local.sh       # OBLIGATOIRE fin de test : tue flutter run + mbay_diaay (sinon relance fantôme)
 ```
 
-Requires Flutter 3.27+ (Dart ≥ 3.6). There is no `test/` directory yet; if tests are added, run one with `flutter test test/<file>_test.dart` (or `--plain-name "<test name>"`). Fonts (Plus Jakarta Sans, JetBrains Mono) are bundled in `assets/fonts/`. Avant commit/push : `./tools/check_analyze.sh` (règle `.cursor/rules/flutter-analyze-before-push.mdc`). Après un test local (ou « éteins ») : toujours arrêter `flutter run` **et** l’app — `.cursor/rules/stop-local-flutter.mdc`.
+Requires Flutter 3.27+ (Dart ≥ 3.6). There is no `test/` directory yet; if tests are added, run one with `flutter test test/<file>_test.dart` (or `--plain-name "<test name>"`). Fonts (Plus Jakarta Sans, JetBrains Mono) are bundled in `assets/fonts/`. Avant commit/push : `./tools/check_analyze.sh` (règle `.cursor/rules/flutter-analyze-before-push.mdc`). Après tout test local / fin de tâche avec `flutter run` / « éteins » : OBLIGATOIRE `./tools/stop_local.sh` + re-vérif ~3 s — fermer la fenêtre ≠ arrêt (Flutter respawn). Règle : `.cursor/rules/stop-local-flutter.mdc`.
 
 ## Architecture
 

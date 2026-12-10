@@ -14,9 +14,9 @@
 | API | `https://api.mbaydiaay.com/v1` |
 | Relancer | `cd /Users/moha/Dev/mbay-diaay-mobile && flutter run -d macos --dart-define=API_URL=https://api.mbaydiaay.com/v1` |
 | Au premier plan | `open build/macos/Build/Products/Debug/mbay_diaay.app` (Dock / Spotlight : **mbay_diaay**) |
-| **Éteindre** | `./tools/stop_local.sh` — tue `flutter run` **et** `mbay_diaay` (fermer la fenêtre seule → Flutter **relance** l’app) |
+| **Éteindre** | `./tools/stop_local.sh` — **OBLIGATOIRE** : tue `flutter run` + `mbay_diaay` + `frontend_server` (fermer la fenêtre seule → Flutter **respawn** l’app) |
 
-> Note : Flutter a pu logger `Failed to foreground app` — l’app tourne quand même ; `open` ci‑dessus la ramène devant. **Après un Q&A**, toujours `./tools/stop_local.sh` (ou dire « éteins » à l’agent).
+> Note : Flutter a pu logger `Failed to foreground app` — l’app tourne quand même ; `open` ci‑dessus la ramène devant. **Après tout Q&A / fin de session** : toujours `./tools/stop_local.sh`, puis re-vérifier ~3 s (`pgrep -lf 'mbay_diaay|flutter run'`). Interdit de laisser `flutter run` en background. Règle agents : `.cursor/rules/stop-local-flutter.mdc`.
 
 **État au 9 déc. 2026** : correctifs seed (plus d’expulsion 401), overflow GIE, et doc sans secrets. Binaire debug macOS à reconstruire après ces changements.
 

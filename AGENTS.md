@@ -15,13 +15,13 @@ flutter pub get                          # Install dependencies
 flutter run                              # Run on Android or iOS (portrait only)
 ./tools/check_analyze.sh                 # Même critère que la CI : flutter analyze --no-fatal-infos (0 issues)
 dart format lib                          # Format code
-./tools/stop_local.sh                    # Éteint mbay_diaay + flutter run (fin de test)
+./tools/stop_local.sh                    # OBLIGATOIRE fin de test : tue flutter run + mbay_diaay (sinon relance fantôme)
 ```
 
 - `flutter run` is portrait-only; all screens are portrait.
 - No `test/` directory exists yet; if tests are added, run with `flutter test test/<file>_test.dart`.
 - **Avant commit/push** : `./tools/check_analyze.sh` doit être vert (infos incluses). Règle : `.cursor/rules/flutter-analyze-before-push.mdc`. Hook optionnel : `git config core.hooksPath tools/git-hooks`.
-- **Fin de test local** : toujours `./tools/stop_local.sh` (ne pas laisser `flutter run` en background — il relance l’app à la fermeture de la fenêtre). Règle agents : `.cursor/rules/stop-local-flutter.mdc`.
+- **Fin de test / fin de tâche avec `flutter run`** : OBLIGATOIRE `./tools/stop_local.sh` + re-vérif ~3 s. Fermer la fenêtre ≠ arrêt (Flutter respawn). Interdit de laisser `flutter run` en background. Règle : `.cursor/rules/stop-local-flutter.mdc`.
 
 ## Architecture
 

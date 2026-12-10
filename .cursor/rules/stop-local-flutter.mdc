@@ -1,26 +1,43 @@
 ---
-description: Toujours éteindre flutter run + mbay_diaay après un test local (pas de relance fantôme)
+description: OBLIGATOIRE — éteindre flutter run + mbay_diaay après tout test (jamais de relance fantôme)
 alwaysApply: true
 ---
 
-# Arrêt des sessions de test locales (macOS / Android)
+# Arrêt des sessions de test locales (macOS / Android) — BUG INTERDIT
 
-**Problème** : un `flutter run` laissé en arrière-plan **relance** `mbay_diaay` quand on ferme seulement la fenêtre de l’app. Ne pas laisser ce process vivant après un test.
+**Bug à ne JAMAIS reproduire** : fermer la fenêtre `mbay_diaay` → l’app **se rouvre seule** parce qu’un `flutter run` agent est encore actif. Flutter **respawn** l’app tant que `flutter run` vit.
 
-## Obligatoire
+## Quand arrêter (OBLIGATOIRE — pas optionnel)
 
-- Quand un test local macOS/Android est **fini**, ou quand l’utilisateur dit d’**éteindre** / **stop** / **kill** :
-  1. Tuer **`flutter run`** (et la chaîne `flutter_tools` / `frontend_server` liée à ce projet).
-  2. Tuer l’**app** (`mbay_diaay` / binaire debug), pas seulement fermer la fenêtre.
-  3. Préférer : `./tools/stop_local.sh` (ou équivalent `pkill` ciblé).
-  4. **Re-vérifier ~3 s après** : aucun `flutter run`, aucun `mbay_diaay` ne doit survivre (`pgrep -lf 'mbay_diaay|flutter run'`).
+Exécuter `./tools/stop_local.sh` **immédiatement** dès que l’un de ces cas arrive :
 
-## Interdit
+1. Session de test locale **terminée** (macOS / Android / iOS).
+2. L’utilisateur **ferme** la fenêtre de l’app, ou dit **éteindre** / **stop** / **kill** / **arrête**.
+3. **Fin de tâche** agent où un `flutter run` a été lancé (même si l’utilisateur n’a rien demandé explicitement).
+4. Passage à une autre tâche / fin de tour avec un `flutter run` encore vivant.
 
-- Laisser un shell background `flutter run` actif « au cas où ».
+## Procédure canonique
+
+```bash
+./tools/stop_local.sh
+# puis ~3 s plus tard :
+pgrep -lf 'mbay_diaay|flutter run'
+# → doit ne rien renvoyer (ou aucun processus lié à ce dépôt)
+```
+
+1. **Toujours** `./tools/stop_local.sh` (pas un simple `pkill` improvisé).
+2. Le script tue : `mbay_diaay`, `flutter run`, `flutter_tools`, `frontend_server` liés à **ce** dépôt.
+3. **Re-vérifier ~3 s après** : aucun `flutter run` / `mbay_diaay` ne doit survivre.
+4. Si quelque chose survit : relancer le script, puis `pkill -9` ciblé, re-vérifier.
+
+## Interdit (hard ban)
+
+- Laisser `flutter run` en **background** « pour plus tard » / « au cas où ».
 - Enchaîner `open …/mbay_diaay.app` + `flutter run` **sans** plan d’arrêt en fin de session.
+- Considérer « fermer la fenêtre » comme un arrêt (ce n’en est **pas** un — Flutter relance).
 - Relancer l’app après que l’utilisateur a demandé de l’éteindre.
+- Terminer un tour agent avec `flutter run` encore vivant dans un terminal.
 
 ## Rappel
 
-Fermer la fenêtre ≠ arrêter Flutter. Seul un kill explicite de la chaîne empêche la relance.
+Fermer la fenêtre ≠ arrêter Flutter. Seul un kill explicite de toute la chaîne (`./tools/stop_local.sh`) empêche la relance. Doc : `docs/QA_LOCAL.md`.
