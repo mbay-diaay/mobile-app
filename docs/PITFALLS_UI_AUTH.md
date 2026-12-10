@@ -14,7 +14,8 @@ Voir aussi : [`PITFALLS_AUTH_SESSION.md`](./PITFALLS_AUTH_SESSION.md) · [`AUTHE
 | Élément | Widget / pattern canonique |
 |---|---|
 | Fond header | `Scaffold(backgroundColor: AppColors.forest)` + `SafeArea` |
-| Retour | `TextButton.icon` + `Symbols.arrow_back_rounded` + `common.back` |
+| Retour | `Row(spaceBetween)` + `TextButton.icon` + `Symbols.arrow_back_rounded` + `common.back` (le Row force la largeur plein écran) |
+| Alignement header | `Column(crossAxisAlignment: CrossAxisAlignment.start)` — IconTile + titre **à gauche**, jamais centrés |
 | Icône titre | `IconTile(..., size: 56, radius: 18, iconSize: 30, fill: true)` lime |
 | Titre | `display(30, color: Colors.white)` |
 | Feuille | `RisingSheet` → `Column` → `Expanded(FillScroll(…))` + **CTA sticky** |
@@ -30,10 +31,11 @@ Référence visuelle Connexion : mode `LoginMode.password` de `phone.dart` (Reto
 
 ## Anti-patterns (ne plus faire)
 
-1. **Inventer un style soft / sticky différent** (CTA dans le scroll « pour éviter le vide macOS », champs Material `TextField` AppBar crème, bordure 1.5, spacing 8/12 custom).
-2. **Désactiver le SwipeCta tant que le formulaire est invalide** (`onConfirm: valid ? submit : null`) — le technicien laisse le CTA actif et valide au swipe (`busy ? null : submit`).
-3. **Dupliquer `_Field` / `_Banner` locaux** avec des écarts (padding, radius, icônes manquantes) au lieu de `auth_form.dart`.
-4. **Oublier le lien miroir** (« Créer un compte » / « Se connecter ») présent sur `phone.dart`.
+1. **Centrer IconTile + titre** — **toujours** `CrossAxisAlignment.start` sur le header, **jamais** `Center` / `CrossAxisAlignment.center` autour de l’icône lime et du titre. Le `Row(mainAxisAlignment: spaceBetween)` du bouton Retour (comme `phone.dart`) est **obligatoire** : sans lui la `Column` header se shrink-wrap et la `Column` du `body` (alignement centre par défaut) **centre** tout le bloc.
+2. **Inventer un style soft / sticky différent** (CTA dans le scroll « pour éviter le vide macOS », champs Material `TextField` AppBar crème, bordure 1.5, spacing 8/12 custom).
+3. **Désactiver le SwipeCta tant que le formulaire est invalide** (`onConfirm: valid ? submit : null`) — le technicien laisse le CTA actif et valide au swipe (`busy ? null : submit`).
+4. **Dupliquer `_Field` / `_Banner` locaux** avec des écarts (padding, radius, icônes manquantes) au lieu de `auth_form.dart`.
+5. **Oublier le lien miroir** (« Créer un compte » / « Se connecter ») présent sur `phone.dart`.
 
 ---
 

@@ -181,38 +181,42 @@ class ProducerLoginView extends GetView<ProducerLoginController> {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  FadeSlideIn(
-                    child: TextButton.icon(
-                      onPressed: Get.back,
-                      style: TextButton.styleFrom(
-                        foregroundColor: AppColors.white(.8),
-                        padding: EdgeInsets.zero,
-                      ),
-                      icon: const Icon(Symbols.arrow_back_rounded, size: 18),
-                      label: Text('common.back'.tr,
-                          style: jakarta(13, weight: FontWeight.w700)),
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    FadeSlideIn(
+                      child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            TextButton.icon(
+                              onPressed: Get.back,
+                              style: TextButton.styleFrom(
+                                foregroundColor: AppColors.white(.8),
+                                padding: EdgeInsets.zero,
+                              ),
+                              icon: const Icon(Symbols.arrow_back_rounded,
+                                  size: 18),
+                              label: Text('common.back'.tr,
+                                  style: jakarta(13, weight: FontWeight.w700)),
+                            ),
+                          ]),
                     ),
-                  ),
-                  const SizedBox(height: 20),
-                  const FadeSlideIn(
-                    delay: Duration(milliseconds: 100),
-                    scale: .4,
-                    curve: Curves.elasticOut,
-                    duration: Duration(milliseconds: 1100),
-                    child: IconTile(Symbols.call_rounded,
-                        size: 56, radius: 18, iconSize: 30, fill: true),
-                  ),
-                  const SizedBox(height: 20),
-                  FadeSlideIn(
-                    delay: const Duration(milliseconds: 180),
-                    child: Text('Connexion',
-                        style: display(30, color: Colors.white)),
-                  ),
-                  const SizedBox(height: 8),
-                ],
-              ),
+                    const SizedBox(height: 20),
+                    const FadeSlideIn(
+                      delay: Duration(milliseconds: 100),
+                      scale: .4,
+                      curve: Curves.elasticOut,
+                      duration: Duration(milliseconds: 1100),
+                      child: IconTile(Symbols.call_rounded,
+                          size: 56, radius: 18, iconSize: 30, fill: true),
+                    ),
+                    const SizedBox(height: 20),
+                    FadeSlideIn(
+                      delay: const Duration(milliseconds: 180),
+                      child: Text('Connexion',
+                          style: display(30, color: Colors.white)),
+                    ),
+                    const SizedBox(height: 8),
+                  ]),
             ),
           ),
           Expanded(
