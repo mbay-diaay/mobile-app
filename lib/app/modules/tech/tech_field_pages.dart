@@ -380,8 +380,7 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
                 else ...[
                   for (final e in upVis)
                     _box(
-                        child: Text(
-                            '${e['kind'] ?? e['step'] ?? 'Opération'} · ${e['producerName'] ?? e['planId'] ?? ''}',
+                        child: Text(_opSummary(e),
                             style: jakarta(13, weight: FontWeight.w600))),
                   if (upMore || upcomingPaging.loadingMore.value)
                     PagedListFooter(
@@ -403,7 +402,7 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '${e['kind'] ?? '?'} · ${e['doneAt'] ?? ''} · ${e['id'] ?? ''}',
+                            _opSummary(e, includeDate: true),
                             style: jakarta(13, weight: FontWeight.w700),
                           ),
                           if (e['id'] != null)
@@ -595,7 +594,7 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
                               TechDossierDetailPage(id: e['id'].toString())),
                       child: _box(
                         child: Text(
-                          '${e['id'] ?? '?'} · ${e['status'] ?? 'brouillon'}',
+                          _dossierSummary(e),
                           style: jakarta(13, weight: FontWeight.w700),
                         ),
                       ),
@@ -759,18 +758,19 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
                       const SizedBox(height: 8),
                       Text('Pièces',
                           style: jakarta(15, weight: FontWeight.w800)),
-                      for (final d in (data!['documents'] as List))
-                        if (d is Map)
+                      for (final raw in (data!['documents'] as List))
+                        if (raw is Map)
                           Row(children: [
                             Expanded(
-                                child: Text('${d['id'] ?? d['name'] ?? 'doc'}',
+                                child: Text(
+                                    _docSummary(Map<String, dynamic>.from(raw)),
                                     style: jakarta(12))),
-                            if (d['id'] != null)
+                            if (raw['id'] != null)
                               TextButton(
                                 onPressed: () async {
                                   try {
                                     await _tech.deleteDossierDocument(
-                                        widget.id, d['id'].toString());
+                                        widget.id, raw['id'].toString());
                                     await _load();
                                   } on ApiException catch (e) {
                                     showToast(e.userMessage,
@@ -920,7 +920,7 @@ class _TechAssistPlanPageState extends State<TechAssistPlanPage> {
   }
 }
 
-/// Lectures agro + alertes.
+/// Lectures agro + alertes — libellés humains, jamais dump key:value / Map.
 class TechAgroBrowsePage extends StatefulWidget {
   const TechAgroBrowsePage({super.key});
 
@@ -929,8 +929,9 @@ class TechAgroBrowsePage extends StatefulWidget {
 }
 
 class _TechAgroBrowsePageState extends State<TechAgroBrowsePage> {
-  final lines = <String>[].obs;
+  final sections = <_AgroSection>[].obs;
   final error = RxnString();
+  final loading = false.obs;
 
   @override
   void initState() {
@@ -940,16 +941,19 @@ class _TechAgroBrowsePageState extends State<TechAgroBrowsePage> {
 
   Future<void> _load() async {
     error.value = null;
-    lines.clear();
+    loading.value = true;
+    sections.clear();
     try {
       Future<void> add(
           String title, Future<List<Map<String, dynamic>>> f) async {
         final list = await f;
-        lines.add('— $title (${list.length}) —');
-        for (final e in list.take(8)) {
-          lines.add(
-              e.entries.take(4).map((x) => '${x.key}:${x.value}').join(' · '));
-        }
+        sections.add(_AgroSection(
+          title: title,
+          total: list.length,
+          rows: [
+            for (final e in list.take(8)) _agroItemSummary(e),
+          ],
+        ));
       }
 
       await add('Alertes', _tech.alerts());
@@ -960,6 +964,8 @@ class _TechAgroBrowsePageState extends State<TechAgroBrowsePage> {
       await add('Production', _tech.agroProduction());
     } on ApiException catch (e) {
       error.value = e.userMessage;
+    } finally {
+      loading.value = false;
     }
   }
 
@@ -979,26 +985,74 @@ class _TechAgroBrowsePageState extends State<TechAgroBrowsePage> {
                 onPressed: _load, icon: const Icon(Symbols.refresh_rounded))
           ],
         ),
-        body: Obx(() => ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                if (error.value != null)
-                  Text(error.value!,
+        body: Obx(() {
+          if (loading.value && sections.isEmpty) {
+            return const Center(
+                child: CircularProgressIndicator(color: AppColors.forest));
+          }
+          return ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              if (error.value != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(error.value!,
                       style: jakarta(13, color: AppColors.coral)),
-                for (final l in lines)
+                ),
+              if (sections.isEmpty && error.value == null)
+                Text('Aucune donnée agro pour ce périmètre.',
+                    style: jakarta(13, color: AppColors.muted)),
+              for (final s in sections) ...[
+                Text('${s.title} (${s.total})',
+                    style: jakarta(16, weight: FontWeight.w800)),
+                const SizedBox(height: 8),
+                if (s.rows.isEmpty)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Text(l,
-                        style: jakarta(12,
-                            weight: l.startsWith('—')
-                                ? FontWeight.w800
-                                : FontWeight.w500)),
-                  ),
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text('Rien à afficher.',
+                        style: jakarta(12, color: AppColors.muted)),
+                  )
+                else
+                  for (final row in s.rows)
+                    _box(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(row.title,
+                              style: jakarta(13, weight: FontWeight.w700)),
+                          if (row.sub != null) ...[
+                            const SizedBox(height: 2),
+                            Text(row.sub!,
+                                style: jakarta(12, color: AppColors.muted)),
+                          ],
+                        ],
+                      ),
+                    ),
+                const SizedBox(height: 8),
               ],
-            )),
+            ],
+          );
+        }),
       ),
     );
   }
+}
+
+class _AgroSection {
+  const _AgroSection({
+    required this.title,
+    required this.total,
+    required this.rows,
+  });
+  final String title;
+  final int total;
+  final List<_AgroRow> rows;
+}
+
+class _AgroRow {
+  const _AgroRow({required this.title, this.sub});
+  final String title;
+  final String? sub;
 }
 
 /// Stats périmètre + scoops/orgs.
@@ -1054,7 +1108,8 @@ class _TechPerimeterPageState extends State<TechPerimeterPage> {
               Text(error!, style: jakarta(13, color: AppColors.coral)),
             Text('Vue d’ensemble', style: jakarta(16, weight: FontWeight.w800)),
             const SizedBox(height: 8),
-            _box(child: _PerimeterStatsBlock(
+            _box(
+                child: _PerimeterStatsBlock(
               overview: overview,
               prodStats: prodStats,
             )),
@@ -1105,6 +1160,90 @@ class _TechPerimeterPageState extends State<TechPerimeterPage> {
       ),
     );
   }
+}
+
+String _scalar(dynamic v) {
+  if (v == null) return '';
+  if (v is Map || v is List) return '';
+  final s = '$v'.trim();
+  if (s.isEmpty || s == 'null') return '';
+  // UUID / ids techniques : ne pas afficher en libellé principal.
+  if (RegExp(r'^[0-9a-fA-F-]{20,}$').hasMatch(s)) return '';
+  return s;
+}
+
+String _firstScalar(Map<String, dynamic> e, List<String> keys) {
+  for (final k in keys) {
+    final s = _scalar(e[k]);
+    if (s.isNotEmpty) return s;
+  }
+  return '';
+}
+
+String _opSummary(Map<String, dynamic> e, {bool includeDate = false}) {
+  final kind = _firstScalar(e, ['kind', 'step', 'type']);
+  final who = _firstScalar(e, ['producerName', 'producer', 'crop', 'name']);
+  final when = includeDate
+      ? _firstScalar(e, ['doneAt', 'dueAt', 'date', 'scheduledAt'])
+      : '';
+  final parts = <String>[
+    if (kind.isNotEmpty) kind else 'Opération',
+    if (who.isNotEmpty) who,
+    if (when.isNotEmpty) when,
+  ];
+  return parts.join(' · ');
+}
+
+String _dossierSummary(Map<String, dynamic> e) {
+  final status = _firstScalar(e, ['status']);
+  final code = _firstScalar(e, ['code', 'reference', 'ref']);
+  final notes = () {
+    final draft = e['draft'];
+    if (draft is Map) {
+      return _scalar(draft['notes']);
+    }
+    return _firstScalar(e, ['notes', 'label', 'title']);
+  }();
+  final statusLabel = status.isEmpty ? 'brouillon' : status;
+  if (code.isNotEmpty) return '$code · $statusLabel';
+  if (notes.isNotEmpty) {
+    final short = notes.length > 48 ? '${notes.substring(0, 48)}…' : notes;
+    return '$short · $statusLabel';
+  }
+  return 'Dossier · $statusLabel';
+}
+
+String _docSummary(Map<String, dynamic> d) {
+  final name =
+      _firstScalar(d, ['name', 'filename', 'fileName', 'label', 'type']);
+  if (name.isNotEmpty) return name;
+  return 'Pièce jointe';
+}
+
+_AgroRow _agroItemSummary(Map<String, dynamic> e) {
+  final title = _firstScalar(e, [
+    'title',
+    'name',
+    'kind',
+    'crop',
+    'product',
+    'type',
+    'code',
+    'label',
+    'message',
+  ]);
+  final subParts = <String>[
+    _firstScalar(e, ['status', 'state', 'severity']),
+    _firstScalar(e,
+        ['producerName', 'producer', 'scoopName', 'campaign', 'campaignName']),
+    _firstScalar(e, ['village', 'locality', 'areaHa', 'ha']),
+    _firstScalar(
+        e, ['startDate', 'endDate', 'date', 'observedAt', 'createdAt']),
+  ].where((s) => s.isNotEmpty).toList();
+  return _AgroRow(
+    title: title.isEmpty ? 'Élément' : title,
+    sub: subParts.isEmpty ? null : subParts.join(' · '),
+  );
 }
 
 /// Affiche stats overview / producteurs en libellés, jamais Map.toString().
