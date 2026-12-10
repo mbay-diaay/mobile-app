@@ -145,8 +145,10 @@ class ProducerHomeView extends GetView<ProducerHomeController> {
                             subtitle:
                                 'Carte GPS de vos parcelles (si un relevé est lié).',
                             actionLabel: 'Ouvrir la carte GPS',
-                            onAction: () =>
-                                Get.toNamed(Routes.producerPlotsMap),
+                            onAction: () => Get.toNamed(
+                                  Routes.producerPlotsMap,
+                                  arguments: {'seed': c.isSeed},
+                                ),
                           ),
                     2 => c.isSeed
                         ? _CalendarTab(bottom: bottom)

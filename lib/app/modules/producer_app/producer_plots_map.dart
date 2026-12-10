@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:get/get.dart';
@@ -15,7 +17,10 @@ import '../../widgets/animations.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/layout.dart';
 
-/// Carte OSM des parcelles du producteur (seed GPS ou coords API si présentes).
+/// Carte OSM des parcelles producteur — même stack que [MapTab] (flutter_map + OSM).
+///
+/// Pas de spinner plein écran bloquant : seed instantané, API en arrière-plan avec
+/// délai global, empty state clair + retour toujours visible.
 class ProducerPlotsMapPage extends StatefulWidget {
   const ProducerPlotsMapPage({super.key});
 
@@ -24,40 +29,78 @@ class ProducerPlotsMapPage extends StatefulWidget {
 }
 
 class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
+  /// Centre Niayes (Mboro) — aligné catalogue seed.
+  static const _defaultCenter = LatLng(15.1482, -16.9614);
+  static const _bootDeadline = Duration(seconds: 10);
+
   final _map = MapController();
+  int _bootGen = 0;
 
   List<ProducerPlotMapPoint> points = const [];
-  bool loading = true;
+  bool loading = false;
   String? error;
   bool seedMode = false;
+  bool ready = false;
   ProducerPlotMapPoint? selected;
 
   @override
   void initState() {
     super.initState();
-    _boot();
+    unawaited(_boot());
+  }
+
+  @override
+  void dispose() {
+    _bootGen++;
+    _map.dispose();
+    super.dispose();
   }
 
   Future<void> _boot() async {
+    final gen = ++_bootGen;
     final args = Get.arguments;
-    if (args is Map && args['seed'] == true) {
-      _applySeed();
-      return;
-    }
+
     if (args is List<ProducerPlotMapPoint>) {
-      setState(() {
-        points = List<ProducerPlotMapPoint>.from(args);
-        loading = false;
-      });
-      WidgetsBinding.instance.addPostFrameCallback((_) => _fitAll());
+      _showPoints(List<ProducerPlotMapPoint>.from(args), seed: false);
       return;
     }
-    // Compte seed / aperçu sans argument explicite → catalogue GPS local.
-    if (_isLocalSeedUser()) {
+
+    final wantSeed = (args is Map && args['seed'] == true) || _isLocalSeedUser();
+    if (wantSeed) {
       _applySeed();
       return;
     }
-    await _loadApi();
+
+    // Compte API : fond OSM immédiat + délai global (plus de spinner infini).
+    setState(() {
+      loading = true;
+      error = null;
+      ready = false;
+      points = const [];
+    });
+    try {
+      await _loadApi(gen).timeout(_bootDeadline);
+    } on TimeoutException {
+      if (!mounted || gen != _bootGen) return;
+      setState(() {
+        loading = false;
+        ready = true;
+        if (points.isEmpty) {
+          error =
+              'Pas encore de GPS — le technicien doit relever vos parcelles.';
+        }
+      });
+    } catch (_) {
+      if (!mounted || gen != _bootGen) return;
+      setState(() {
+        loading = false;
+        ready = true;
+        if (points.isEmpty) {
+          error =
+              'Impossible de charger la carte (délai dépassé ou réseau).';
+        }
+      });
+    }
   }
 
   bool _isLocalSeedUser() {
@@ -73,68 +116,92 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
   }
 
   void _applySeed() {
+    final pts = ProducerCatalog.plotMapPoints;
     setState(() {
       seedMode = true;
-      points = ProducerCatalog.plotMapPoints;
       loading = false;
-      error = points.isEmpty ? 'Les parcelles démo n’ont pas de coordonnées.' : null;
+      ready = true;
+      points = pts;
+      error = pts.isEmpty
+          ? 'Pas encore de GPS — le technicien doit relever vos parcelles.'
+          : null;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) => _fitAll());
   }
 
-  Future<void> _loadApi() async {
+  void _showPoints(List<ProducerPlotMapPoint> pts, {required bool seed}) {
+    setState(() {
+      seedMode = seed;
+      points = pts;
+      loading = false;
+      ready = true;
+      error = pts.isEmpty
+          ? 'Pas encore de GPS — le technicien doit relever vos parcelles.'
+          : null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _fitAll());
+  }
+
+  Future<void> _loadApi(int gen) async {
+    if (!mounted || gen != _bootGen) return;
     setState(() {
       loading = true;
       error = null;
+      seedMode = false;
     });
     try {
       final svc = Get.isRegistered<ProducerMeService>()
           ? Get.find<ProducerMeService>()
           : Get.put(ProducerMeService(), permanent: true);
-      Map<String, dynamic>? summary;
-      Map<String, dynamic>? stats;
+
+      // Appels en parallèle (comme une carte qui ne bloque pas l’UI tech).
+      final summaryFut = svc.summary().then<Map<String, dynamic>?>((v) => v,
+          onError: (_) => null);
+      final statsFut = svc.stats().then<Map<String, dynamic>?>((v) => v,
+          onError: (_) => null);
+
+      final settled = await Future.wait([summaryFut, statsFut]);
+      if (!mounted || gen != _bootGen) return;
+      final summary = settled[0];
+      final stats = settled[1];
+
       List<Map<String, dynamic>> apiPlots = const [];
       try {
-        summary = await svc.summary().timeout(const Duration(seconds: 12));
-      } catch (_) {}
-      try {
-        stats = await svc.stats().timeout(const Duration(seconds: 12));
-      } catch (_) {}
-      try {
-        final producerId = await svc
-            .resolveProducerId(summary: summary)
-            .timeout(const Duration(seconds: 8));
+        final producerId = await svc.resolveProducerId(summary: summary);
         if (producerId != null && producerId.isNotEmpty) {
-          apiPlots = await svc
-              .plotsForProducer(producerId)
-              .timeout(const Duration(seconds: 12));
+          apiPlots = await svc.plotsForProducer(producerId);
         }
       } catch (_) {}
 
+      if (!mounted || gen != _bootGen) return;
       final parsed = _extractPoints(summary, stats, apiPlots);
-      if (!mounted) return;
       setState(() {
         points = parsed;
         loading = false;
+        ready = true;
         if (parsed.isEmpty) {
           error =
-              'Aucune parcelle avec GPS pour l’instant. Dès qu’un relevé est lié à votre fiche, elle apparaîtra ici.';
+              'Pas encore de GPS — le technicien doit relever vos parcelles.';
+        } else {
+          error = null;
         }
       });
       WidgetsBinding.instance.addPostFrameCallback((_) => _fitAll());
     } on ApiException catch (e) {
-      if (!mounted) return;
+      if (!mounted || gen != _bootGen) return;
       setState(() {
         error = e.userMessage;
         loading = false;
+        ready = true;
         points = const [];
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || gen != _bootGen) return;
       setState(() {
         error =
             'Impossible de charger la carte (délai dépassé ou réseau).';
         loading = false;
+        ready = true;
         points = const [];
       });
     }
@@ -158,7 +225,8 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
         final label =
             '${m['crop'] ?? m['culture'] ?? m['label'] ?? m['name'] ?? m['landmark'] ?? code}'
                 .trim();
-        final ha = m['areaHa'] ?? m['ha'] ?? m['surfaceHa'] ?? m['declaredAreaHa'];
+        final ha =
+            _asNum(m['areaHa'] ?? m['ha'] ?? m['surfaceHa'] ?? m['declaredAreaHa']);
         out.add(ProducerPlotMapPoint(
           code: code.isEmpty ? 'Parcelle' : code,
           label: label.isEmpty ? code : label,
@@ -167,7 +235,7 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
           village: m['village']?.toString() ??
               m['locality']?.toString() ??
               m['landmark']?.toString(),
-          ha: ha is num ? ha.toDouble() : null,
+          ha: ha?.toDouble(),
         ));
       }
     }
@@ -193,27 +261,23 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
   }
 
   (double, double)? _coordsOf(Map<String, dynamic> m) {
-    num? lat = m['lat'] as num? ?? m['latitude'] as num?;
-    num? lng = m['lng'] as num? ?? m['longitude'] as num? ?? m['lon'] as num?;
+    num? lat = _asNum(m['lat'] ?? m['latitude']);
+    num? lng = _asNum(m['lng'] ?? m['longitude'] ?? m['lon']);
     final centroid = m['centroid'];
     if ((lat == null || lng == null) && centroid is Map) {
-      lat ??= centroid['lat'] as num? ?? centroid['latitude'] as num?;
-      lng ??= centroid['lng'] as num? ??
-          centroid['longitude'] as num? ??
-          centroid['lon'] as num?;
+      lat ??= _asNum(centroid['lat'] ?? centroid['latitude']);
+      lng ??= _asNum(centroid['lng'] ?? centroid['longitude'] ?? centroid['lon']);
     }
     final geo = m['geometry'] ?? m['center'];
     if ((lat == null || lng == null) && geo is Map) {
-      lat ??= geo['lat'] as num? ?? geo['latitude'] as num?;
-      lng ??= geo['lng'] as num? ??
-          geo['longitude'] as num? ??
-          geo['lon'] as num?;
+      lat ??= _asNum(geo['lat'] ?? geo['latitude']);
+      lng ??= _asNum(geo['lng'] ?? geo['longitude'] ?? geo['lon']);
       final coords = geo['coordinates'];
       // GeoJSON Point : [lng, lat]
       if ((lat == null || lng == null) && coords is List && coords.length >= 2) {
-        final a = coords[0];
-        final b = coords[1];
-        if (a is num && b is num) {
+        final a = _asNum(coords[0]);
+        final b = _asNum(coords[1]);
+        if (a != null && b != null) {
           lng ??= a;
           lat ??= b;
         }
@@ -222,6 +286,14 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
     if (lat == null || lng == null) return null;
     if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
     return (lat.toDouble(), lng.toDouble());
+  }
+
+  /// Accepte num ou string JSON (« 15.14 ») — évite le crash `String is not num?`.
+  num? _asNum(dynamic v) {
+    if (v == null) return null;
+    if (v is num) return v;
+    if (v is String) return num.tryParse(v.trim().replaceAll(',', '.'));
+    return null;
   }
 
   void _fitAll() {
@@ -240,8 +312,16 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
     } catch (_) {}
   }
 
+  LatLng get _center {
+    if (points.isNotEmpty) return LatLng(points.first.lat, points.first.lng);
+    return _defaultCenter;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final showEmpty = ready && points.isEmpty && !loading;
+    final showMap = points.isNotEmpty;
+
     return StatusBarStyle(
       dark: false,
       child: Scaffold(
@@ -258,184 +338,227 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
           actions: [
             if (!seedMode)
               IconButton(
-                onPressed: loading ? null : _loadApi,
+                onPressed: loading ? null : () => unawaited(_boot()),
                 icon: const Icon(Symbols.refresh_rounded),
               ),
           ],
         ),
-        body: loading
-            ? Column(
-                children: [
-                  const Expanded(
-                    child: Center(
-                      child:
-                          CircularProgressIndicator(color: AppColors.forest),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
-                    child: Text(
-                      'Chargement de la carte… Vous pouvez revenir en arrière.',
-                      textAlign: TextAlign.center,
-                      style: jakarta(12.5, color: AppColors.muted),
-                    ),
-                  ),
-                ],
+        body: showEmpty
+            ? EmptyState(
+                icon: Symbols.map_rounded,
+                title: 'Pas encore de GPS',
+                subtitle: error ??
+                    'Le technicien doit relever vos parcelles pour les afficher ici.',
+                actionLabel: 'Retour',
+                onAction: Get.back,
               )
-            : points.isEmpty
-                ? EmptyState(
-                    icon: Symbols.map_rounded,
-                    title: 'Aucune position GPS',
-                    subtitle: error ??
-                        (seedMode
-                            ? 'Les parcelles démo n’ont pas de coordonnées.'
-                            : 'L’API ne fournit pas encore de coordonnées pour vos parcelles.'),
-                    actionLabel: 'Retour',
-                    onAction: Get.back,
-                  )
-                : Stack(children: [
-                    Positioned.fill(
-                      child: FlutterMap(
-                        mapController: _map,
-                        options: MapOptions(
-                          initialCenter: LatLng(
-                              points.first.lat, points.first.lng),
-                          initialZoom: 13,
-                          minZoom: 5,
-                          maxZoom: 19,
-                          interactionOptions: const InteractionOptions(
-                            flags: InteractiveFlag.all &
-                                ~InteractiveFlag.rotate,
-                          ),
-                          onMapReady: _fitAll,
-                        ),
-                        children: [
-                          TileLayer(
-                            urlTemplate:
-                                'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                            userAgentPackageName: 'sn.mbaydiaay.mobile',
-                            maxNativeZoom: 19,
-                          ),
-                          MarkerLayer(markers: [
-                            for (final p in points)
-                              Marker(
-                                point: LatLng(p.lat, p.lng),
-                                width: 44,
-                                height: 44,
-                                child: Pressable(
-                                  onTap: () =>
-                                      setState(() => selected = p),
-                                  child: Container(
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: selected?.code == p.code
-                                          ? AppColors.lime
-                                          : AppColors.forest,
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                          color: Colors.white, width: 2),
-                                      boxShadow: const [
-                                        BoxShadow(
-                                          color: Color(0x33000000),
-                                          blurRadius: 8,
-                                          offset: Offset(0, 3),
-                                        ),
-                                      ],
-                                    ),
-                                    child: Icon(
-                                      Symbols.agriculture_rounded,
-                                      size: 22,
-                                      color: selected?.code == p.code
-                                          ? AppColors.forest
-                                          : AppColors.lime,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ]),
-                        ],
-                      ),
-                    ),
-                    Positioned(
-                      left: 14,
-                      right: 14,
-                      top: 10,
-                      child: FadeSlideIn(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(16),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: Color(0x22000000),
-                                blurRadius: 12,
-                                offset: Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: Text(
-                            seedMode
-                                ? 'Démo · ${points.length} parcelle(s) GPS · OpenStreetMap'
-                                : '${points.length} parcelle(s) avec GPS · OpenStreetMap',
-                            style: jakarta(12, weight: FontWeight.w600),
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (selected != null)
-                      Positioned(
-                        left: 14,
-                        right: 14,
-                        bottom: 24 + MediaQuery.paddingOf(context).bottom,
-                        child: FadeSlideIn(
-                          child: Container(
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              color: AppColors.forest,
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Row(children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.start,
-                                  children: [
-                                    Text(selected!.code,
-                                        style: jakarta(12,
-                                            color: AppColors.lime,
-                                            weight: FontWeight.w700)),
-                                    const SizedBox(height: 2),
-                                    Text(selected!.label,
-                                        style: jakarta(16,
-                                            weight: FontWeight.w800,
-                                            color: Colors.white)),
-                                    Text(
-                                      [
-                                        if (selected!.village != null)
-                                          selected!.village!,
-                                        if (selected!.ha != null)
-                                          '${selected!.ha!.toStringAsFixed(2).replaceAll('.', ',')} ha',
-                                      ].join(' · '),
-                                      style: jakarta(12,
-                                          color: AppColors.white(.7)),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              IconButton(
-                                onPressed: () =>
-                                    setState(() => selected = null),
-                                icon: const Icon(Symbols.close_rounded,
-                                    color: Colors.white),
-                              ),
-                            ]),
-                          ),
-                        ),
-                      ),
-                  ]),
+            : showMap
+                ? _buildMap(context)
+                : _buildBooting(context),
       ),
     );
+  }
+
+  Widget _buildBooting(BuildContext context) {
+    // Pendant le fetch API : fond carte (OSM) + pastille, pas un spinner isolé.
+    return Stack(children: [
+      Positioned.fill(
+        child: FlutterMap(
+          mapController: _map,
+          options: const MapOptions(
+            initialCenter: _defaultCenter,
+            initialZoom: 11,
+            minZoom: 5,
+            maxZoom: 19,
+            interactionOptions: InteractionOptions(
+              flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+            ),
+          ),
+          children: [
+            TileLayer(
+              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+              userAgentPackageName: 'sn.mbaydiaay.mobile',
+              maxNativeZoom: 19,
+            ),
+          ],
+        ),
+      ),
+      Positioned(
+        left: 14,
+        right: 14,
+        top: 10,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x22000000),
+                blurRadius: 12,
+                offset: Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Row(children: [
+            const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.2,
+                color: AppColors.forest,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Chargement des parcelles GPS…',
+                style: jakarta(12.5, weight: FontWeight.w600),
+              ),
+            ),
+            TextButton(
+              onPressed: Get.back,
+              child: Text('Retour',
+                  style: jakarta(12,
+                      weight: FontWeight.w800, color: AppColors.forest)),
+            ),
+          ]),
+        ),
+      ),
+    ]);
+  }
+
+  Widget _buildMap(BuildContext context) {
+    return Stack(children: [
+      Positioned.fill(
+        child: FlutterMap(
+          mapController: _map,
+          options: MapOptions(
+            initialCenter: _center,
+            initialZoom: 13,
+            minZoom: 5,
+            maxZoom: 19,
+            interactionOptions: const InteractionOptions(
+              flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+            ),
+            onMapReady: _fitAll,
+          ),
+          children: [
+            TileLayer(
+              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+              userAgentPackageName: 'sn.mbaydiaay.mobile',
+              maxNativeZoom: 19,
+            ),
+            MarkerLayer(markers: [
+              for (final p in points)
+                Marker(
+                  point: LatLng(p.lat, p.lng),
+                  width: 44,
+                  height: 44,
+                  child: Pressable(
+                    onTap: () => setState(() => selected = p),
+                    child: Container(
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: selected?.code == p.code
+                            ? AppColors.lime
+                            : AppColors.forest,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 2),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x33000000),
+                            blurRadius: 8,
+                            offset: Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                      child: Icon(
+                        Symbols.agriculture_rounded,
+                        size: 22,
+                        color: selected?.code == p.code
+                            ? AppColors.forest
+                            : AppColors.lime,
+                      ),
+                    ),
+                  ),
+                ),
+            ]),
+          ],
+        ),
+      ),
+      Positioned(
+        left: 14,
+        right: 14,
+        top: 10,
+        child: FadeSlideIn(
+          child: Container(
+            padding:
+                const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x22000000),
+                  blurRadius: 12,
+                  offset: Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Text(
+              seedMode
+                  ? 'Démo · ${points.length} parcelle(s) GPS · OpenStreetMap'
+                  : '${points.length} parcelle(s) avec GPS · OpenStreetMap',
+              style: jakarta(12, weight: FontWeight.w600),
+            ),
+          ),
+        ),
+      ),
+      if (selected != null)
+        Positioned(
+          left: 14,
+          right: 14,
+          bottom: 24 + MediaQuery.paddingOf(context).bottom,
+          child: FadeSlideIn(
+            child: Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: AppColors.forest,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Row(children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(selected!.code,
+                          style: jakarta(12,
+                              color: AppColors.lime,
+                              weight: FontWeight.w700)),
+                      const SizedBox(height: 2),
+                      Text(selected!.label,
+                          style: jakarta(16,
+                              weight: FontWeight.w800, color: Colors.white)),
+                      Text(
+                        [
+                          if (selected!.village != null) selected!.village!,
+                          if (selected!.ha != null)
+                            '${selected!.ha!.toStringAsFixed(2).replaceAll('.', ',')} ha',
+                        ].join(' · '),
+                        style: jakarta(12, color: AppColors.white(.7)),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => setState(() => selected = null),
+                  icon: const Icon(Symbols.close_rounded, color: Colors.white),
+                ),
+              ]),
+            ),
+          ),
+        ),
+    ]);
   }
 }
