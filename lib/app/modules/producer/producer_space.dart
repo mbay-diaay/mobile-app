@@ -129,16 +129,14 @@ class ProducerSpaceView extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text('Bienvenue',
-                            style:
-                                jakarta(12, color: AppColors.white(.65))),
+                            style: jakarta(12, color: AppColors.white(.65))),
                         Text('Mamadou Kane',
                             style: jakarta(22,
                                 weight: FontWeight.w800,
                                 color: Colors.white,
                                 tracking: -.02)),
                         Text('Mboro · Membre · SCOOP Démo Niayes',
-                            style:
-                                jakarta(12, color: AppColors.white(.7))),
+                            style: jakarta(12, color: AppColors.white(.7))),
                       ],
                     ),
                   ),
@@ -183,7 +181,8 @@ class ProducerSpaceView extends StatelessWidget {
                   const SizedBox(height: 10),
                   for (final (j, p) in _plots.indexed)
                     Padding(
-                      padding: EdgeInsets.only(bottom: j < _plots.length - 1 ? 8 : 0),
+                      padding: EdgeInsets.only(
+                          bottom: j < _plots.length - 1 ? 8 : 0),
                       child: item(_PlotCard(
                         code: p.code,
                         ha: p.ha,
@@ -207,7 +206,8 @@ class ProducerSpaceView extends StatelessWidget {
                   const SizedBox(height: 10),
                   for (final (j, a) in _alerts.indexed)
                     Padding(
-                      padding: EdgeInsets.only(bottom: j < _alerts.length - 1 ? 8 : 0),
+                      padding: EdgeInsets.only(
+                          bottom: j < _alerts.length - 1 ? 8 : 0),
                       child: item(_AlertCard(
                         icon: a.icon,
                         title: a.title,
@@ -244,7 +244,8 @@ class ProducerSpaceView extends StatelessWidget {
                   item(const _ActionHint(
                     icon: Symbols.checklist_rounded,
                     title: 'Compléter les cultures · PA-0018',
-                    sub: 'Le technicien a relevé la parcelle — déclarez les cultures.',
+                    sub:
+                        'Le technicien a relevé la parcelle — déclarez les cultures.',
                   )),
                   const SizedBox(height: 8),
                   item(const _ActionHint(
@@ -490,7 +491,8 @@ class _Calendar extends StatelessWidget {
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Campagne 2025-2026',
-              style: jakarta(12, weight: FontWeight.w700, color: AppColors.muted)),
+              style:
+                  jakarta(12, weight: FontWeight.w700, color: AppColors.muted)),
           const SizedBox(height: 10),
           Row(children: [
             for (final m in _months)

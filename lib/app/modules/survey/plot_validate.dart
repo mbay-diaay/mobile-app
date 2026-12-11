@@ -93,7 +93,8 @@ class PlotValidateView extends GetView<PlotValidateController> {
                     SquareIconButton(onTap: Get.back),
                     const SizedBox(width: 10),
                     Expanded(
-                        child: Text('Valider la géométrie', style: display(22))),
+                        child:
+                            Text('Valider la géométrie', style: display(22))),
                   ]),
                 ),
                 const SizedBox(height: 14),

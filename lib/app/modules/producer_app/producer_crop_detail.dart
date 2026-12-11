@@ -78,6 +78,7 @@ class ProducerCropDetailPage extends StatefulWidget {
 class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
   late final ProducerCropArgs args;
   ProducerCropDetail? detail;
+
   /// Enrichissement API en cours — le contenu (shell) est déjà visible.
   bool refreshing = false;
   String? error;
@@ -184,9 +185,8 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
   }
 
   ProducerCropDetail _fallbackSeed() {
-    final plot = ProducerCatalog.plots
-        .where((p) => p.code == args.plotCode)
-        .firstOrNull;
+    final plot =
+        ProducerCatalog.plots.where((p) => p.code == args.plotCode).firstOrNull;
     return ProducerCropDetail(
       crop: args.crop.isEmpty ? (plot?.crop ?? 'Culture') : args.crop,
       plotCode: args.plotCode ?? plot?.code ?? '—',
@@ -215,8 +215,7 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
         sowingMonth: args.plan?['sowingMonth'] as num?,
       ),
       phytoStatus: 'inconnu',
-      phytoNote:
-          'Suivi phytosanitaire non fourni par l’API pour l’instant.',
+      phytoNote: 'Suivi phytosanitaire non fourni par l’API pour l’instant.',
       harvestedKg: _num(args.statsCrop?['harvestedKg']),
       expectedKg: _num(args.statsCrop?['expectedKg'] ??
           args.statsCrop?['kg'] ??
@@ -286,16 +285,15 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
         _num(args.plan?['areaHa'] ?? args.plan?['ha']) ??
         _num(byCrop?['areaHa'] ?? byCrop?['ha']) ??
         0;
-    final expected = _num(args.plan?['expectedKg'] ??
-        byCrop?['expectedKg'] ??
-        byCrop?['kg']);
+    final expected = _num(
+        args.plan?['expectedKg'] ?? byCrop?['expectedKg'] ?? byCrop?['kg']);
     final harvested = _num(byCrop?['harvestedKg']);
     // Somme des ventes (kg) si pas de harvestedKg stats.
     final soldKg = salePoints.fold<double>(0, (n, s) => n + s.qtyKg);
     final harvestedEff = harvested ?? (soldKg > 0 ? soldKg : null);
 
-    final sowing = args.plan?['sowingMonth'] as num? ??
-        args.plan?['sowing_month'] as num?;
+    final sowing =
+        args.plan?['sowingMonth'] as num? ?? args.plan?['sowing_month'] as num?;
     final stages = _deriveSapStages(
       status: args.status ??
           args.plan?['status']?.toString() ??
@@ -403,7 +401,9 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
       return 'validée';
     }
     if (v.contains('refus')) return 'refusée';
-    if (v.contains('a_valider') || v.contains('pending') || v.contains('attente')) {
+    if (v.contains('a_valider') ||
+        v.contains('pending') ||
+        v.contains('attente')) {
       return 'a_valider';
     }
     return v.isEmpty ? 'a_valider' : v;
@@ -473,10 +473,10 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
               ),
               Expanded(
                 child: FillScroll(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                       if (refreshing) ...[
                         const SizedBox(height: 8),
                         item(Row(
@@ -502,8 +502,8 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
                       if (error != null) ...[
                         const SizedBox(height: 10),
                         item(Text(error!,
-                            style:
-                                jakarta(12, color: AppColors.coral, height: 1.3))),
+                            style: jakarta(12,
+                                color: AppColors.coral, height: 1.3))),
                       ],
                       if (d != null) ...[
                         const SizedBox(height: 12),
@@ -585,9 +585,9 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
                               child: item(_SaleRow(point: s)),
                             ),
                       ],
-                          ],
-                        ),
-                      ),
+                    ],
+                  ),
+                ),
               ),
             ],
           ),
@@ -753,9 +753,7 @@ class _SapStep extends StatelessWidget {
                     style: jakarta(
                       current ? 15 : 13.5,
                       weight: current ? FontWeight.w800 : FontWeight.w600,
-                      color: current || done
-                          ? AppColors.ink
-                          : AppColors.muted,
+                      color: current || done ? AppColors.ink : AppColors.muted,
                     ),
                   ),
                   if (current)
@@ -805,11 +803,12 @@ class _PhytoCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(meta.$4,
-                    style: jakarta(14,
-                        weight: FontWeight.w800, color: meta.$1)),
+                    style:
+                        jakarta(14, weight: FontWeight.w800, color: meta.$1)),
                 const SizedBox(height: 4),
                 Text(note,
-                    style: jakarta(12, color: meta.$1.withValues(alpha: .85), height: 1.35)),
+                    style: jakarta(12,
+                        color: meta.$1.withValues(alpha: .85), height: 1.35)),
               ],
             ),
           ),
@@ -939,8 +938,7 @@ class _ExpenseRow extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(point.label,
-                  style: jakarta(13.5, weight: FontWeight.w700)),
+              Text(point.label, style: jakarta(13.5, weight: FontWeight.w700)),
               const SizedBox(height: 2),
               Text('${point.when} · ${point.category}',
                   style: jakarta(11, color: AppColors.muted)),
@@ -971,8 +969,7 @@ class _RevenueSummary extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Validé',
-                  style: jakarta(11, color: AppColors.white(.7))),
+              Text('Validé', style: jakarta(11, color: AppColors.white(.7))),
               Text(_fmtFcfa(detail.revenueFcfa),
                   style: jakarta(18,
                       weight: FontWeight.w800, color: Colors.white)),
@@ -1004,7 +1001,11 @@ class _SaleRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final (bg, fg, label) = switch (point.status) {
       'validée' || 'validee' => (AppColors.sage, AppColors.forest, 'Validée'),
-      'refusée' || 'refusee' => (AppColors.redSoft, AppColors.redInk, 'Refusée'),
+      'refusée' || 'refusee' => (
+          AppColors.redSoft,
+          AppColors.redInk,
+          'Refusée'
+        ),
       _ => (AppColors.amberIconBg, AppColors.amberInk, 'À valider'),
     };
     return Container(

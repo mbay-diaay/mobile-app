@@ -55,8 +55,33 @@ class TechnicianApiService extends GetxService {
     return Map<String, dynamic>.from(data as Map? ?? {});
   }
 
-  Future<void> uploadDossierDocument(String id, String filePath) async {
-    await _client.postFile('/dossiers/$id/documents', filePath);
+  /// Dépose une pièce dans le dossier : `POST /dossiers/:id/files`
+  /// (multipart `file` + `kind` = cni, photo ou justificatif).
+  /// `POST /dossiers/:id/documents` attend l'id d'une pièce déjà déposée.
+  Future<void> uploadDossierDocument(String id, String filePath,
+      {String kind = 'cni'}) async {
+    await _client
+        .postFile('/dossiers/$id/files', filePath, fields: {'kind': kind});
+  }
+
+  /// Pièce (CNI, photo, justificatif) sur une fiche existante de mon
+  /// périmètre : `POST /producers/:id/pieces`.
+  Future<void> uploadProducerPiece(String producerId, String filePath,
+      {String kind = 'cni'}) async {
+    await _client.postFile('/producers/$producerId/pieces', filePath,
+        fields: {'kind': kind});
+  }
+
+  /// Pièces d'une fiche (`GET /producers/:id/pieces`).
+  Future<List<Map<String, dynamic>>> producerPieces(String producerId) async {
+    final data = await _client.get('/producers/$producerId/pieces');
+    final list = data is List
+        ? data
+        : (data is Map && data['items'] is List ? data['items'] as List : []);
+    return [
+      for (final e in list)
+        if (e is Map) Map<String, dynamic>.from(e)
+    ];
   }
 
   Future<void> deleteDossierDocument(String id, String documentId) async {
@@ -123,8 +148,10 @@ class TechnicianApiService extends GetxService {
     await _client.putFile('/agronomy/operations/$id/photos', filePath);
   }
 
-  Future<void> deleteOperationPhoto(String id, int slot) async {
-    await _client.request('DELETE', '/agronomy/operations/$id/photos/$slot');
+  /// [slot] = `name` de la photo dans `operation.photos`.
+  Future<void> deleteOperationPhoto(String id, String slot) async {
+    await _client.request('DELETE',
+        '/agronomy/operations/$id/photos/${Uri.encodeComponent(slot)}');
   }
 
   // ── Aide planification ────────────────────────────────────
@@ -202,7 +229,8 @@ class TechnicianApiService extends GetxService {
   }
 
   Future<List<Map<String, dynamic>>> scoops() async {
-    return _items(await _client.get('/scoops', query: {'page': 1, 'limit': 50}));
+    return _items(
+        await _client.get('/scoops', query: {'page': 1, 'limit': 50}));
   }
 
   Future<Map<String, dynamic>> scoop(String id) async {
@@ -222,6 +250,58 @@ class TechnicianApiService extends GetxService {
     final data = await _client.get('/organisations/$id');
     return Map<String, dynamic>.from(data as Map);
   }
+
+  /// `GET /agronomy/upcoming` complet : `items` + compteurs `late`, `due`, `soon`.
+  Future<Map<String, dynamic>> upcomingPage({int limit = 100}) async {
+    final data = await _client
+        .get('/agronomy/upcoming', query: {'page': 1, 'limit': limit});
+    return _map(data);
+  }
+
+  /// `GET /alerts` complet : `items` + `counts`.
+  Future<Map<String, dynamic>> alertsPage({String? type}) async {
+    final data = await _client.get('/alerts', query: {
+      'page': 1,
+      'limit': 100,
+      if (type != null) 'type': type,
+    });
+    return _map(data);
+  }
+
+  /// Plans d'exploitation filtrés (`status`, `producerId`, `campaign`).
+  Future<List<Map<String, dynamic>>> plansWhere({
+    String? status,
+    String? producerId,
+    String? campaign,
+    int limit = 100,
+  }) async {
+    return _items(await _client.get('/agronomy/plans', query: {
+      'page': 1,
+      'limit': limit,
+      if (status != null) 'status': status,
+      if (producerId != null) 'producerId': producerId,
+      if (campaign != null) 'campaign': campaign,
+    }));
+  }
+
+  /// Relevés de prix (historique, annulés inclus) avec total.
+  Future<Map<String, dynamic>> pricesPage(
+      {int page = 1, int limit = 50}) async {
+    return _map(await _client
+        .get('/commercial/prices', query: {'page': page, 'limit': limit}));
+  }
+
+  /// Parcelles du périmètre (`GET /plots`), filtre producteur facultatif.
+  Future<List<Map<String, dynamic>>> plots({String? producerId}) async {
+    return _items(await _client.get('/plots', query: {
+      'page': 1,
+      'limit': 100,
+      if (producerId != null) 'producerId': producerId,
+    }));
+  }
+
+  Map<String, dynamic> _map(dynamic data) =>
+      data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
 
   List<Map<String, dynamic>> _items(dynamic data) {
     if (data is List) {

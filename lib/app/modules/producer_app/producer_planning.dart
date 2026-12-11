@@ -120,13 +120,13 @@ class _ProducerCampaignsPageState extends State<ProducerCampaignsPage> {
                         const SizedBox(height: 8),
                         TextField(
                             controller: start,
-                            decoration: producerFieldDecoration(
-                                'Début (AAAA-MM-JJ)')),
+                            decoration:
+                                producerFieldDecoration('Début (AAAA-MM-JJ)')),
                         const SizedBox(height: 8),
                         TextField(
                             controller: end,
-                            decoration: producerFieldDecoration(
-                                'Fin (AAAA-MM-JJ)')),
+                            decoration:
+                                producerFieldDecoration('Fin (AAAA-MM-JJ)')),
                         const SizedBox(height: 12),
                         SwipeCta(
                           label: 'Glissez pour créer',
@@ -203,8 +203,7 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
   final expected = TextEditingController();
   DateTime sowingDate = DateTime.now();
 
-  DateTime get harvestEstimate =>
-      estimateHarvestDate(sowingDate, crop.value);
+  DateTime get harvestEstimate => estimateHarvestDate(sowingDate, crop.value);
 
   @override
   void initState() {
@@ -305,13 +304,14 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
                         const SizedBox(height: 4),
                         Text(
                           'Choisissez une culture, la date de semis — la récolte estimée se calcule automatiquement.',
-                          style: jakarta(12, color: AppColors.muted, height: 1.35),
+                          style:
+                              jakarta(12, color: AppColors.muted, height: 1.35),
                         ),
                         const SizedBox(height: 12),
                         TextField(
                             controller: campaign,
-                            decoration: producerFieldDecoration(
-                                'Campagne (nom)')),
+                            decoration:
+                                producerFieldDecoration('Campagne (nom)')),
                         const SizedBox(height: 8),
                         Obx(() => ProducerCropPicker(
                               value: crop.value,
@@ -351,14 +351,13 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text('Récolte estimée',
-                                      style: jakarta(11,
-                                          color: AppColors.muted)),
+                                      style:
+                                          jakarta(11, color: AppColors.muted)),
                                   Text(
                                     crop.value.trim().isEmpty
                                         ? 'Choisissez d’abord une culture'
                                         : '${formatProducerDate(harvestEstimate)} · +${harvestMonthsForCrop(crop.value)} mois',
-                                    style: jakarta(14,
-                                        weight: FontWeight.w800),
+                                    style: jakarta(14, weight: FontWeight.w800),
                                   ),
                                 ],
                               ),
@@ -370,8 +369,7 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
                           controller: area,
                           keyboardType: const TextInputType.numberWithOptions(
                               decimal: true),
-                          decoration:
-                              producerFieldDecoration('Surface (ha)'),
+                          decoration: producerFieldDecoration('Surface (ha)'),
                         ),
                         const SizedBox(height: 8),
                         TextField(
@@ -380,8 +378,8 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
                           inputFormatters: [
                             FilteringTextInputFormatter.digitsOnly
                           ],
-                          decoration: producerFieldDecoration(
-                              'Production prévue (kg)'),
+                          decoration:
+                              producerFieldDecoration('Production prévue (kg)'),
                         ),
                         const SizedBox(height: 12),
                         SwipeCta(
@@ -519,8 +517,7 @@ class _ProducerStatsPageState extends State<ProducerStatsPage> {
                 children: [
                   const Expanded(
                     child: Center(
-                      child:
-                          CircularProgressIndicator(color: AppColors.forest),
+                      child: CircularProgressIndicator(color: AppColors.forest),
                     ),
                   ),
                   Padding(
@@ -700,9 +697,8 @@ class _StatsScopeCard extends StatelessWidget {
     final harvested = data['harvestedKg'];
     final yieldKgHa = data['yieldKgHa'];
     final campaigns = data['campaigns'];
-    final plans = data['plans'] is Map
-        ? (data['plans'] as Map)['total']
-        : data['plans'];
+    final plans =
+        data['plans'] is Map ? (data['plans'] as Map)['total'] : data['plans'];
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -738,8 +734,7 @@ class _StatsScopeCard extends StatelessWidget {
 
   Widget _kpi(Color ink, Color muted, String value, String label) => Expanded(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(value,
-              style: jakarta(22, weight: FontWeight.w800, color: ink)),
+          Text(value, style: jakarta(22, weight: FontWeight.w800, color: ink)),
           const SizedBox(height: 2),
           Text(label, style: jakarta(11.5, color: muted)),
         ]),
@@ -821,8 +816,7 @@ class _ProducerDossierPageState extends State<ProducerDossierPage> {
       if (sx == 'F' || sx == 'H') sex.value = sx;
       final a = me['age'];
       if (a is num && a > 0) age.text = '${a.round()}';
-      final knownOrg =
-          '${me['organisationId'] ?? me['orgId'] ?? ''}'.trim();
+      final knownOrg = '${me['organisationId'] ?? me['orgId'] ?? ''}'.trim();
       if (scoopId.isNotEmpty) {
         try {
           orgs.assignAll(
@@ -974,7 +968,8 @@ class _ProducerDossierPageState extends State<ProducerDossierPage> {
                                   for (final v in const ['F', 'H']) ...[
                                     Expanded(
                                       child: ChoiceChip(
-                                        label: Text(v == 'F' ? 'Femme' : 'Homme'),
+                                        label:
+                                            Text(v == 'F' ? 'Femme' : 'Homme'),
                                         selected: sex.value == v,
                                         onSelected: (_) => sex.value = v,
                                         selectedColor: AppColors.lime,
@@ -1018,21 +1013,21 @@ class _ProducerDossierPageState extends State<ProducerDossierPage> {
                             Obx(() => ListTile(
                                   contentPadding: EdgeInsets.zero,
                                   title: Text('Organisation',
-                                      style: jakarta(13,
-                                          weight: FontWeight.w700)),
+                                      style:
+                                          jakarta(13, weight: FontWeight.w700)),
                                   subtitle: Text(
                                     _selectedOrgName ?? 'Choisir…',
                                     style: jakarta(12, color: AppColors.muted),
                                   ),
-                                  trailing: const Icon(
-                                      Symbols.expand_more_rounded),
+                                  trailing:
+                                      const Icon(Symbols.expand_more_rounded),
                                   onTap: _pickOrg,
                                 )),
                             Obx(() => SwitchListTile.adaptive(
                                   contentPadding: EdgeInsets.zero,
                                   title: Text('Créer aussi un membre',
-                                      style: jakarta(13,
-                                          weight: FontWeight.w700)),
+                                      style:
+                                          jakarta(13, weight: FontWeight.w700)),
                                   value: createMember.value,
                                   activeThumbColor: AppColors.forest,
                                   onChanged: (v) => createMember.value = v,
@@ -1100,6 +1095,5 @@ InputDecoration _dec(String label) => InputDecoration(
       filled: true,
       fillColor: AppColors.sage,
       border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none),
+          borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
     );

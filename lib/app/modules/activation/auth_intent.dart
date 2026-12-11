@@ -8,11 +8,12 @@ import '../../core/app_theme.dart';
 import '../../routes/app_routes.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
-import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
+import '../../widgets/photo_hero.dart';
 import 'phone.dart';
 
 /// Nouveau compte vs déjà inscrit — oriente technicien et producteur.
+/// Même langage visuel que le choix du rôle : photo plein écran + grands boutons.
 enum AuthIntent { first, returning }
 
 class AuthIntentController extends GetxController {
@@ -38,9 +39,8 @@ class AuthIntentController extends GetxController {
       Get.toNamed(
         Routes.phone,
         arguments: {
-          'mode': intent == AuthIntent.first
-              ? LoginMode.first
-              : LoginMode.password,
+          'mode':
+              intent == AuthIntent.first ? LoginMode.first : LoginMode.password,
         },
       );
       return;
@@ -54,7 +54,12 @@ class AuthIntentController extends GetxController {
 
   Future<void> backToRole() async {
     await Get.find<SessionService>().clearAppRole();
-    Get.offAllNamed(Routes.roleGate);
+    // Ouvert depuis le choix du rôle : on y revient en glissant vers la droite.
+    if (Get.key.currentState?.canPop() ?? false) {
+      Get.back();
+    } else {
+      Get.offAllNamed(Routes.roleGate);
+    }
   }
 }
 
@@ -67,172 +72,80 @@ class AuthIntentView extends GetView<AuthIntentController> {
     return StatusBarStyle(
       dark: true,
       child: Scaffold(
-        backgroundColor: AppColors.forest,
-        body: Column(children: [
+        backgroundColor: AppColors.forestDeep,
+        body: Stack(fit: StackFit.expand, children: [
+          PhotoBackdrop(photos: [
+            isTech ? HeroPhoto.farmerWalking : HeroPhoto.farmerBasket,
+          ]),
+          const HeroScrim(),
           SafeArea(
-            bottom: false,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
+              padding: const EdgeInsets.fromLTRB(22, 12, 22, 20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   FadeSlideIn(
-                    child: TextButton.icon(
-                      onPressed: controller.backToRole,
-                      style: TextButton.styleFrom(
-                        foregroundColor: AppColors.white(.8),
-                        padding: EdgeInsets.zero,
-                      ),
-                      icon: const Icon(Symbols.arrow_back_rounded, size: 18),
-                      label: Text('common.changeRole'.tr,
-                          style: jakarta(13, weight: FontWeight.w700)),
+                    offset: const Offset(0, -12),
+                    child: HeroGlassButton(
+                      icon: Symbols.arrow_back_rounded,
+                      semanticLabel: 'common.changeRole'.tr,
+                      onTap: controller.backToRole,
+                    ),
+                  ),
+                  const Spacer(),
+                  FadeSlideIn(
+                    delay: Motion.stagger(1),
+                    child: HeroEyebrow('role.eyebrow'.tr),
+                  ),
+                  const SizedBox(height: 14),
+                  // Le rôle choisi, en grand.
+                  FadeSlideIn(
+                    delay: Motion.stagger(2),
+                    child: Text(
+                      isTech ? 'role.tech'.tr : 'role.producer'.tr,
+                      style: display(40, color: Colors.white, height: 1.02),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  FadeSlideIn(
+                    delay: Motion.stagger(3),
+                    child: Text(
+                      isTech ? 'intent.leadTech'.tr : 'intent.leadProd'.tr,
+                      style:
+                          jakarta(15, color: AppColors.white(.78), height: 1.4),
+                    ),
+                  ),
+                  const SizedBox(height: 26),
+                  FadeSlideIn(
+                    delay: Motion.stagger(4),
+                    child: HeroCta(
+                      primary: true,
+                      icon: Symbols.person_add_rounded,
+                      title: 'intent.first'.tr,
+                      hint: isTech
+                          ? 'intent.firstTechSub'.tr
+                          : 'intent.firstProdSub'.tr,
+                      hintLines: 2,
+                      onTap: () => controller.choose(AuthIntent.first),
                     ),
                   ),
                   const SizedBox(height: 12),
                   FadeSlideIn(
-                    delay: Motion.stagger(0),
-                    scale: .4,
-                    curve: Motion.spring,
-                    duration: Motion.slow,
-                    child: IconTile(
-                      isTech
-                          ? Symbols.engineering_rounded
-                          : Symbols.agriculture_rounded,
-                      size: 56,
-                      radius: 18,
-                      iconSize: 30,
-                      fill: true,
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  FadeSlideIn(
-                    delay: Motion.stagger(1),
-                    child: Text('intent.title'.tr,
-                        style: display(30, color: Colors.white)),
-                  ),
-                  const SizedBox(height: 8),
-                  FadeSlideIn(
-                    delay: Motion.stagger(2),
-                    child: Text(
-                      isTech ? 'intent.leadTech'.tr : 'intent.leadProd'.tr,
-                      style: jakarta(14,
-                          color: AppColors.white(.72), height: 1.4),
+                    delay: Motion.stagger(5),
+                    child: HeroCta(
+                      primary: false,
+                      title: 'intent.returning'.tr,
+                      hint: isTech
+                          ? 'intent.returningTechSub'.tr
+                          : 'intent.returningProdSub'.tr,
+                      hintLines: 2,
+                      onTap: () => controller.choose(AuthIntent.returning),
                     ),
                   ),
                 ],
               ),
             ),
           ),
-          Expanded(
-            child: RisingSheet(
-              child: FillScroll(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    FadeSlideIn(
-                      delay: Motion.stagger(2),
-                      child: _IntentCard(
-                        icon: Symbols.person_add_rounded,
-                        title: 'intent.first'.tr,
-                        subtitle: isTech
-                            ? 'intent.firstTechSub'.tr
-                            : 'intent.firstProdSub'.tr,
-                        onTap: () =>
-                            controller.choose(AuthIntent.first),
-                        accent: true,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    FadeSlideIn(
-                      delay: Motion.stagger(3),
-                      child: _IntentCard(
-                        icon: Symbols.login_rounded,
-                        title: 'intent.returning'.tr,
-                        subtitle: isTech
-                            ? 'intent.returningTechSub'.tr
-                            : 'intent.returningProdSub'.tr,
-                        onTap: () =>
-                            controller.choose(AuthIntent.returning),
-                      ),
-                    ),
-                    const Spacer(),
-                    FadeSlideIn(
-                      delay: Motion.stagger(4),
-                      child: Text(
-                        'intent.footer'.tr,
-                        textAlign: TextAlign.center,
-                        style: jakarta(12, color: AppColors.muted),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ]),
-      ),
-    );
-  }
-}
-
-class _IntentCard extends StatelessWidget {
-  const _IntentCard({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-    this.accent = false,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-  final bool accent;
-
-  @override
-  Widget build(BuildContext context) {
-    return Pressable(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(16, 16, 14, 16),
-        decoration: BoxDecoration(
-          color: accent ? AppColors.forest : Colors.white,
-          borderRadius: BorderRadius.circular(22),
-          border: accent
-              ? null
-              : Border.all(color: AppColors.sage, width: 1.5),
-        ),
-        child: Row(children: [
-          IconTile(
-            icon,
-            size: 52,
-            radius: 16,
-            iconSize: 26,
-            bg: accent ? AppColors.lime : AppColors.sage,
-            fill: true,
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title,
-                    style: jakarta(17,
-                        weight: FontWeight.w800,
-                        color: accent ? Colors.white : AppColors.ink)),
-                const SizedBox(height: 4),
-                Text(subtitle,
-                    style: jakarta(12,
-                        height: 1.35,
-                        color: accent
-                            ? AppColors.white(.72)
-                            : AppColors.muted)),
-              ],
-            ),
-          ),
-          Sym(Symbols.chevron_right_rounded,
-              color: accent ? AppColors.white(.6) : AppColors.muted),
         ]),
       ),
     );

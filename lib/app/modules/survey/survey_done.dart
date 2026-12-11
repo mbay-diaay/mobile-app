@@ -10,6 +10,7 @@ import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
 import '../../widgets/map_canvas.dart';
+import '../producer_space/my_plots.dart';
 
 /// 17 · Relevé terminé (la parcelle a été enregistrée par « Terminer »).
 class SurveyDoneView extends StatefulWidget {
@@ -62,7 +63,10 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
                     SquareIconButton(
                         size: 38,
                         onTap: () => Get.until((r) =>
-                            r.settings.name == Routes.shell || r.isFirst)),
+                            r.settings.name == Routes.shell ||
+                            r.settings.name == Routes.producerHome ||
+                            r.settings.name == Routes.producerPlanForm ||
+                            r.isFirst)),
                     const SizedBox(width: 8),
                     Chip2(
                       label: '${owner.name} · $code',
@@ -208,33 +212,39 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
                                 }),
                           ),
                         ),
-                        const SizedBox(height: 10),
-                        FadeSlideIn(
-                          delay: const Duration(milliseconds: 1050),
-                          child: FlatButton(
-                            label: 'Valider la géométrie',
-                            icon: Symbols.verified_rounded,
-                            height: 48,
-                            onTap: () => Get.toNamed(Routes.plotValidate,
-                                arguments: {
-                                  'owner': owner,
-                                  'plot': Plot(
-                                    code,
-                                    '≈ ${area.toStringAsFixed(2).replaceAll('.', ',')} ha',
-                                    '—',
-                                    'Relevée',
-                                    AppColors.blueSoft,
-                                    AppColors.blueInk,
-                                    areaHa: area,
-                                  ),
-                                }),
+                        // Validation de la géométrie : réservée au technicien.
+                        if (owner.code != MyPlots.ownerCode) ...[
+                          const SizedBox(height: 10),
+                          FadeSlideIn(
+                            delay: const Duration(milliseconds: 1050),
+                            child: FlatButton(
+                              label: 'Valider la géométrie',
+                              icon: Symbols.verified_rounded,
+                              height: 48,
+                              onTap: () =>
+                                  Get.toNamed(Routes.plotValidate, arguments: {
+                                'owner': owner,
+                                'plot': Plot(
+                                  code,
+                                  '≈ ${area.toStringAsFixed(2).replaceAll('.', ',')} ha',
+                                  '—',
+                                  'Relevée',
+                                  AppColors.blueSoft,
+                                  AppColors.blueInk,
+                                  areaHa: area,
+                                ),
+                              }),
+                            ),
                           ),
-                        ),
+                        ],
                         const SizedBox(height: 12),
                         Center(
                           child: GestureDetector(
                             onTap: () => Get.until((r) =>
-                                r.settings.name == Routes.shell || r.isFirst),
+                                r.settings.name == Routes.shell ||
+                                r.settings.name == Routes.producerHome ||
+                                r.settings.name == Routes.producerPlanForm ||
+                                r.isFirst),
                             child: Padding(
                               padding: const EdgeInsets.all(6),
                               child: Text('Plus tard',

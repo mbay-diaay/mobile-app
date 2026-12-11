@@ -34,11 +34,10 @@ class NetworkService extends GetxService {
   }
 
   void _applyDevice(List<ConnectivityResult> results) {
-    _deviceOnline = results.any((r) =>
-        r == ConnectivityResult.mobile ||
-        r == ConnectivityResult.wifi ||
-        r == ConnectivityResult.ethernet ||
-        r == ConnectivityResult.vpn);
+    // Seul « aucun réseau » explicite compte comme hors ligne ; `other`,
+    // `bluetooth`… (simulateur, filaire) ne doivent pas bloquer l'app.
+    _deviceOnline =
+        results.isEmpty || results.any((r) => r != ConnectivityResult.none);
     _publish();
   }
 

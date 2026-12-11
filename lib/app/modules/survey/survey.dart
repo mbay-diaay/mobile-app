@@ -344,13 +344,19 @@ class SurveyController extends GetxController {
 
   /// Envoie la parcelle au serveur (raison de l'erreur + « Réessayer » si ça échoue),
   /// puis l'ajoute à la fiche. Renvoie false si l'utilisateur abandonne.
-  Future<bool> _commitPlot(Plot plot, double ha) async {
+  Future<bool> _commitPlot(Plot plot, double ha,
+      {List<geo.LatLng>? contour}) async {
     final session = Get.find<SessionService>();
     String? id;
     saving.value = true;
     try {
       final ok = await runWithRetry(() async {
-        id = await session.sendPlot(owner, plot);
+        id = await session.sendPlot(owner, plot,
+            contour: contour == null
+                ? null
+                : [
+                    for (final p in contour) [p.latitude, p.longitude]
+                  ]);
       }, title: 'Parcelle non enregistrée');
       if (!ok) return false;
     } finally {
@@ -396,7 +402,7 @@ class SurveyController extends GetxController {
         areaHa: ha,
         lat: lat,
         lng: lng);
-    if (!await _commitPlot(plot, ha)) return;
+    if (!await _commitPlot(plot, ha, contour: pts)) return;
     Get.offNamed(Routes.surveyDone, arguments: {
       'points': _fitToViewBox(local),
       'owner': owner,
@@ -457,7 +463,8 @@ class SurveyController extends GetxController {
         areaHa: ha,
         lat: _center?.latitude,
         lng: _center?.longitude);
-    if (!await _commitPlot(plot, ha)) return;
+    final contour = points.map(_geo).toList();
+    if (!await _commitPlot(plot, ha, contour: contour)) return;
     Get.offNamed(Routes.surveyDone, arguments: {
       'points': _fitToViewBox(points),
       'owner': owner,

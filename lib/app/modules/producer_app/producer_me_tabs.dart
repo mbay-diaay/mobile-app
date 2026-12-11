@@ -110,7 +110,8 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
                 const Padding(
                   padding: EdgeInsets.all(32),
                   child: Center(
-                      child: CircularProgressIndicator(color: AppColors.forest)),
+                      child:
+                          CircularProgressIndicator(color: AppColors.forest)),
                 )
               else if (error != null) ...[
                 _card(
@@ -153,8 +154,7 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
                   onConfirm: () async => Get.toNamed(Routes.producerCrops),
                 ),
                 const SizedBox(height: 14),
-                Text('Mon argent',
-                    style: jakarta(16, weight: FontWeight.w800)),
+                Text('Mon argent', style: jakarta(16, weight: FontWeight.w800)),
                 const SizedBox(height: 8),
                 _kpiGrid(summary ?? const {}),
                 const SizedBox(height: 14),
@@ -381,8 +381,7 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
           child: _CropRow(
             crop: crop,
             detail: [
-              if (ha is num)
-                '${ha.toStringAsFixed(2).replaceAll('.', ',')} ha',
+              if (ha is num) '${ha.toStringAsFixed(2).replaceAll('.', ',')} ha',
               if (campaign.isNotEmpty) campaign,
               status,
             ].join(' · '),
@@ -421,8 +420,7 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
           child: _CropRow(
             crop: crop,
             detail: [
-              if (ha is num)
-                '${ha.toStringAsFixed(2).replaceAll('.', ',')} ha',
+              if (ha is num) '${ha.toStringAsFixed(2).replaceAll('.', ',')} ha',
               if (kg is num) '${kg.round()} kg prévus',
               key == 'cooperative' ? 'coop' : 'perso',
             ].join(' · '),
@@ -469,7 +467,8 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
 
   Widget _kpi(String label, String value) => Expanded(
         child: _card(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(value, style: jakarta(16, weight: FontWeight.w800)),
             const SizedBox(height: 4),
             Text(label, style: jakarta(11, color: AppColors.muted)),
@@ -518,9 +517,8 @@ class _HeroTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final bg = lime ? AppColors.lime : AppColors.forest;
     final fg = lime ? AppColors.forest : Colors.white;
-    final muted = lime
-        ? AppColors.forest.withValues(alpha: .7)
-        : AppColors.white(.7);
+    final muted =
+        lime ? AppColors.forest.withValues(alpha: .7) : AppColors.white(.7);
     return Pressable(
       onTap: onTap,
       child: Container(
@@ -533,13 +531,17 @@ class _HeroTile extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Sym(icon, size: 26, color: lime ? AppColors.forest : AppColors.lime, fill: true),
+            Sym(icon,
+                size: 26,
+                color: lime ? AppColors.forest : AppColors.lime,
+                fill: true),
             const Spacer(),
             Text(title,
                 style: jakarta(12, weight: FontWeight.w700, color: muted)),
             const SizedBox(height: 2),
             Text(value,
-                style: jakarta(18, weight: FontWeight.w800, color: fg, height: 1.1)),
+                style: jakarta(18,
+                    weight: FontWeight.w800, color: fg, height: 1.1)),
             Text(sub, style: jakarta(11, color: muted)),
           ],
         ),
@@ -623,8 +625,7 @@ class _ActionTile extends StatelessWidget {
           ),
           child: Row(children: [
             Sym(icon,
-                size: 22,
-                color: forest ? AppColors.lime : AppColors.forest),
+                size: 22, color: forest ? AppColors.lime : AppColors.forest),
             const SizedBox(width: 10),
             Expanded(
               child: Text(title,
@@ -652,6 +653,7 @@ class _ProducerExpensesPageState extends State<ProducerExpensesPage> {
   final crop = ''.obs;
   final label = TextEditingController();
   final amount = TextEditingController();
+
   /// Valeur enum API (`main-d'œuvre`, …), pas le libellé affiché.
   final category = 'intrants'.obs;
 
@@ -777,7 +779,8 @@ class _ProducerExpensesPageState extends State<ProducerExpensesPage> {
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
             color: Colors.white, borderRadius: BorderRadius.circular(18)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text('Nouvelle dépense', style: jakarta(15, weight: FontWeight.w800)),
           const SizedBox(height: 10),
           Obx(() => ProducerCropPicker(
@@ -1001,9 +1004,7 @@ class _ProducerSalesPageState extends State<ProducerSalesPage> {
     final total = e['totalFcfa'] ??
         e['amountFcfa'] ??
         e['amount'] ??
-        (qtyVal is num && price is num
-            ? (qtyVal * price).round()
-            : null);
+        (qtyVal is num && price is num ? (qtyVal * price).round() : null);
     final parts = <String>[
       if (qtyVal != null) '$qtyVal kg',
       if (price != null) '$price F/kg',
@@ -1120,7 +1121,8 @@ Widget _line({
           color: Colors.white, borderRadius: BorderRadius.circular(16)),
       child: Row(children: [
         Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(title, style: jakarta(14, weight: FontWeight.w700)),
             Text(sub, style: jakarta(12, color: AppColors.muted)),
           ]),
@@ -1134,4 +1136,3 @@ Widget _line({
           ),
       ]),
     );
-

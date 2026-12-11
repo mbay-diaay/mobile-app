@@ -26,6 +26,13 @@ class ProducerRepository extends GetxService {
   /// Dernière lecture réussie (null si l'annuaire vient du cache ou n'est pas chargé).
   final syncedAt = Rxn<DateTime>();
 
+  /// Nombre total de fiches annoncé par l'API (null s'il n'est pas fourni).
+  final total = RxnInt();
+
+  /// Recherche (nom, village, téléphone ou code) via `GET /producers?q=`.
+  Future<List<Producer>> search(String q) async =>
+      (await fetchPage(q: q)).items;
+
   /// Fiches du cache local (lecture instantanée au démarrage).
   Future<List<Producer>> cached() async {
     try {
@@ -55,6 +62,8 @@ class ProducerRepository extends GetxService {
     };
     final data =
         await client.get('/producers', query: query) as Map<String, dynamic>;
+    final t = data['total'];
+    if (t is num) total.value = t.toInt();
     final batch = data['items'] as List? ?? const [];
     final items = [
       for (final j in batch)
@@ -172,8 +181,16 @@ class ProducerRepository extends GetxService {
       org: org.isEmpty ? '—' : org,
       createdAt: DateTime.tryParse((j['createdAt'] ?? '').toString()),
       remoteId: j['id']?.toString(),
+      status: _str(j['status']),
+      scoop: scoopName.isEmpty ? null : scoopName,
+      updatedAt: DateTime.tryParse((j['updatedAt'] ?? '').toString()),
       isNew: false,
     );
+  }
+
+  static String? _str(Object? v) {
+    final s = v?.toString().trim() ?? '';
+    return s.isEmpty ? null : s;
   }
 
   static int _parseAge(dynamic raw) {

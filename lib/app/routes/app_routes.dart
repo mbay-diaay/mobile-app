@@ -34,13 +34,25 @@ abstract final class Routes {
   static const techAssist = '/tech/assist';
   static const techAgro = '/tech/agro';
   static const techPerimeter = '/tech/perimeter';
+  static const techAlerts = '/tech/alerts';
   static const producerCampaigns = '/producer-app/campaigns';
   static const producerPlans = '/producer-app/plans';
   static const producerStats = '/producer-app/stats';
   static const producerDossier = '/producer-app/dossier';
+
+  /// « Planifier mes cultures » (poussée par `Get.to`, sans `GetPage`) :
+  /// le relevé d'une parcelle y revient.
+  static const producerPlanForm = '/producer-app/plan-form';
   static const producerCrop = '/producer-app/crop';
   static const producerCrops = '/producer-app/crops';
   static const producerPlotsMap = '/producer-app/plots-map';
   static const producerFinances = '/producer-app/finances';
+  static const producerExpenseNew = '/producer-app/expense/new';
+  static const producerSaleNew = '/producer-app/sale/new';
   static const accountSettings = '/account/settings';
+  static const accountEdit = '/account/edit';
+  static const accountFiche = '/account/fiche';
+  static const legal = '/account/legal';
+  static const legalDoc = '/account/legal/doc';
+  static const accountDelete = '/account/delete';
 }

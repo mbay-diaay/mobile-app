@@ -23,12 +23,17 @@ const Map<String, String> messagesFr = {
   'role.title': 'Mbay Diaay',
   'role.lead': 'Qui êtes-vous ? Une seule application, deux parcours.',
   'role.tech': 'Technicien',
-  'role.techSub':
-      'Enquêtes terrain, producteurs, parcelles, synchronisation.',
+  'role.techSub': 'Enquêtes terrain, producteurs, parcelles, synchronisation.',
   'role.producer': 'Producteur',
   'role.producerSub':
       'Vos parcelles, calendrier cultural, demande de correction.',
-  'role.footer': 'Vous pourrez changer de rôle après déconnexion.',
+  'role.eyebrow': 'Niayes · Sénégal',
+  'role.headline': 'Cultivons ensemble\nles Niayes.',
+  'role.producerCta': 'Je suis producteur',
+  'role.producerHint': 'Parcelles, ventes et crédits',
+  'role.techCta': 'Je suis technicien',
+  'role.techHint': 'Recensement, cultures et prix',
+  'role.supportedBy': 'Projet soutenu par',
 
   // Nouveau / déjà inscrit
   'intent.title': 'Bienvenue',
@@ -44,10 +49,7 @@ const Map<String, String> messagesFr = {
       'Connexion : téléphone et code à 5 chiffres (après validation coop).',
   'intent.firstProdSub':
       'Inscription : téléphone, coopérative et code à 5 chiffres.',
-  'intent.returningProdSub':
-      'Connexion : téléphone et code à 5 chiffres.',
-  'intent.footer': 'Vous pourrez revenir en arrière pour changer de rôle.',
-
+  'intent.returningProdSub': 'Connexion : téléphone et code à 5 chiffres.',
   // Auth technicien
   'auth.tech.first': 'Première connexion',
   'auth.tech.register': 'Inscription',
@@ -72,8 +74,7 @@ const Map<String, String> messagesFr = {
       'Consultez vos parcelles, votre calendrier, et demandez une correction.',
   'auth.prod.preview': 'Aperçu design (sans compte)',
   'auth.prod.seed': 'Accès seed local · Aïssa Diop (77 000 00 00)',
-  'auth.prod.phoneOnly':
-      'Connexion par numéro de téléphone — pas d’e-mail.',
+  'auth.prod.phoneOnly': 'Connexion par numéro de téléphone — pas d’e-mail.',
   'auth.prod.login': 'Connexion',
   'auth.prod.register': 'Créer mon compte',
   'auth.prod.phone': 'Téléphone',
@@ -97,7 +98,8 @@ const Map<String, String> messagesFr = {
   'producers.countPaged': '@shown / @count producteurs · SCOOP @scoop',
   'producers.empty': 'Aucun producteur trouvé',
   'producers.emptyHint': 'Vérifiez l\'orthographe ou créez une fiche.',
-  'producers.archived': 'Fiches archivées · touchez une fiche pour la restaurer',
+  'producers.archived':
+      'Fiches archivées · touchez une fiche pour la restaurer',
   'producers.noneArchived': 'Aucune fiche archivée',
   'producers.noneArchivedHint': 'Les fiches archivées apparaissent ici.',
   'producers.fix': '@count à corriger',

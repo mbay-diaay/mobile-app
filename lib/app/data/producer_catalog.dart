@@ -28,6 +28,7 @@ class ProducerPlotInfo {
   final Color statusBg;
   final Color statusFg;
   final double? declaredHa;
+
   /// Centroïde démo (Niayes) — null = pas de GPS.
   final double? lat;
   final double? lng;
@@ -76,8 +77,7 @@ class ProducerCropFinanceRow {
   final int revenuePendingFcfa;
   final String? campaign;
 
-  int get netFcfa =>
-      revenueValidatedFcfa - expensesFcfa;
+  int get netFcfa => revenueValidatedFcfa - expensesFcfa;
 }
 
 class ProducerEventInfo {

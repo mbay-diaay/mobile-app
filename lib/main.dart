@@ -16,6 +16,7 @@ import 'app/services/locale_service.dart';
 import 'app/services/local_producer_auth.dart';
 import 'app/services/network_service.dart';
 import 'app/services/outbox_service.dart';
+import 'app/services/quality_service.dart';
 import 'app/services/account_service.dart';
 import 'app/services/producer_me_service.dart';
 import 'app/services/producer_repository.dart';
@@ -40,6 +41,7 @@ Future<void> main() async {
   Get.put(TechnicianApiService(), permanent: true);
   Get.put(AccountService(), permanent: true);
   Get.put(OutboxService(), permanent: true);
+  Get.put(QualityService(), permanent: true);
   final session = Get.find<SessionService>();
   final role = session.appRole.value;
   // Jetons orphelins (iOS garde le trousseau) : purge seulement hors parcours
@@ -121,6 +123,8 @@ void _safeOffAll(String route, {Object? arguments}) {
   WidgetsBinding.instance.addPostFrameCallback((_) {
     Get.offAllNamed(route, arguments: arguments);
   });
+  // Force une image : sinon le callback n'est jamais appelé sur un écran statique.
+  WidgetsBinding.instance.ensureVisualUpdate();
 }
 
 class MbayDiaayApp extends StatelessWidget {
@@ -142,8 +146,38 @@ class MbayDiaayApp extends StatelessWidget {
       fallbackLocale: const Locale('fr', 'SN'),
       initialRoute: Routes.splash,
       getPages: AppPages.pages,
+      // Route inconnue : on le dit au lieu de ne rien faire (ex. nouvelle route
+      // ajoutée sans redémarrage complet de l'app).
+      unknownRoute: GetPage(
+        name: '/introuvable',
+        page: () => const _UnknownRouteView(),
+      ),
       defaultTransition: Transition.cupertino,
       transitionDuration: Motion.page,
+    );
+  }
+}
+
+/// Écran affiché quand une route n'existe pas dans la table des pages.
+class _UnknownRouteView extends StatelessWidget {
+  const _UnknownRouteView();
+
+  @override
+  Widget build(BuildContext context) {
+    debugPrint(
+        '[ROUTE] introuvable : ${Get.previousRoute} → ${Get.currentRoute}');
+    return Scaffold(
+      appBar: AppBar(leading: const BackButton()),
+      body: const Center(
+        child: Padding(
+          padding: EdgeInsets.all(28),
+          child: Text(
+            'Cet écran n’est pas encore chargé.\n'
+            'Relancez complètement l’application (hot restart).',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ),
     );
   }
 }

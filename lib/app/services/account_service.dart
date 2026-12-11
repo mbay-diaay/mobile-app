@@ -19,6 +19,21 @@ class AccountService extends GetxService {
     return Map<String, dynamic>.from(data as Map? ?? {});
   }
 
+  /// Demande de correction de la fiche (`POST /producers/{id}/corrections`) :
+  /// appliquée seulement si la coopérative l'approuve.
+  Future<void> submitCorrection(
+    String producerId, {
+    required List<({String field, String from, String to})> changes,
+    required String motif,
+  }) async {
+    await _client.post('/producers/$producerId/corrections', body: {
+      'changes': [
+        for (final c in changes) {'field': c.field, 'from': c.from, 'to': c.to}
+      ],
+      'motif': motif,
+    });
+  }
+
   Future<Map<String, dynamic>> preferences() async {
     final data = await _client.get('/users/me/preferences');
     return Map<String, dynamic>.from(data as Map? ?? {});

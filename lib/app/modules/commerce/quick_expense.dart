@@ -47,12 +47,10 @@ class QuickExpenseController extends GetxController {
     super.onInit();
     final arg = Get.arguments;
     if (arg is Producer) {
-      producer.value =
-          producers.where((p) => p.code == arg.code).firstOrNull;
+      producer.value = producers.where((p) => p.code == arg.code).firstOrNull;
     }
     ever(category, (_) {
-      detail.value =
-          detailOptions.isNotEmpty ? detailOptions.first : '';
+      detail.value = detailOptions.isNotEmpty ? detailOptions.first : '';
     });
     if (detailOptions.isNotEmpty) detail.value = detailOptions.first;
   }
@@ -87,9 +85,9 @@ class QuickExpenseController extends GetxController {
       return;
     }
     final p = producer.value!;
-    final amt = double.tryParse(
-            amount.text.replaceAll(',', '.').replaceAll(' ', '')) ??
-        0;
+    final amt =
+        double.tryParse(amount.text.replaceAll(',', '.').replaceAll(' ', '')) ??
+            0;
     final detailLabel = detail.value.isEmpty
         ? category.value
         : (detail.value == 'Autre (préciser)'
@@ -183,8 +181,7 @@ class QuickExpenseView extends GetView<QuickExpenseController> {
                         spacing: 8,
                         runSpacing: 8,
                         children: [
-                          for (final cat
-                              in QuickExpenseController.categories)
+                          for (final cat in QuickExpenseController.categories)
                             Chip2(
                               label: cat,
                               bg: c.category.value == cat
@@ -229,8 +226,7 @@ class QuickExpenseView extends GetView<QuickExpenseController> {
                       controller: c.note,
                       onChanged: (_) => c.producer.refresh(),
                       textCapitalization: TextCapitalization.sentences,
-                      decoration: _dec(
-                          'Précisez (carburant, restau…) *'),
+                      decoration: _dec('Précisez (carburant, restau…) *'),
                     ),
                   );
                 }),

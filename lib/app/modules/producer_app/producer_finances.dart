@@ -149,14 +149,14 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
   List<_MoneyLine> _expenseLinesOf(List<Map<String, dynamic>> items) {
     final out = <_MoneyLine>[];
     for (final e in items) {
-      final status = '${e['status'] ?? e['validationStatus'] ?? ''}'
-          .toLowerCase();
+      final status =
+          '${e['status'] ?? e['validationStatus'] ?? ''}'.toLowerCase();
       if (status.contains('annul') || status.contains('cancel')) continue;
       final amount = ((e['amountFcfa'] ?? e['amount'] ?? 0) as num).round();
       final crop = '${e['crop'] ?? e['culture'] ?? ''}'.trim();
       final cat = '${e['category'] ?? ''}'.trim();
-      final when = '${e['expenseDate'] ?? e['date'] ?? e['createdAt'] ?? ''}'
-          .trim();
+      final when =
+          '${e['expenseDate'] ?? e['date'] ?? e['createdAt'] ?? ''}'.trim();
       out.add(_MoneyLine(
         title: '${e['label'] ?? e['category'] ?? 'Dépense'}',
         sub: [
@@ -178,11 +178,11 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
           '${s['validationStatus'] ?? s['status'] ?? ''}'.toLowerCase();
       if (status.contains('annul') || status.contains('cancel')) continue;
       final amount = _saleAmount(s);
-      final crop = '${s['crop'] ?? s['product'] ?? s['culture'] ?? 'Vente'}'
-          .trim();
+      final crop =
+          '${s['crop'] ?? s['product'] ?? s['culture'] ?? 'Vente'}'.trim();
       final qty = s['quantityKg'] ?? s['qtyKg'] ?? s['qty'];
-      final when = '${s['saleDate'] ?? s['date'] ?? s['createdAt'] ?? ''}'
-          .trim();
+      final when =
+          '${s['saleDate'] ?? s['date'] ?? s['createdAt'] ?? ''}'.trim();
       out.add(_MoneyLine(
         title: crop.isEmpty ? 'Vente' : crop,
         sub: [
@@ -213,10 +213,9 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
 
     for (final e in expenses) {
       final crop = keyOf(e['crop'] ?? e['culture']);
-      final amount =
-          ((e['amountFcfa'] ?? e['amount'] ?? 0) as num).round();
-      final status = '${e['status'] ?? e['validationStatus'] ?? ''}'
-          .toLowerCase();
+      final amount = ((e['amountFcfa'] ?? e['amount'] ?? 0) as num).round();
+      final status =
+          '${e['status'] ?? e['validationStatus'] ?? ''}'.toLowerCase();
       if (status.contains('annul') || status.contains('cancel')) continue;
       (map[crop] ??= _Acc()).expenses += amount;
       final camp = e['campaign']?.toString() ?? e['campaignName']?.toString();
@@ -254,9 +253,8 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
           campaign: e.value.campaign,
         ),
     ];
-    rows.sort((a, b) =>
-        (b.revenueValidatedFcfa + b.revenuePendingFcfa)
-            .compareTo(a.revenueValidatedFcfa + a.revenuePendingFcfa));
+    rows.sort((a, b) => (b.revenueValidatedFcfa + b.revenuePendingFcfa)
+        .compareTo(a.revenueValidatedFcfa + a.revenuePendingFcfa));
     return rows;
   }
 
@@ -300,8 +298,7 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
                 children: [
                   const Expanded(
                     child: Center(
-                      child:
-                          CircularProgressIndicator(color: AppColors.forest),
+                      child: CircularProgressIndicator(color: AppColors.forest),
                     ),
                   ),
                   Padding(
@@ -356,8 +353,7 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
                       const SizedBox(height: 8),
                       if (expenseLines.isEmpty)
                         const _SoftEmpty(
-                          text:
-                              'Aucune dépense enregistrée pour l’instant.',
+                          text: 'Aucune dépense enregistrée pour l’instant.',
                         )
                       else
                         for (final (i, line) in expenseLines.indexed)
@@ -511,8 +507,7 @@ class _MoneyOverview extends StatelessWidget {
           ),
           if (campaign != null && campaign!.isNotEmpty)
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
                 color: AppColors.white(.12),
                 borderRadius: BorderRadius.circular(12),
@@ -617,8 +612,7 @@ class _MiniStat extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(value,
-            style: jakarta(14, weight: FontWeight.w800, color: tint)),
+        Text(value, style: jakarta(14, weight: FontWeight.w800, color: tint)),
         const SizedBox(height: 2),
         Text(label, style: jakarta(10.5, color: AppColors.white(.65))),
       ]),
@@ -705,8 +699,8 @@ class _CropFinanceCard extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Expanded(
-              child: Text(row.crop,
-                  style: jakarta(15, weight: FontWeight.w800)),
+              child:
+                  Text(row.crop, style: jakarta(15, weight: FontWeight.w800)),
             ),
             Text(
               row.netFcfa >= 0
@@ -714,15 +708,12 @@ class _CropFinanceCard extends StatelessWidget {
                   : _fmtFcfa(row.netFcfa),
               style: jakarta(13,
                   weight: FontWeight.w800,
-                  color: row.netFcfa >= 0
-                      ? AppColors.forest
-                      : AppColors.coral),
+                  color: row.netFcfa >= 0 ? AppColors.forest : AppColors.coral),
             ),
           ]),
           if (row.campaign != null && row.campaign!.isNotEmpty) ...[
             const SizedBox(height: 2),
-            Text(row.campaign!,
-                style: jakarta(11, color: AppColors.muted)),
+            Text(row.campaign!, style: jakarta(11, color: AppColors.muted)),
           ],
           const SizedBox(height: 10),
           Row(children: [

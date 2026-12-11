@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:drift/drift.dart' as drift;
 import 'package:flutter/widgets.dart';
@@ -98,6 +99,7 @@ class SessionService extends GetxService {
     _prefs = await SharedPreferences.getInstance();
     activated.value = _prefs.getBool(_kActivated) ?? false;
     appRole.value = _parseAppRole(_prefs.getString(_kAppRole));
+    await restoreProfile();
     failedAttempts.value = _prefs.getInt(_kFailedAttempts) ?? 0;
     lockedUntilMs.value = _prefs.getInt(_kLockedUntil) ?? 0;
     _expireLockIfNeeded();
@@ -276,11 +278,18 @@ class SessionService extends GetxService {
     await _prefs.remove(_kActivated);
     await _prefs.remove(_kDemoSeed);
     await _prefs.remove(_kAppRole);
+    // Parcelles et cultures relevées par le producteur (espace producteur).
+    await _prefs.remove('producer_space.my_plots');
+    await _prefs.remove('producer_space.my_crops');
     appRole.value = null;
     await clearProducerUser();
     await _prefs.remove(_kEmail);
     await _prefs.remove(_kName);
     await _prefs.remove(_kScoop);
+    await _prefs.remove(_kProfile);
+    await _secure.delete(key: _kProfile);
+    await _secure.delete(key: _kBirth);
+    profile.value = null;
     await _prefs.remove(_kPin);
     try {
       await _secure.delete(key: _kPin);
@@ -443,6 +452,8 @@ class SessionService extends GetxService {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Get.offAllNamed(route, arguments: arguments);
     });
+    // Sans image planifiée (écran statique, ex. splash), le callback ne partirait jamais.
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   /// Recalcule « À compléter » hors seed : fiches nouvelles + parcelles sans cultures.
@@ -476,6 +487,7 @@ class SessionService extends GetxService {
           AppColors.amberInk,
           'Compléter la fiche',
           p.name,
+          producer: p,
         ));
       }
       final pls = plotsOf(p);
@@ -487,6 +499,7 @@ class SessionService extends GetxService {
           'Relever une parcelle',
           p.name,
           isPlot: true,
+          producer: p,
         ));
       }
       for (final pl in pls) {
@@ -499,6 +512,7 @@ class SessionService extends GetxService {
             'Déclarer les cultures · ${pl.code}',
             '${pl.code} · ${p.name}',
             isPlot: true,
+            producer: p,
           ));
         }
       }
@@ -519,6 +533,106 @@ class SessionService extends GetxService {
     this.permissions.assignAll(permissions);
   }
 
+  /// Profil de la personne connectée (`GET /me`), gardé sur le téléphone pour
+  /// l'afficher hors ligne. Null tant qu'aucun profil n'a été lu.
+  final profile = Rxn<AuthUser>();
+  static const _kProfile = 'profile_cache';
+
+  static const _kBirth = 'profile_birth_date';
+
+  /// Date de naissance (AAAA-MM-JJ) : l'API ne garde que l'âge, on conserve
+  /// la date sur le téléphone, chiffrée, pour la préremplir.
+  Future<DateTime?> readBirthDate() async {
+    try {
+      final raw = await _secure.read(key: _kBirth);
+      return raw == null ? null : DateTime.tryParse(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveBirthDate(DateTime d) async {
+    try {
+      await _secure.write(
+          key: _kBirth, value: d.toIso8601String().substring(0, 10));
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.saveBirthDate] $e');
+    }
+  }
+
+  /// Relit le profil gardé sur le téléphone (démarrage hors ligne).
+  /// Il est stocké **chiffré** (Keychain iOS / Keystore Android), jamais en clair.
+  Future<void> restoreProfile() async {
+    try {
+      final raw = await _secure.read(key: _kProfile);
+      if (raw == null) {
+        // Ancienne copie en clair : on la supprime.
+        await _prefs.remove(_kProfile);
+        return;
+      }
+      profile.value =
+          AuthUser.fromJson(Map<String, dynamic>.from(jsonDecode(raw) as Map));
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.restoreProfile] $e');
+    }
+  }
+
+  /// Affiche et garde (chiffré) le profil renvoyé par `GET /me`. À appeler
+  /// tout de suite après une connexion réussie.
+  Future<void> saveProfile(AuthUser me) async {
+    final scoop = me.scoopName ??
+        await _scoopNameOf(me.scoopId) ??
+        profile.value?.scoopName ??
+        account.value.scoop;
+    final full = AuthUser(
+      id: me.id,
+      email: me.email,
+      name: me.name,
+      role: me.role,
+      scoopId: me.scoopId,
+      scoopName: scoop.isEmpty ? null : scoop,
+      permissions: me.permissions,
+      phone: me.phone,
+      sex: me.sex,
+      age: me.age,
+    );
+    profile.value = full;
+    try {
+      await _secure.write(key: _kProfile, value: jsonEncode(full.toJson()));
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.saveProfile] $e');
+    }
+    if (full.role == AuthUser.technicianRole) {
+      account.value = TestAccount.fromUser(full, scoop: scoop);
+      permissions.assignAll(full.permissions);
+    }
+  }
+
+  /// Nom de la coopérative à partir de son identifiant (liste publique).
+  Future<String?> _scoopNameOf(String? scoopId) async {
+    if (scoopId == null || scoopId.isEmpty) return null;
+    try {
+      final all = await Get.find<AuthService>().listPublicScoops();
+      for (final s in all) {
+        if (s.id == scoopId) return s.name;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Lit `GET /me` et enregistre le profil. Silencieux : en cas d'échec
+  /// (hors ligne…), on garde le dernier profil connu. Renvoie l'erreur éventuelle.
+  Future<ApiException?> loadProfile() async {
+    if (isDemoSeed) return null;
+    try {
+      await saveProfile(await Get.find<AuthService>().me());
+      return null;
+    } on ApiException catch (e) {
+      debugPrint('[ERROR][SessionService.loadProfile] $e');
+      return e;
+    }
+  }
+
   /// Recharge le profil API après reconnexion (même compte, données locales gardées).
   Future<void> refreshMe() async {
     final me = await Get.find<AuthService>().me();
@@ -526,6 +640,7 @@ class SessionService extends GetxService {
       TestAccount.fromUser(me, scoop: me.scoopName ?? ''),
       permissions: me.permissions,
     );
+    unawaited(loadProfile());
   }
 
   /// Annuaire du cache local (instantané, fonctionne hors ligne).
@@ -935,6 +1050,41 @@ class SessionService extends GetxService {
     return updated;
   }
 
+  /// Supprime la fiche avec ses parcelles et cultures (local, sans API).
+  Future<void> deleteProducer(Producer p) async {
+    for (final pl in plots[p.code] ?? const <Plot>[]) {
+      cropPlans.remove(pl.code);
+    }
+    plots.remove(p.code);
+    producers.removeWhere((x) => x.code == p.code);
+    recent.removeWhere((x) => x.code == p.code);
+    pending.removeWhere((x) => x.label.endsWith('· ${p.name}'));
+    refreshTodoCount();
+  }
+
+  /// Modifie le nom ou la surface d'une parcelle (local, sans API).
+  Future<void> updatePlot(Producer owner, Plot plot,
+      {required String name, required double areaHa}) async {
+    final list = plots[owner.code] ?? const <Plot>[];
+    plots[owner.code] = [
+      for (final pl in list)
+        pl.code == plot.code ? pl.copyWith(label: name, areaHa: areaHa) : pl
+    ];
+  }
+
+  /// Supprime une parcelle et ses cultures (local, sans API).
+  Future<void> deletePlot(Producer owner, Plot plot) async {
+    plots[owner.code] = [
+      for (final pl in plots[owner.code] ?? const <Plot>[])
+        if (pl.code != plot.code) pl
+    ];
+    cropPlans.remove(plot.code);
+    refreshTodoCount();
+  }
+
+  /// Tâches « À faire » (fiche ou parcelle à compléter).
+  List<TodoItem> get todos => buildTodos();
+
   Producer restoreProducer(Producer p) {
     final updated = p.copyWith(archived: false);
     _replace(p, updated);
@@ -1081,7 +1231,11 @@ class SessionService extends GetxService {
 
   /// Tente l’envoi parcelle (route write absente en prod). Renvoie l’id serveur ou null.
   /// Sur `NOT_FOUND`, enqueue outbox et ne lève pas — la parcelle reste locale.
-  Future<String?> sendPlot(Producer owner, Plot plot) async {
+  Future<String?> sendPlot(Producer owner, Plot plot,
+      {List<List<double>>? contour}) async {
+    // Parcelle du producteur connecté (fiche « MOI », cf. `MyPlots.ownerCode`) :
+    // `POST /me/plots`, sa fiche et sa coopérative sont déduites du compte.
+    if (owner.code == 'MOI') return _sendOwnPlot(plot, contour);
     final pid = owner.remoteId;
     if (pid == null) return null;
     final body = {
@@ -1109,6 +1263,36 @@ class SessionService extends GetxService {
       }
       if (e.code != 'NOT_FOUND' && e.code != 'NETWORK') rethrow;
       return null;
+    }
+  }
+
+  Future<String?> _sendOwnPlot(Plot plot, List<List<double>>? contour) async {
+    final body = {
+      'mode': contour != null && contour.length >= 3 ? 'gps' : 'declaree',
+      'areaHa': double.parse(plot.areaHa.clamp(0.01, 1000).toStringAsFixed(4)),
+      if (plot.lat != null && plot.lng != null)
+        'centroid': {'lat': plot.lat, 'lng': plot.lng},
+      if (contour != null && contour.length >= 3) 'contour': contour,
+    };
+    try {
+      final data = await Get.find<ApiClient>().post('/me/plots', body: body);
+      return data is Map ? data['id']?.toString() : null;
+    } on ApiException catch (e) {
+      debugPrint('[ERROR][SessionService._sendOwnPlot] $e');
+      // Hors ligne : gardée sur le téléphone, renvoyée plus tard.
+      if (e.code == 'NETWORK') {
+        lastSyncError.value =
+            'Pas de réseau : la parcelle est gardée sur le téléphone.';
+        if (Get.isRegistered<OutboxService>()) {
+          await Get.find<OutboxService>().enqueueGeneric(
+            entity: 'plot',
+            operation: 'create',
+            payload: {'path': '/me/plots', 'body': body},
+          );
+        }
+        return null;
+      }
+      rethrow;
     }
   }
 

@@ -1,32 +1,149 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
+import '../../data/legal_texts.dart';
 import '../../core/app_theme.dart';
-import '../../data/producer_seed.dart';
+import '../../core/phone_sn.dart';
 import '../../routes/app_routes.dart';
-import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
+import '../../services/api_client.dart';
 import '../../services/locale_service.dart';
+import '../account/legal.dart' show openExternal;
 import '../../services/network_service.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
+import '../../widgets/auth_form.dart' show SenegalFlag;
 import '../../widgets/buttons.dart';
 import '../../widgets/confirm_sheet.dart';
 import '../../widgets/layout.dart';
 import 'shell.dart';
-import "package:flutter/foundation.dart";
 
 /// 24 · Profil et paramètres. Le réseau simulé se coupe ici.
-class ProfileTab extends StatelessWidget {
+/// Les informations viennent de `GET /me` (relu à l'ouverture, gardé hors ligne).
+class ProfileTab extends StatefulWidget {
   const ProfileTab({super.key});
+
+  @override
+  State<ProfileTab> createState() => _ProfileTabState();
+}
+
+class _ProfileTabState extends State<ProfileTab> {
+  @override
+  void initState() {
+    super.initState();
+    // Après la première image : met le profil à jour sans bloquer l'écran.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(Get.find<SessionService>().loadProfile());
+    });
+  }
+
+  static String _initials(String name) {
+    final parts =
+        name.trim().split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    if (parts.isEmpty) return '?';
+    if (parts.length == 1) return parts.first[0].toUpperCase();
+    return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+  }
+
+  /// « 771234567 » → « +221 77 123 45 67 ».
+  static String? _phone(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    var d = raw.replaceAll(RegExp(r'\D'), '');
+    if (d.startsWith('221') && d.length > 9) d = d.substring(3);
+    return '+221 ${PhoneSn.format(d)}';
+  }
+
+  /// Confirmation, puis `POST /auth/logout`, effacement local (session, PIN,
+  /// profil chiffré) et retour à la connexion du bon rôle.
+  /// « Actualiser mes données » : profil (`GET /me`) et, pour le technicien,
+  /// l'annuaire des producteurs.
+  final _refreshing = false.obs;
+
+  Future<void> _refresh() async {
+    if (_refreshing.value) return;
+    final s = Get.find<SessionService>();
+    _refreshing.value = true;
+    try {
+      final errors = <ApiException?>[
+        await s.loadProfile(),
+        if (s.appRole.value != AppRole.producer) await s.refreshProducers(),
+      ].whereType<ApiException>().toList();
+      if (errors.isEmpty) {
+        showToast('Données à jour', icon: Symbols.check_circle_rounded);
+      } else {
+        showToast(errors.first.userMessage, icon: Symbols.cloud_off_rounded);
+      }
+    } finally {
+      _refreshing.value = false;
+    }
+  }
+
+  /// Aide : e-mail (avec version et rôle préremplis) ou appel au CRADESC.
+  Future<void> _openHelp() async {
+    final s = Get.find<SessionService>();
+    final role =
+        s.appRole.value == AppRole.producer ? 'Producteur' : 'Technicien';
+    final body = Uri.encodeComponent(
+        '\n\n—\nMbay Diaay v0.1.0 · $role · ${s.profile.value?.name ?? ''}');
+    await Get.bottomSheet<void>(
+      _HelpSheet(
+        onMail: () => openExternal(Uri.parse(
+            'mailto:${Cradesc.email}?subject=${Uri.encodeComponent('Aide Mbay Diaay')}&body=$body')),
+        onCall: () => openExternal(Uri(scheme: 'tel', path: Cradesc.phoneHref)),
+      ),
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+    );
+  }
+
+  /// Choix de la langue : feuille avec les deux drapeaux.
+  Future<void> _pickLanguage() async {
+    final locale = Get.find<LocaleService>();
+    final picked = await Get.bottomSheet<String>(
+      _LanguageSheet(current: locale.code.value),
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+    );
+    if (picked == null || picked == locale.code.value) return;
+    await locale.setLocale(picked);
+    showToast(locale.label, icon: Symbols.translate_rounded);
+  }
+
+  Future<void> _logout() async {
+    final ok = await confirmSheet(
+      title: 'Se déconnecter ?',
+      message:
+          'La session et les données enregistrées sur ce téléphone seront effacées. Vous devrez vous reconnecter.',
+      confirmLabel: 'Se déconnecter',
+      icon: Symbols.logout_rounded,
+      destructive: true,
+    );
+    if (!ok) return;
+    final session = Get.find<SessionService>();
+    final producer = session.appRole.value == AppRole.producer;
+    // Le serveur ferme la session ; hors ligne, la session locale est
+    // effacée quand même.
+    if (Get.isRegistered<AuthService>()) {
+      await Get.find<AuthService>().logout();
+    }
+    await session.revoke();
+    Get.offAllNamed(producer ? Routes.producerLogin : Routes.phone);
+  }
 
   @override
   Widget build(BuildContext context) {
     final s = Get.find<SessionService>();
     final net = Get.find<NetworkService>();
+    final locale = Get.find<LocaleService>();
+    // Le producteur n'a pas de code PIN (connexion par téléphone + code) :
+    // « Changer mon PIN » et « Verrouiller » lui seraient inutilisables.
+    final isProducer = s.appRole.value == AppRole.producer;
     var i = 0;
     Widget row(_Setting o) => FadeSlideIn(
         delay: Motion.stagger(i++, base: 150, step: 50),
@@ -34,43 +151,63 @@ class ProfileTab extends StatelessWidget {
         child: o);
 
     return Column(children: [
-      DarkHeader(
-        child: Row(children: [
-          FadeSlideIn(
-            scale: .3,
-            offset: Offset.zero,
-            curve: Curves.elasticOut,
-            duration: const Duration(milliseconds: 1100),
-            child: Container(
-              width: 60,
-              height: 60,
-              decoration: BoxDecoration(
-                  color: AppColors.lime,
-                  borderRadius: BorderRadius.circular(20)),
-              alignment: Alignment.center,
-              child: Text(s.initials,
-                  style: jakarta(20,
-                      weight: FontWeight.w800, color: AppColors.forest)),
+      Obx(() {
+        // Profil API si connu, sinon le compte gardé sur le téléphone.
+        final me = s.profile.value ?? s.producerUser.value;
+        final isProducer = me?.role == AuthUser.producerRole ||
+            s.appRole.value == AppRole.producer;
+        final name = (me?.name.trim().isNotEmpty ?? false)
+            ? me!.name.trim()
+            : s.technicianFull;
+        final coop = me?.scoopName ?? s.scoop;
+        final role = isProducer ? 'Producteur' : 'Technicien';
+        final phone = _phone(me?.phone);
+        return DarkHeader(
+          child: Row(children: [
+            FadeSlideIn(
+              scale: .3,
+              offset: Offset.zero,
+              curve: Curves.elasticOut,
+              duration: const Duration(milliseconds: 1100),
+              child: Container(
+                width: 76,
+                height: 76,
+                decoration: BoxDecoration(
+                    color: AppColors.lime,
+                    borderRadius: BorderRadius.circular(26)),
+                alignment: Alignment.center,
+                child: Text(_initials(name),
+                    style: jakarta(27,
+                        weight: FontWeight.w800, color: AppColors.forest)),
+              ),
             ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(s.technicianFull,
-                  style: jakarta(20,
-                      weight: FontWeight.w800,
-                      color: Colors.white,
-                      tracking: -.02)),
-              Text(s.scoop.isEmpty ? 'Technicien' : 'Technicien · ${s.scoop}',
-                  style: jakarta(11, color: AppColors.white(.7))),
-              const SizedBox(height: 2),
-              Text(s.account.value.email,
-                  style: mono(10, color: AppColors.white(.55))),
-            ]),
-          ),
-        ]),
-      ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(name,
+                        style: jakarta(24,
+                            weight: FontWeight.w800,
+                            color: Colors.white,
+                            tracking: -.02)),
+                    Text(coop.isEmpty ? role : '$role · $coop',
+                        style: jakarta(14,
+                            weight: FontWeight.w600,
+                            color: AppColors.white(.75))),
+                    if (phone != null) ...[
+                      const SizedBox(height: 4),
+                      Text(phone, style: mono(13, color: AppColors.white(.6))),
+                    ] else if (me?.hasRealEmail ?? false) ...[
+                      const SizedBox(height: 4),
+                      Text(me!.email,
+                          style: mono(13, color: AppColors.white(.6))),
+                    ],
+                  ]),
+            ),
+          ]),
+        );
+      }),
       Expanded(
         child: ListView(
           physics: const BouncingScrollPhysics(),
@@ -79,227 +216,119 @@ class ProfileTab extends StatelessWidget {
           children: [
             _Group(children: [
               row(_Setting(
-                icon: Symbols.manage_accounts_rounded,
-                title: 'Mon compte API',
-                sub: 'PATCH /me · préférences · branding',
-                onTap: () => Get.toNamed(Routes.accountSettings),
+                icon: Symbols.edit_rounded,
+                title: 'Modifier mes informations',
+                sub: 'Nom, téléphone, sexe, âge',
+                onTap: () => Get.toNamed(Routes.accountEdit),
               )),
-              row(_Setting(
-                icon: Symbols.pin_rounded,
-                title: 'profile.pin'.tr,
-                sub: '4 chiffres',
-                onTap: () => Get.toNamed(Routes.pinCreate, arguments: 'change'),
-              )),
+              if (Get.find<SessionService>().appRole.value == AppRole.producer)
+                row(_Setting(
+                  icon: Symbols.badge_rounded,
+                  title: 'Ma fiche producteur',
+                  sub: 'Voir ma fiche, demander une correction',
+                  onTap: () => Get.toNamed(Routes.accountFiche),
+                )),
+              if (!isProducer)
+                row(_Setting(
+                  icon: Symbols.pin_rounded,
+                  title: 'Changer mon code PIN',
+                  sub: '4 chiffres',
+                  onTap: () =>
+                      Get.toNamed(Routes.pinCreate, arguments: 'change'),
+                )),
               row(_Setting(
                 icon: Symbols.translate_rounded,
-                title: 'profile.language'.tr,
-                subWidget: Obx(() {
-                  final loc = Get.find<LocaleService>();
-                  return Text(
-                    loc.label,
-                    style: jakarta(10, color: AppColors.muted),
-                  );
-                }),
-                onTap: () async {
-                  await Get.find<LocaleService>().toggle();
-                  showToast(
-                      '${'profile.language'.tr} · ${Get.find<LocaleService>().label}',
-                      icon: Symbols.translate_rounded);
-                },
-              )),
-              row(_Setting(
-                icon: Symbols.wifi_rounded,
-                title: 'profile.network'.tr,
+                title: 'Langue',
                 subWidget: Obx(() => Text(
-                      net.online.value
-                          ? 'profile.networkOn'.tr
-                          : 'profile.networkOff'.tr,
-                      style: jakarta(10, color: AppColors.muted),
+                      locale.label,
+                      style: jakarta(13, color: AppColors.muted),
                     )),
-                trailing: Obx(() => _Toggle(value: net.online.value)),
-                onTap: () {
-                  net.toggle();
-                  showToast(
-                    net.online.value
-                        ? 'offline.toastOn'.tr
-                        : 'offline.toastOff'.tr,
-                    icon: net.online.value
-                        ? Symbols.wifi_rounded
-                        : Symbols.wifi_off_rounded,
-                  );
-                },
+                onTap: _pickLanguage,
               )),
+              // Synchronisation : vrai état du réseau + envois en attente.
+              if (!isProducer)
+                row(_Setting(
+                  icon: Symbols.sync_rounded,
+                  title: 'Synchronisation',
+                  subWidget: Obx(() {
+                    final n = s.pending.length;
+                    final net0 = net.online.value ? 'En ligne' : 'Hors ligne';
+                    return Text(
+                      n == 0
+                          ? '$net0 · tout est envoyé'
+                          : '$net0 · $n en attente d\'envoi',
+                      style: jakarta(13,
+                          color: n == 0 ? AppColors.muted : AppColors.amberIcon,
+                          weight: n == 0 ? FontWeight.w400 : FontWeight.w700),
+                    );
+                  }),
+                  trailing: Obx(() => _NetDot(online: net.online.value)),
+                  onTap: () => Get.toNamed(Routes.sync),
+                )),
               row(_Setting(
-                icon: Symbols.smartphone_rounded,
-                title: 'État du téléphone',
-                sub: () {
-                  final n = s.activeProducers.length;
-                  final plots = s.plots.values.fold<int>(0, (a, l) => a + l.length);
-                  return '$n fiche${n > 1 ? 's' : ''} · $plots parcelle${plots > 1 ? 's' : ''}';
-                }(),
+                icon: Symbols.support_agent_rounded,
+                title: 'Aide et contact',
+                sub: 'Une question ? Écrivez ou appelez le CRADESC',
                 last: true,
+                onTap: _openHelp,
               )),
             ]),
-            const SizedBox(height: 8),
+            const SizedBox(height: 12),
             _Group(children: [
-              if (!kReleaseMode) ...[
-                row(_Setting(
-                  icon: Symbols.cloud_sync_rounded,
-                  title: 'Session API (technicien)',
-                  sub: Get.find<ApiClient>().accessToken == null
-                      ? 'Non connecté · debug seulement'
-                      : 'Connecté · créations envoyées au serveur',
-                  onTap: () => _connectApi(context),
-                )),
-                row(_Setting(
-                  icon: Symbols.visibility_rounded,
-                  title: 'Aperçu espace producteur',
-                  sub: 'Maquette 23 · parcelles, calendrier, alertes',
-                  bg: AppColors.blueSoft,
-                  ink: AppColors.blueInk,
-                  onTap: () => Get.toNamed(Routes.producerSpace),
-                )),
-                row(_Setting(
-                  icon: Symbols.agriculture_rounded,
-                  title: 'profile.producerPreview'.tr,
-                  sub: 'profile.producerPreviewSub'.tr,
-                  onTap: () => Get.toNamed(
-                    Routes.producerHome,
-                    arguments: AuthUser(
-                      id: 'seed-producer-push',
-                      email: ProducerSeed.user.email,
-                      name: ProducerSeed.user.name,
-                      role: AuthUser.producerRole,
-                      scoopName: ProducerSeed.user.scoopName,
-                    ),
-                  ),
-                )),
-                row(_Setting(
-                  icon: Symbols.mobile_off_rounded,
-                  title: 'Simuler une révocation',
-                  sub: 'Debug',
-                  bg: AppColors.redSoft,
-                  ink: AppColors.redInk,
-                  onTap: () async {
-                    await Get.find<SessionService>().revoke();
-                    Get.offAllNamed(Routes.revoked);
-                  },
-                )),
-              ],
               row(_Setting(
-                icon: Symbols.swap_horiz_rounded,
-                title: 'profile.changeRole'.tr,
-                sub: 'profile.changeRoleSub'.tr,
-                onTap: () async => _confirmWipeThen(
-                  title: 'Changer de rôle ?',
-                  message:
-                      'La session et les données non envoyées (hors ligne) seront effacées.',
-                  confirmLabel: 'Changer de rôle',
-                ),
-              )),
-              row(_Setting(
-                icon: Symbols.lock_rounded,
-                title: 'Verrouiller',
-                sub: 'Retour au code PIN',
-                onTap: () => Get.offAllNamed(Routes.unlock),
-              )),
-              row(_Setting(
-                icon: Symbols.logout_rounded,
-                title: 'Se déconnecter',
-                sub: 'Efface la session et les données de cet appareil',
+                icon: Symbols.policy_rounded,
+                title: 'Légal',
+                sub: 'Confidentialité, conditions, supprimer mon compte',
                 last: true,
-                onTap: () async => _confirmWipeThen(
-                  title: 'Se déconnecter ?',
-                  message:
-                      'La session et les données enregistrées sur ce téléphone seront effacées. Vous devrez vous reconnecter.',
-                  confirmLabel: 'Se déconnecter',
-                ),
+                onTap: () => Get.toNamed(Routes.legal),
               )),
             ]),
+            const SizedBox(height: 12),
+            _Group(children: [
+              row(_Setting(
+                icon: Symbols.refresh_rounded,
+                title: 'Actualiser mes données',
+                subWidget: Obx(() => Text(
+                      _refreshing.value
+                          ? 'Mise à jour en cours…'
+                          : (isProducer
+                              ? 'Recharger mon profil depuis le serveur'
+                              : '${s.activeProducers.length} fiches sur ce téléphone'),
+                      style: jakarta(13, color: AppColors.muted),
+                    )),
+                trailing: Obx(() => _refreshing.value
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2.4, color: AppColors.forest),
+                      )
+                    : const SizedBox.shrink()),
+                last: isProducer,
+                onTap: _refresh,
+              )),
+              if (!isProducer)
+                row(_Setting(
+                  icon: Symbols.lock_rounded,
+                  title: 'Verrouiller',
+                  sub: 'Retour au code PIN',
+                  last: true,
+                  onTap: () => Get.offAllNamed(Routes.unlock),
+                )),
+            ]),
+            const SizedBox(height: 14),
+            FadeSlideIn(
+              delay: Motion.stagger(i++, base: 150, step: 50),
+              offset: const Offset(30, 0),
+              child: _LogoutButton(onTap: _logout),
+            ),
             const SizedBox(height: 16),
             Center(
-                child: Text('v0.1.0 · Mbay Diaay',
-                    style: mono(9, color: AppColors.gray))),
+                child: Text('v0.1.0', style: mono(11, color: AppColors.gray))),
           ],
         ),
       ),
     ]);
-  }
-}
-
-Future<void> _confirmWipeThen({
-  required String title,
-  required String message,
-  required String confirmLabel,
-}) async {
-  final session = Get.find<SessionService>();
-  final pending = await session.hasPendingOutbox();
-  final ok = await confirmSheet(
-    title: title,
-    message: pending
-        ? '$message\n\nAttention : des saisies hors ligne ne sont pas encore synchronisées.'
-        : message,
-    confirmLabel: confirmLabel,
-    icon: Symbols.logout_rounded,
-    destructive: true,
-  );
-  if (!ok) return;
-  await session.revoke();
-  Get.offAllNamed(Routes.roleGate);
-}
-
-/// Connexion API technicien (email + OTP) — debug uniquement.
-Future<void> _connectApi(BuildContext context) async {
-  if (kReleaseMode) return;
-  final email = TextEditingController();
-  final password = TextEditingController();
-  final otp = TextEditingController();
-  final ok = await Get.dialog<bool>(
-    AlertDialog(
-      title: Text('Session API (debug)',
-          style: jakarta(16, weight: FontWeight.w700)),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-              controller: email,
-              decoration: const InputDecoration(labelText: 'E-mail'),
-              keyboardType: TextInputType.emailAddress),
-          TextField(
-              controller: password,
-              decoration: const InputDecoration(labelText: 'Mot de passe'),
-              obscureText: true),
-          TextField(
-              controller: otp,
-              decoration: const InputDecoration(labelText: 'OTP'),
-              keyboardType: TextInputType.number),
-        ],
-      ),
-      actions: [
-        TextButton(
-            onPressed: () => Get.back(result: false),
-            child: const Text('Annuler')),
-        TextButton(
-            onPressed: () => Get.back(result: true),
-            child: const Text('Connecter')),
-      ],
-    ),
-  );
-  if (ok != true) return;
-  try {
-    final auth = Get.find<AuthService>();
-    final challenge =
-        await auth.signIn(email: email.text.trim(), password: password.text);
-    await auth.verifyOtp(challengeId: challenge.id, code: otp.text.trim());
-    final me = await auth.me();
-    final scoop = me.scoopName ?? me.role;
-    showToast(
-      scoop.isEmpty ? 'API connectée' : 'API · $scoop',
-      icon: Symbols.check_circle_rounded,
-    );
-  } catch (e) {
-    debugPrint("[ERROR][Profile._connectApi] $e");
-    showToast('Connexion API impossible', icon: Symbols.cloud_off_rounded);
   }
 }
 
@@ -309,7 +338,7 @@ class _Group extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
         decoration: BoxDecoration(
             color: Colors.white, borderRadius: BorderRadius.circular(22)),
         child: Column(children: children),
@@ -324,8 +353,6 @@ class _Setting extends StatelessWidget {
     this.subWidget,
     this.trailing,
     this.onTap,
-    this.bg = AppColors.sage,
-    this.ink = AppColors.ink,
     this.last = false,
   });
 
@@ -335,8 +362,6 @@ class _Setting extends StatelessWidget {
   final Widget? subWidget;
   final Widget? trailing;
   final VoidCallback? onTap;
-  final Color bg;
-  final Color ink;
   final bool last;
 
   @override
@@ -344,7 +369,7 @@ class _Setting extends StatelessWidget {
         scale: .97,
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 9),
+          padding: const EdgeInsets.symmetric(vertical: 14),
           decoration: BoxDecoration(
             border: last
                 ? null
@@ -352,56 +377,362 @@ class _Setting extends StatelessWidget {
           ),
           child: Row(children: [
             IconTile(icon,
-                size: 34,
-                radius: 11,
-                bg: bg,
-                fg: ink == AppColors.ink ? AppColors.forest : ink,
-                iconSize: 18),
-            const SizedBox(width: 12),
+                size: 44,
+                radius: 14,
+                bg: AppColors.sage,
+                fg: AppColors.forest,
+                iconSize: 23),
+            const SizedBox(width: 14),
             Expanded(
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(title,
-                        style:
-                            jakarta(12, weight: FontWeight.w800, color: ink)),
+                        style: jakarta(16,
+                            weight: FontWeight.w800, color: AppColors.ink)),
                     subWidget ??
                         Text(sub ?? '',
-                            style: jakarta(10, color: AppColors.muted)),
+                            style: jakarta(13, color: AppColors.muted)),
                   ]),
             ),
             trailing ??
                 const Sym(Symbols.chevron_right_rounded,
-                    size: 18, color: AppColors.faint),
+                    size: 24, color: AppColors.faint),
           ]),
         ),
       );
 }
 
-class _Toggle extends StatelessWidget {
-  const _Toggle({required this.value});
-  final bool value;
+/// Bouton « Se déconnecter » : pleine largeur, bien visible, en rouge doux.
+class _LogoutButton extends StatelessWidget {
+  const _LogoutButton({required this.onTap});
+
+  final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => AnimatedContainer(
-        duration: Motion.medium,
-        width: 44,
-        height: 26,
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-            color: value ? AppColors.forest : AppColors.sand,
-            borderRadius: BorderRadius.circular(13)),
-        child: AnimatedAlign(
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'Se déconnecter',
+      excludeSemantics: true,
+      child: Pressable(
+        onTap: onTap,
+        child: Container(
+          height: 60,
+          decoration: BoxDecoration(
+            color: AppColors.redSoft,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          alignment: Alignment.center,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            const Sym(Symbols.logout_rounded,
+                size: 23, color: AppColors.redInk),
+            const SizedBox(width: 10),
+            Text('Se déconnecter',
+                style: jakarta(15,
+                    weight: FontWeight.w800, color: AppColors.redInk)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Feuille « Langue » : Français / Wolof, chacun avec son drapeau.
+class _LanguageSheet extends StatefulWidget {
+  const _LanguageSheet({required this.current});
+  final String current;
+
+  @override
+  State<_LanguageSheet> createState() => _LanguageSheetState();
+}
+
+class _LanguageSheetState extends State<_LanguageSheet> {
+  late String _code = widget.current;
+
+  void _choose(String code) {
+    HapticFeedback.selectionClick();
+    setState(() => _code = code);
+    // Laisse voir la coche avant de fermer.
+    Future.delayed(const Duration(milliseconds: 280), () {
+      if (mounted) Get.back(result: code);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: EdgeInsets.fromLTRB(
+            18, 10, 18, 18 + MediaQuery.paddingOf(context).bottom),
+        decoration: const BoxDecoration(
+          color: AppColors.cream,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 42,
+                height: 5,
+                decoration: BoxDecoration(
+                    color: AppColors.handle,
+                    borderRadius: BorderRadius.circular(9)),
+              ),
+            ),
+            const SizedBox(height: 18),
+            Text('Choisir la langue', style: display(24, color: AppColors.ink)),
+            const SizedBox(height: 4),
+            Text('Tànnal sa làkk',
+                style: jakarta(14,
+                    weight: FontWeight.w600, color: AppColors.muted)),
+            const SizedBox(height: 18),
+            FadeSlideIn(
+              child: _LanguageCard(
+                flag: const _FranceFlag(width: 52),
+                title: 'Français',
+                sub: 'Langue complète',
+                selected: _code == 'fr',
+                onTap: () => _choose('fr'),
+              ),
+            ),
+            const SizedBox(height: 10),
+            FadeSlideIn(
+              delay: Motion.stagger(1),
+              child: _LanguageCard(
+                flag: const SenegalFlag(width: 52),
+                title: 'Wolof',
+                sub: 'Traduction en cours',
+                selected: _code == 'wo',
+                onTap: () => _choose('wo'),
+              ),
+            ),
+          ],
+        ),
+      );
+}
+
+class _LanguageCard extends StatelessWidget {
+  const _LanguageCard({
+    required this.flag,
+    required this.title,
+    required this.sub,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final Widget flag;
+  final String title;
+  final String sub;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Pressable(
+        onTap: onTap,
+        child: AnimatedContainer(
           duration: Motion.medium,
-          curve: Motion.spring,
-          alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-          child: Container(
-            width: 20,
-            height: 20,
-            decoration: BoxDecoration(
-                color: value ? AppColors.lime : Colors.white,
-                shape: BoxShape.circle),
+          curve: Motion.smooth,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: selected ? AppColors.forest : Colors.white,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+                color: selected ? AppColors.forest : AppColors.sand,
+                width: 1.5),
+          ),
+          child: Row(children: [
+            flag,
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title,
+                      style: jakarta(18,
+                          weight: FontWeight.w800,
+                          color: selected ? Colors.white : AppColors.ink)),
+                  const SizedBox(height: 2),
+                  Text(sub,
+                      style: jakarta(13,
+                          color: selected
+                              ? AppColors.white(.7)
+                              : AppColors.muted)),
+                ],
+              ),
+            ),
+            AnimatedScale(
+              scale: selected ? 1 : 0,
+              duration: Motion.medium,
+              curve: Curves.easeOutBack,
+              child: Container(
+                width: 30,
+                height: 30,
+                decoration: const BoxDecoration(
+                    color: AppColors.lime, shape: BoxShape.circle),
+                child: const Sym(Symbols.check_rounded,
+                    size: 20, color: AppColors.forest),
+              ),
+            ),
+          ]),
+        ),
+      );
+}
+
+/// Drapeau français (bleu, blanc, rouge), même gabarit que [SenegalFlag].
+class _FranceFlag extends StatelessWidget {
+  const _FranceFlag({this.width = 28});
+  final double width;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        label: 'France',
+        child: Container(
+          width: width,
+          height: width * 2 / 3,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(5),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.ink.withValues(alpha: .18),
+                blurRadius: 3,
+                offset: const Offset(0, 1),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(5),
+            child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: ColoredBox(color: Color(0xFF0055A4))),
+                  Expanded(child: ColoredBox(color: Colors.white)),
+                  Expanded(child: ColoredBox(color: Color(0xFFEF4135))),
+                ]),
           ),
         ),
       );
+}
+
+/// Pastille d'état réseau (vert en ligne, orange hors ligne).
+class _NetDot extends StatelessWidget {
+  const _NetDot({required this.online});
+  final bool online;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: online ? AppColors.sage : AppColors.amberIconBg,
+          borderRadius: BorderRadius.circular(99),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: online ? AppColors.green : AppColors.orange,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(online ? 'En ligne' : 'Hors ligne',
+              style: jakarta(12,
+                  weight: FontWeight.w800,
+                  color: online ? AppColors.forest : AppColors.amberInk)),
+        ]),
+      );
+}
+
+/// Feuille « Aide et contact » : écrire ou appeler le CRADESC.
+class _HelpSheet extends StatelessWidget {
+  const _HelpSheet({required this.onMail, required this.onCall});
+  final VoidCallback onMail;
+  final VoidCallback onCall;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget action(IconData icon, String title, String sub, VoidCallback onTap,
+            {bool dark = false}) =>
+        Pressable(
+          onTap: () {
+            Get.back();
+            onTap();
+          },
+          child: Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: dark ? AppColors.forest : Colors.white,
+              borderRadius: BorderRadius.circular(22),
+            ),
+            child: Row(children: [
+              IconTile(icon,
+                  size: 48,
+                  radius: 16,
+                  bg: dark ? AppColors.lime : AppColors.sage,
+                  iconSize: 24),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title,
+                        style: jakarta(17,
+                            weight: FontWeight.w800,
+                            color: dark ? Colors.white : AppColors.ink)),
+                    const SizedBox(height: 2),
+                    Text(sub,
+                        style: jakarta(13,
+                            color:
+                                dark ? AppColors.white(.7) : AppColors.muted)),
+                  ],
+                ),
+              ),
+              Sym(Symbols.chevron_right_rounded,
+                  size: 24,
+                  color: dark ? AppColors.white(.6) : AppColors.faint),
+            ]),
+          ),
+        );
+    return Container(
+      padding: EdgeInsets.fromLTRB(
+          18, 10, 18, 18 + MediaQuery.paddingOf(context).bottom),
+      decoration: const BoxDecoration(
+        color: AppColors.cream,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Center(
+            child: Container(
+              width: 42,
+              height: 5,
+              decoration: BoxDecoration(
+                  color: AppColors.handle,
+                  borderRadius: BorderRadius.circular(9)),
+            ),
+          ),
+          const SizedBox(height: 18),
+          Text('Besoin d\'aide ?', style: display(24, color: AppColors.ink)),
+          const SizedBox(height: 4),
+          Text('Le CRADESC vous répond, du lundi au vendredi.',
+              style: jakarta(14, color: AppColors.muted)),
+          const SizedBox(height: 18),
+          FadeSlideIn(
+            child: action(
+                Symbols.call_rounded, 'Appeler', Cradesc.phone, onCall,
+                dark: true),
+          ),
+          const SizedBox(height: 10),
+          FadeSlideIn(
+            delay: Motion.stagger(1),
+            child: action(Symbols.mail_rounded, 'Écrire un e-mail',
+                Cradesc.email, onMail),
+          ),
+        ],
+      ),
+    );
+  }
 }

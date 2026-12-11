@@ -38,17 +38,20 @@ class SplashController extends GetxController {
         if (!hasSession && persisted != null) {
           unawaited(session.clearProducerUser());
         }
+        // Pas connecté → toujours le choix du rôle au démarrage.
+        if (!hasSession) {
+          SessionService.safeOffAllNamed(Routes.roleGate);
+          return;
+        }
         SessionService.safeOffAllNamed(
-          hasSession ? Routes.producerHome : Routes.authIntent,
-          arguments: hasSession
-              ? (persisted ??
-                  const AuthUser(
-                    id: 'local-producer',
-                    email: '',
-                    name: 'Producteur',
-                    role: 'producteur',
-                  ))
-              : AppRole.producer,
+          Routes.producerHome,
+          arguments: persisted ??
+              const AuthUser(
+                id: 'local-producer',
+                email: '',
+                name: 'Producteur',
+                role: 'producteur',
+              ),
         );
         return;
       }
@@ -74,11 +77,8 @@ class SplashController extends GetxController {
         SessionService.safeOffAllNamed(Routes.unlock);
         return;
       }
-      if (role == AppRole.technician) {
-        SessionService.safeOffAllNamed(Routes.authIntent,
-            arguments: AppRole.technician);
-        return;
-      }
+      // Pas connecté (technicien non activé ou aucun rôle) → choix du rôle,
+      // même si un rôle avait été choisi lors d’une visite précédente.
       SessionService.safeOffAllNamed(Routes.roleGate);
     });
   }

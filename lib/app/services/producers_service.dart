@@ -50,9 +50,8 @@ class ProducersService extends GetxService {
       'lastName': lastName,
       'sex': (sex == 'F' || sex == 'H') ? sex : 'H',
       'age': (age != null && age > 0) ? age : null,
-      'phone': (phone != null && phone.isNotEmpty)
-          ? _normalizePhone(phone)
-          : '',
+      'phone':
+          (phone != null && phone.isNotEmpty) ? _normalizePhone(phone) : '',
       'cni': cni?.trim() ?? '',
       'village': village ?? '',
       'orgId': org ?? '',
@@ -92,8 +91,11 @@ class ProducersService extends GetxService {
   }
 
   /// Joindre une pièce au dossier (remplace l’ancien upload photo create).
-  Future<void> uploadDossierDocument(String dossierId, String filePath) =>
-      _client.postFile('/dossiers/$dossierId/documents', filePath);
+  /// `POST /dossiers/:id/files` (multipart `file` + `kind`).
+  Future<void> uploadDossierDocument(String dossierId, String filePath,
+          {String kind = 'cni'}) =>
+      _client.postFile('/dossiers/$dossierId/files', filePath,
+          fields: {'kind': kind});
 
   /// `PATCH /producers/{id}` — `UpdateProducerDto` (fiche déjà existante).
   Future<void> update(
@@ -132,8 +134,12 @@ class ProducersService extends GetxService {
   Future<void> uploadPhoto(String producerId, String filePath) =>
       _client.putFile('/producers/$producerId/photo', filePath);
 
+  /// Photo de la CNI (recto ou verso) sur une fiche existante :
+  /// `POST /producers/:id/pieces` (kind = cni). Ne remplace plus la photo
+  /// de profil (`PUT /producers/:id/photo`).
   Future<void> uploadCniPhoto(String producerId, String filePath) =>
-      uploadPhoto(producerId, filePath);
+      _client.postFile('/producers/$producerId/pieces', filePath,
+          fields: {'kind': 'cni'});
 
   static String _normalizePhone(String raw) {
     final digits = raw.replaceAll(RegExp(r'\D'), '');

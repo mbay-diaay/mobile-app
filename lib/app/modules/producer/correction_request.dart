@@ -37,9 +37,8 @@ class CorrectionRequestController extends GetxController {
     } else if (arg is AuthUser) {
       final name = arg.name.trim().isEmpty ? 'Votre fiche' : arg.name.trim();
       final parts = name.split(RegExp(r'\s+'));
-      final initials = parts.length >= 2
-          ? '${parts.first[0]}${parts.last[0]}'
-          : name[0];
+      final initials =
+          parts.length >= 2 ? '${parts.first[0]}${parts.last[0]}' : name[0];
       producer = Producer(
         initials: initials.toUpperCase(),
         name: name,
@@ -113,8 +112,7 @@ class CorrectionRequestController extends GetxController {
       error.value = 'Demande enregistrée en local — envoi serveur impossible.';
       Get.offNamed(Routes.success, arguments: {
         'title': 'Demande enregistrée',
-        'sub':
-            '${producer.name}\n${field.value} : $to\nEn attente de synchro.',
+        'sub': '${producer.name}\n${field.value} : $to\nEn attente de synchro.',
         'cta': "Retour à l'accueil",
       });
     } finally {
@@ -149,8 +147,8 @@ class CorrectionRequestView extends GetView<CorrectionRequestController> {
                     SquareIconButton(onTap: Get.back),
                     const SizedBox(width: 10),
                     Expanded(
-                        child:
-                            Text('Demander une correction', style: display(22))),
+                        child: Text('Demander une correction',
+                            style: display(22))),
                   ]),
                 ),
                 const SizedBox(height: 12),
@@ -214,13 +212,10 @@ class CorrectionRequestView extends GetView<CorrectionRequestController> {
                 const Spacer(),
                 const SizedBox(height: 16),
                 Obx(() => SwipeCta(
-                      label: c.busy.value
-                          ? 'Envoi…'
-                          : 'Glissez pour envoyer',
+                      label: c.busy.value ? 'Envoi…' : 'Glissez pour envoyer',
                       icon: Symbols.send_rounded,
-                      onConfirm: c.detailOk.value && !c.busy.value
-                          ? c.submit
-                          : null,
+                      onConfirm:
+                          c.detailOk.value && !c.busy.value ? c.submit : null,
                     )),
               ],
             ),

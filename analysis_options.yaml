@@ -3,6 +3,7 @@ analyzer:
     - build/**
     - android/**
     - ios/**
+    - macos/**
   # Canal stable récent signale flutter/material.dart comme déprécié au profit
   # de material_ui — hors périmètre store ; on ignore pour garder la CI verte.
   # Ne pas ignorer d'autres lints pour « passer » : la CI exige 0 issues

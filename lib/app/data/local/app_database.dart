@@ -65,9 +65,8 @@ class AppDatabase extends _$AppDatabase {
   Future<int> insertCommerce(LocalCommerceCompanion row) =>
       into(localCommerce).insert(row);
 
-  Future<List<LocalCommerceData>> allCommerce() => (select(localCommerce)
-        ..orderBy([(t) => OrderingTerm.desc(t.at)]))
-      .get();
+  Future<List<LocalCommerceData>> allCommerce() =>
+      (select(localCommerce)..orderBy([(t) => OrderingTerm.desc(t.at)])).get();
 
   Future<void> clearAll() async {
     await delete(outboxEntries).go();

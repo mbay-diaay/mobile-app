@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -6,7 +5,6 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
-import '../../data/producer_seed.dart';
 import '../../routes/app_routes.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
@@ -16,14 +14,6 @@ import '../../widgets/layout.dart';
 /// Accueil auth producteur — même charte que l’activation technicien.
 class ProducerWelcomeView extends StatelessWidget {
   const ProducerWelcomeView({super.key});
-
-  /// Compte mock Aïssa Diop — sans API, pour la démo.
-  Future<void> _enterSeed() async {
-    final session = Get.find<SessionService>();
-    await session.setAppRole(AppRole.producer);
-    await session.saveProducerUser(ProducerSeed.user);
-    Get.offAllNamed(Routes.producerHome, arguments: ProducerSeed.user);
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -131,18 +121,6 @@ class ProducerWelcomeView extends StatelessWidget {
                       ),
                     ),
                     const Spacer(),
-                    if (!kReleaseMode) ...[
-                      Center(
-                        child: TextButton(
-                          onPressed: _enterSeed,
-                          child: Text('auth.prod.seed'.tr,
-                              style: jakarta(12,
-                                  weight: FontWeight.w700,
-                                  color: AppColors.forest)),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                    ],
                     Text(
                       'auth.prod.phoneOnly'.tr,
                       textAlign: TextAlign.center,
@@ -178,7 +156,8 @@ class _PreviewChip extends StatelessWidget {
               textAlign: TextAlign.center,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: jakarta(11, weight: FontWeight.w700, color: AppColors.forest)),
+              style: jakarta(11,
+                  weight: FontWeight.w700, color: AppColors.forest)),
         ]),
       );
 }

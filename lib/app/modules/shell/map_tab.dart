@@ -1,282 +1,125 @@
-import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter_map/flutter_map.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:get/get.dart';
-import 'package:latlong2/latlong.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
-import '../../data/mock_data.dart' show Plot;
+import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
+import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
+import '../../widgets/map_canvas.dart';
+import 'home.dart' show pickProducerForSurvey;
 import 'shell.dart';
 
-/// 13 · Carte Leaflet (`flutter_map`) + tuiles OSM + GPS / parcelles session.
-///
-/// Garde-fou perf : markers **filtrés au viewport** (+ plafond) — jamais 3 k
-/// markers montés d’un coup. Au zoom bas, regroupement grille simple.
-class MapTab extends StatefulWidget {
-  const MapTab({super.key});
+/// 13 · Carte des parcelles. L'API ne garde qu'un point par parcelle (`lat`, `lng`) :
+/// chaque parcelle est un repère, placé à l'échelle sur le quadrillage.
+class MapController extends GetxController {
+  final session = Get.find<SessionService>();
+  final loading = false.obs;
+  final loaded = 0.obs;
+  final toLoad = 0.obs;
+  final transform = TransformationController();
 
   @override
-  State<MapTab> createState() => _MapTabState();
+  void onReady() {
+    super.onReady();
+    loadAll();
+  }
+
+  /// Lit les parcelles des fiches pas encore ouvertes (4 à la fois).
+  Future<void> loadAll() async {
+    if (loading.value) return;
+    final todo = [
+      for (final p in session.activeProducers)
+        if (p.remoteId != null && !session.plots.containsKey(p.code)) p
+    ];
+    if (todo.isEmpty) return;
+    loading.value = true;
+    loaded.value = 0;
+    toLoad.value = todo.length;
+    try {
+      for (var i = 0; i < todo.length; i += 4) {
+        await Future.wait([
+          for (final p in todo.skip(i).take(4))
+            session.loadPlots(p).catchError((Object e) {
+              debugPrint('[ERROR][MapController.loadAll] ${p.code} $e');
+            }).whenComplete(() => loaded.value++),
+        ]);
+      }
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  /// Parcelles géolocalisées, avec leur producteur.
+  List<(Producer, Plot)> get located => [
+        for (final p in session.activeProducers)
+          for (final pl in session.plotsOf(p))
+            if (pl.lat != null && pl.lng != null) (p, pl)
+      ];
+
+  void recenter() => transform.value = Matrix4.identity();
+
+  @override
+  void onClose() {
+    transform.dispose();
+    super.onClose();
+  }
 }
 
-class _MapTabState extends State<MapTab> {
-  static const _defaultCenter = LatLng(14.7167, -17.4677); // Dakar
-  /// Plafond dur de markers individuels (au-delà → clusters / cap).
-  static const _maxMarkers = 200;
-  final _map = MapController();
-  Position? _pos;
-  String? _gpsLabel;
-  LatLngBounds? _bounds;
-  double _zoom = 13;
-  Timer? _moveDebounce;
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_locate(move: true));
-  }
-
-  @override
-  void dispose() {
-    _moveDebounce?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _locate({bool move = false}) async {
-    try {
-      var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) {
-        perm = await Geolocator.requestPermission();
-      }
-      if (perm == LocationPermission.denied ||
-          perm == LocationPermission.deniedForever) {
-        setState(() => _gpsLabel = 'GPS refusé');
-        return;
-      }
-      final p = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 8),
-        ),
-      );
-      if (!mounted) return;
-      setState(() {
-        _pos = p;
-        _gpsLabel =
-            'GPS ±${p.accuracy.round()} m · ${p.latitude.toStringAsFixed(5)}, ${p.longitude.toStringAsFixed(5)}';
-      });
-      if (move) {
-        _map.move(LatLng(p.latitude, p.longitude), 15);
-      }
-    } catch (_) {
-      if (mounted) setState(() => _gpsLabel = 'GPS indisponible');
-    }
-  }
-
-  List<Plot> _plotsWithGps(SessionService s) {
-    final out = <Plot>[];
-    for (final list in s.plots.values) {
-      for (final p in list) {
-        if (p.lat != null && p.lng != null) out.add(p);
-      }
-    }
-    return out;
-  }
-
-  /// Parcelles dans le viewport (légère marge) — cœur du garde-fou.
-  List<Plot> _inViewport(List<Plot> all) {
-    final b = _bounds;
-    if (b == null) {
-      // Avant 1er event caméra : ne pas monter toute la flotte.
-      return all.length <= _maxMarkers ? all : all.take(_maxMarkers).toList();
-    }
-    final padLat = (b.north - b.south).abs() * 0.05;
-    final padLng = (b.east - b.west).abs() * 0.05;
-    final expanded = LatLngBounds(
-      LatLng(b.south - padLat, b.west - padLng),
-      LatLng(b.north + padLat, b.east + padLng),
-    );
-    return [
-      for (final p in all)
-        if (expanded.contains(LatLng(p.lat!, p.lng!))) p
-    ];
-  }
-
-  /// Zoom bas → clusters grille ; zoom haut → markers individuels (plafonnés).
-  List<Marker> _buildMarkers(List<Plot> inView) {
-    if (inView.isEmpty) return const [];
-
-    // Clustering grille quand trop de points ou zoom trop bas.
-    if (_zoom < 12 || inView.length > _maxMarkers) {
-      return _clusterMarkers(inView);
-    }
-    final capped = inView.length > _maxMarkers
-        ? inView.take(_maxMarkers).toList()
-        : inView;
-    return [
-      for (final p in capped)
-        Marker(
-          point: LatLng(p.lat!, p.lng!),
-          width: 36,
-          height: 36,
-          child: const Icon(Symbols.agriculture_rounded,
-              color: AppColors.forest, size: 28),
-        ),
-    ];
-  }
-
-  List<Marker> _clusterMarkers(List<Plot> plots) {
-    // Cellules ~ plus grossières à faible zoom.
-    final cell = _zoom < 9 ? 0.2 : (_zoom < 11 ? 0.08 : 0.03);
-    final buckets = <String, List<Plot>>{};
-    for (final p in plots) {
-      final kx = (p.lat! / cell).floor();
-      final ky = (p.lng! / cell).floor();
-      (buckets['$kx:$ky'] ??= []).add(p);
-    }
-    final markers = <Marker>[];
-    var emitted = 0;
-    for (final entry in buckets.entries) {
-      if (emitted >= _maxMarkers) break;
-      final group = entry.value;
-      if (group.length == 1) {
-        final p = group.first;
-        markers.add(Marker(
-          point: LatLng(p.lat!, p.lng!),
-          width: 36,
-          height: 36,
-          child: const Icon(Symbols.agriculture_rounded,
-              color: AppColors.forest, size: 28),
-        ));
-      } else {
-        var lat = 0.0, lng = 0.0;
-        for (final p in group) {
-          lat += p.lat!;
-          lng += p.lng!;
-        }
-        lat /= group.length;
-        lng /= group.length;
-        final n = group.length;
-        markers.add(Marker(
-          point: LatLng(lat, lng),
-          width: 44,
-          height: 44,
-          child: Container(
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: AppColors.lime,
-              shape: BoxShape.circle,
-              border: Border.all(color: AppColors.forest, width: 2),
-              boxShadow: [
-                BoxShadow(
-                  color: AppColors.forest.withValues(alpha: .25),
-                  blurRadius: 8,
-                ),
-              ],
-            ),
-            child: Text(
-              n > 99 ? '99+' : '$n',
-              style:
-                  jakarta(12, weight: FontWeight.w800, color: AppColors.forest),
-            ),
-          ),
-        ));
-      }
-      emitted++;
-    }
-    return markers;
-  }
-
-  void _onCamera(MapCamera camera, bool hasGesture) {
-    _moveDebounce?.cancel();
-    _moveDebounce = Timer(const Duration(milliseconds: 80), () {
-      if (!mounted) return;
-      setState(() {
-        _bounds = camera.visibleBounds;
-        _zoom = camera.zoom;
-      });
-    });
-  }
-
-  LatLng get _center {
-    if (_pos != null) return LatLng(_pos!.latitude, _pos!.longitude);
-    final s = Get.find<SessionService>();
-    final plots = _plotsWithGps(s);
-    if (plots.isNotEmpty) {
-      return LatLng(plots.first.lat!, plots.first.lng!);
-    }
-    return _defaultCenter;
-  }
+class MapTab extends GetView<MapController> {
+  const MapTab({super.key});
 
   @override
   Widget build(BuildContext context) {
     final s = Get.find<SessionService>();
     final bottom = ShellView.bottomInset(context);
-    final allGps = _plotsWithGps(s);
-    final inView = _inViewport(allGps);
-    final markers = _buildMarkers(inView);
-    final capped = inView.length > _maxMarkers || _zoom < 12;
     return StatusBarStyle(
       dark: false,
       child: Stack(children: [
+        const MapGridBackground(),
         Positioned.fill(
-          child: FlutterMap(
-            mapController: _map,
-            options: MapOptions(
-              initialCenter: _center,
-              initialZoom: 13,
-              minZoom: 5,
-              maxZoom: 19,
-              interactionOptions: const InteractionOptions(
-                flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
-              ),
-              onPositionChanged: _onCamera,
-              onMapReady: () {
-                try {
-                  final cam = _map.camera;
-                  setState(() {
-                    _bounds = cam.visibleBounds;
-                    _zoom = cam.zoom;
-                  });
-                } catch (_) {}
-              },
-            ),
-            children: [
-              TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: 'sn.mbaydiaay.mobile',
-                maxNativeZoom: 19,
-              ),
-              MarkerLayer(markers: [
-                ...markers,
-                if (_pos != null)
-                  Marker(
-                    point: LatLng(_pos!.latitude, _pos!.longitude),
-                    width: 40,
-                    height: 40,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: AppColors.lime,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: AppColors.forest, width: 2),
-                      ),
-                      child: const Icon(Symbols.my_location_rounded,
-                          color: AppColors.forest, size: 20),
-                    ),
-                  ),
-              ]),
-            ],
+          child: InteractiveViewer(
+            transformationController: controller.transform,
+            minScale: 1,
+            maxScale: 6,
+            child: Obx(() => _Markers(
+                  items: controller.located,
+                  top: MediaQuery.paddingOf(context).top + 130,
+                  bottom: bottom + 90,
+                )),
           ),
         ),
+        Obx(() {
+          final empty = controller.located.isEmpty;
+          if (!empty && !controller.loading.value) {
+            return const SizedBox.shrink();
+          }
+          return Center(
+            child: FadeSlideIn(
+              child: Container(
+                margin: const EdgeInsets.symmetric(horizontal: 40),
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(20)),
+                child: Text(
+                  controller.loading.value
+                      ? 'Chargement des parcelles… ${controller.loaded.value}/${controller.toLoad.value}'
+                      : 'Aucune parcelle géolocalisée pour le moment.',
+                  textAlign: TextAlign.center,
+                  style: jakarta(13, weight: FontWeight.w700),
+                ),
+              ),
+            ),
+          );
+        }),
         SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
@@ -314,24 +157,30 @@ class _MapTabState extends State<MapTab> {
                 ),
               ),
               const SizedBox(height: 8),
-              FadeSlideIn(
-                delay: Motion.stagger(0, base: 150),
-                child: Chip2(
-                  label: _gpsLabel ?? 'GPS…',
-                  icon: Symbols.my_location_rounded,
-                  bg: Colors.white,
-                  fg: AppColors.ink,
-                  size: 10,
-                  onTap: () => _locate(move: true),
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                FadeSlideIn(
+                  delay: Motion.stagger(0, base: 150),
+                  scale: .6,
+                  offset: const Offset(0, -10),
+                  child: const Chip2(
+                      label: 'Hors ligne',
+                      icon: Symbols.offline_pin_rounded,
+                      bg: AppColors.lime,
+                      fg: AppColors.forest,
+                      size: 10),
                 ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                capped
-                    ? 'Leaflet · ${inView.length}/${allGps.length} dans la vue · clusters (zoomez)'
-                    : 'Leaflet · OpenStreetMap · ${inView.length}/${allGps.length} parcelle(s) GPS',
-                style: jakarta(11, color: AppColors.muted),
-              ),
+                FadeSlideIn(
+                  delay: Motion.stagger(1, base: 150),
+                  scale: .6,
+                  offset: const Offset(0, -10),
+                  child: Obx(() => Chip2(
+                      label: '${controller.located.length} parcelles',
+                      dot: const _Swatch(AppColors.forest),
+                      bg: Colors.white,
+                      fg: AppColors.ink,
+                      size: 10)),
+                ),
+              ]),
             ]),
           ),
         ),
@@ -339,50 +188,128 @@ class _MapTabState extends State<MapTab> {
           right: 14,
           top: MediaQuery.paddingOf(context).top + 150,
           child: Column(children: [
-            FadeSlideIn(
-              delay: Motion.stagger(0, base: 400),
-              offset: const Offset(40, 0),
-              child: Pressable(
-                onTap: () => _locate(move: true),
-                child: Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(14),
+            for (final (i, icon) in const [
+              Symbols.my_location_rounded,
+              Symbols.layers_rounded
+            ].indexed) ...[
+              if (i > 0) const SizedBox(height: 6),
+              FadeSlideIn(
+                delay: Motion.stagger(i, base: 400),
+                offset: const Offset(40, 0),
+                child: Pressable(
+                  onTap: () => i == 0
+                      ? controller.recenter()
+                      : showToast('Fond de carte : satellite (hors ligne)',
+                          icon: icon),
+                  child: Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      boxShadow: const [
+                        BoxShadow(
+                            color: Color(0x26000000),
+                            blurRadius: 12,
+                            offset: Offset(0, 4))
+                      ],
+                    ),
+                    child: Icon(icon, size: 22),
                   ),
-                  child: const Icon(Symbols.my_location_rounded,
-                      color: AppColors.forest),
                 ),
               ),
-            ),
-            const SizedBox(height: 6),
-            FadeSlideIn(
-              delay: Motion.stagger(1, base: 400),
-              offset: const Offset(40, 0),
-              child: Pressable(
-                onTap: () => Get.toNamed(Routes.survey),
-                child: Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: AppColors.lime,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: const Icon(Symbols.add_location_alt_rounded,
-                      color: AppColors.forest),
-                ),
-              ),
-            ),
+            ],
           ]),
         ),
         Positioned(
-          left: 0,
-          right: 0,
-          bottom: bottom - 20,
-          child: const SizedBox.shrink(),
+          left: 14,
+          right: 14,
+          bottom: bottom,
+          child: FadeSlideIn(
+            delay: const Duration(milliseconds: 500),
+            offset: const Offset(0, 60),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(20),
+                boxShadow: [
+                  BoxShadow(
+                      color: AppColors.forest.withValues(alpha: .35),
+                      blurRadius: 24,
+                      offset: const Offset(0, 10))
+                ],
+              ),
+              child: const SwipeCta(
+                label: 'Glissez pour relever une parcelle',
+                icon: Symbols.location_on_rounded,
+                // La page s'empile par-dessus : on ne l'attend pas, la poignée repart une fois recouverte.
+                onConfirm: pickProducerForSurvey,
+              ),
+            ),
+          ),
         ),
       ]),
     );
   }
+}
+
+class _Swatch extends StatelessWidget {
+  const _Swatch(this.color);
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+      width: 9,
+      height: 9,
+      decoration:
+          BoxDecoration(color: color, borderRadius: BorderRadius.circular(3)));
+}
+
+/// Repères des parcelles, projetés (équirectangulaire) dans la zone visible.
+class _Markers extends StatelessWidget {
+  const _Markers(
+      {required this.items, required this.top, required this.bottom});
+  final List<(Producer, Plot)> items;
+  final double top;
+  final double bottom;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (_, box) {
+        if (items.isEmpty) return const SizedBox.expand();
+        var minLat = 90.0, maxLat = -90.0, minLng = 180.0, maxLng = -180.0;
+        for (final (_, pl) in items) {
+          minLat = pl.lat! < minLat ? pl.lat! : minLat;
+          maxLat = pl.lat! > maxLat ? pl.lat! : maxLat;
+          minLng = pl.lng! < minLng ? pl.lng! : minLng;
+          maxLng = pl.lng! > maxLng ? pl.lng! : maxLng;
+        }
+        const side = 40.0;
+        final w = box.maxWidth - 2 * side, h = box.maxHeight - top - bottom;
+        // Même échelle sur les deux axes (1° de longitude rétrécit avec la latitude).
+        final k = math.cos((minLat + maxLat) / 2 * math.pi / 180);
+        final spanX = math.max((maxLng - minLng) * k, 1e-6);
+        final spanY = math.max(maxLat - minLat, 1e-6);
+        final scale = math.min(w / spanX, h / spanY);
+        final ox = side + (w - spanX * scale) / 2;
+        final oy = top + (h - spanY * scale) / 2;
+        return Stack(children: [
+          for (final (i, (p, pl)) in items.indexed)
+            Positioned(
+              left: ox + (pl.lng! - minLng) * k * scale - 18,
+              top: oy + (maxLat - pl.lat!) * scale - 40,
+              child: FadeSlideIn(
+                delay: Motion.stagger(i % 20, base: 200, step: 40),
+                scale: .4,
+                offset: const Offset(0, -20),
+                child: Pressable(
+                  onTap: () => Get.toNamed(Routes.producer, arguments: p),
+                  child: Tooltip(
+                    message: '${pl.title} · ${pl.area}\n${p.name}',
+                    child: const Sym(Symbols.location_on_rounded,
+                        size: 40, color: AppColors.forest, fill: true),
+                  ),
+                ),
+              ),
+            ),
+        ]);
+      });
 }

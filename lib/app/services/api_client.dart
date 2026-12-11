@@ -23,6 +23,16 @@ class ApiException implements Exception {
 
   bool get isNetwork => code == 'NETWORK';
 
+  /// Réponse brute de l'API pour le débogage (« HTTP 401 · UNAUTHORIZED · … »).
+  /// À n'afficher qu'en build debug.
+  String get debugLine =>
+      'HTTP ${status ?? '—'} · $code · ${message.isEmpty ? '(sans message)' : message}'
+      '${details == null ? '' : '\n$details'}';
+
+  /// [userMessage] + la réponse brute de l'API en build debug.
+  String get userMessageDebug =>
+      kReleaseMode ? userMessage : '$userMessage\n\n[API] $debugLine';
+
   /// Message affichable à l'utilisateur, en français.
   String get userMessage => switch (code) {
         'NETWORK' => 'Pas de connexion. Vérifiez votre réseau et réessayez.',
@@ -55,7 +65,9 @@ class ApiException implements Exception {
         'NOT_FOUND' => message.isEmpty
             ? 'Cette fonction n’est pas encore disponible sur le serveur.'
             : message,
-        'BAD_REQUEST' || 'VALIDATION_ERROR' || 'VALIDATION' =>
+        'BAD_REQUEST' ||
+        'VALIDATION_ERROR' ||
+        'VALIDATION' =>
           _friendlyValidationMessage(message, details),
         _ => _looksLikeValidationDump(message)
             ? 'Vérifiez les informations saisies.'
@@ -269,8 +281,8 @@ class ApiClient extends GetxService {
 
   /// Envoi d'un fichier (multipart POST). Même renouvellement de session que [request].
   Future<dynamic> postFile(String path, String filePath,
-          {String field = 'file'}) =>
-      _multipart('POST', path, filePath, field: field);
+          {String field = 'file', Map<String, String> fields = const {}}) =>
+      _multipart('POST', path, filePath, field: field, fields: fields);
 
   /// Envoi d'un fichier (multipart PUT) — ex. `PUT /producers/{id}/photo`.
   Future<dynamic> putFile(String path, String filePath,
@@ -278,7 +290,7 @@ class ApiClient extends GetxService {
       _multipart('PUT', path, filePath, field: field);
 
   Future<dynamic> _multipart(String method, String path, String filePath,
-      {String field = 'file'}) async {
+      {String field = 'file', Map<String, String> fields = const {}}) async {
     if (isLocalSession || protectSeedSession) {
       throw const ApiException(
         'NETWORK',
@@ -286,12 +298,14 @@ class ApiClient extends GetxService {
       );
     }
     if (Get.isRegistered<NetworkService>() &&
-        !Get.find<NetworkService>().online.value) {
-      throw const ApiException('NETWORK', 'Réseau indisponible');
+        Get.find<NetworkService>().simulatedOffline.value) {
+      throw const ApiException('NETWORK',
+          'Mode hors ligne simulé (Profil › Réseau) : requête non envoyée');
     }
     Future<http.Response> once() async {
       final req = http.MultipartRequest(method, _uri(path))
         ..headers['Accept'] = 'application/json'
+        ..fields.addAll(fields)
         ..files.add(await http.MultipartFile.fromPath(field, filePath));
       if (_accessToken != null) {
         req.headers['Authorization'] = 'Bearer $_accessToken';
@@ -320,10 +334,13 @@ class ApiClient extends GetxService {
 
   Future<http.Response> _send(String method, String path,
       {Object? body, Map<String, dynamic>? query}) async {
-    // Simulation hors ligne (Profil › Réseau) : aucune requête réseau.
+    // Seule la simulation volontaire (Profil › Réseau) bloque l'envoi. Le
+    // détecteur de connexion de l'appareil peut se tromper (simulateur, filaire,
+    // VPN…) : on essaie toujours, une vraie coupure remonte en SocketException.
     if (Get.isRegistered<NetworkService>() &&
-        !Get.find<NetworkService>().online.value) {
-      throw const ApiException('NETWORK', 'Réseau indisponible');
+        Get.find<NetworkService>().simulatedOffline.value) {
+      throw const ApiException('NETWORK',
+          'Mode hors ligne simulé (Profil › Réseau) : requête non envoyée');
     }
     final req = http.Request(method, _uri(path, query))
       ..headers.addAll(_headers);
@@ -333,8 +350,10 @@ class ApiClient extends GetxService {
       return await http.Response.fromStream(streamed);
     } on TimeoutException {
       throw const ApiException('NETWORK', 'Délai dépassé');
-    } on SocketException {
-      throw const ApiException('NETWORK', 'Réseau indisponible');
+    } on SocketException catch (e) {
+      throw ApiException(
+          'NETWORK', 'Connexion refusée par le réseau : ${e.message}',
+          details: 'URL : ${_uri(path, query)}');
     } on http.ClientException catch (e) {
       final m = e.message;
       // macOS / certains clients : « Cannot POST /v1/… » quand la route n’existe pas.
@@ -347,7 +366,8 @@ class ApiClient extends GetxService {
           m.contains('/auth/producer')) {
         throw ApiException('NOT_FOUND', m, status: 404);
       }
-      throw const ApiException('NETWORK', 'Réseau indisponible');
+      throw ApiException('NETWORK', 'Requête impossible : $m',
+          details: 'URL : ${_uri(path, query)}');
     }
   }
 

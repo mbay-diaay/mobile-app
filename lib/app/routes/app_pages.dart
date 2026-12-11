@@ -19,11 +19,17 @@ import '../modules/producer/producer_space.dart';
 import '../modules/producer_app/producer_crop_detail.dart';
 import '../modules/producer_app/producer_crops_list.dart';
 import '../modules/producer_app/producer_finances.dart';
-import '../modules/producer_app/producer_home.dart';
 import '../modules/producer_app/producer_login.dart';
 import '../modules/producer_app/producer_plots_map.dart';
 import '../modules/producer_app/producer_register.dart';
 import '../modules/producer_app/producer_welcome.dart';
+import '../modules/account/delete_account.dart';
+import '../modules/account/edit_profile.dart';
+import '../modules/account/legal.dart';
+import '../modules/producer_space/dossier_page.dart';
+import '../modules/producer_space/money_forms.dart';
+import '../modules/producer_space/producer_shell.dart';
+import '../modules/account/my_fiche.dart';
 import '../modules/shell/shell.dart';
 import '../modules/splash/splash.dart';
 import '../modules/survey/crop_calendar.dart';
@@ -52,22 +58,23 @@ abstract final class AppPages {
       name: Routes.roleGate,
       page: () => const RoleGateView(),
       binding: BindingsBuilder.put(() => RoleGateController()),
-      transition: Transition.fadeIn,
-      transitionDuration: Motion.medium,
+      // Arrive en fondu (démarrage), puis glisse sous la page suivante.
+      customTransition: NaturalSlideTransition(fadeIn: true),
+      transitionDuration: NaturalSlideTransition.duration,
     ),
     GetPage(
       name: Routes.authIntent,
       page: () => const AuthIntentView(),
       binding: BindingsBuilder.put(() => AuthIntentController()),
-      transition: Transition.fadeIn,
-      transitionDuration: Motion.medium,
+      customTransition: NaturalSlideTransition(),
+      transitionDuration: NaturalSlideTransition.duration,
     ),
     GetPage(
       name: Routes.phone,
       page: () => const PhoneView(),
       binding: BindingsBuilder.put(() => PhoneController()),
-      customTransition: SlidePushTransition(fadeIn: true),
-      transitionDuration: Motion.slow,
+      customTransition: NaturalSlideTransition(),
+      transitionDuration: NaturalSlideTransition.duration,
     ),
     GetPage(
       name: Routes.producerWelcome,
@@ -79,20 +86,35 @@ abstract final class AppPages {
       name: Routes.producerLogin,
       page: () => const ProducerLoginView(),
       binding: BindingsBuilder.put(() => ProducerLoginController()),
-      transition: Transition.downToUp,
+      customTransition: NaturalSlideTransition(),
+      transitionDuration: NaturalSlideTransition.duration,
     ),
     GetPage(
       name: Routes.producerRegister,
       page: () => const ProducerRegisterView(),
       binding: BindingsBuilder.put(() => ProducerRegisterController()),
-      transition: Transition.downToUp,
+      customTransition: NaturalSlideTransition(),
+      transitionDuration: NaturalSlideTransition.duration,
     ),
     GetPage(
       name: Routes.producerHome,
-      page: () => const ProducerHomeView(),
-      binding: BindingsBuilder.put(() => ProducerHomeController()),
+      // Espace producteur (distinct du technicien) : Accueil, Argent, Cultures, Profil.
+      page: () => const ProducerShellView(),
+      binding: ProducerShellBinding(),
       transition: Transition.fadeIn,
       transitionDuration: Motion.medium,
+    ),
+    GetPage(
+      name: Routes.producerExpenseNew,
+      page: () => const ExpenseFormView(),
+      transition: Transition.downToUp,
+      transitionDuration: Motion.page,
+    ),
+    GetPage(
+      name: Routes.producerSaleNew,
+      page: () => const SaleFormView(),
+      transition: Transition.downToUp,
+      transitionDuration: Motion.page,
     ),
     GetPage(
       name: Routes.smsCode,
@@ -222,6 +244,11 @@ abstract final class AppPages {
       transition: Transition.cupertino,
     ),
     GetPage(
+      name: Routes.techAlerts,
+      page: () => const TechAlertsPage(),
+      transition: Transition.cupertino,
+    ),
+    GetPage(
       name: Routes.producerCampaigns,
       page: () => const ProducerCampaignsPage(),
       transition: Transition.downToUp,
@@ -238,7 +265,7 @@ abstract final class AppPages {
     ),
     GetPage(
       name: Routes.producerDossier,
-      page: () => const ProducerDossierPage(),
+      page: () => const MyDossierView(),
       transition: Transition.downToUp,
     ),
     GetPage(
@@ -260,6 +287,36 @@ abstract final class AppPages {
       name: Routes.producerFinances,
       page: () => const ProducerFinancesPage(),
       transition: Transition.downToUp,
+    ),
+    GetPage(
+      name: Routes.accountEdit,
+      page: () => const EditProfileView(),
+      customTransition: NaturalSlideTransition(),
+      transitionDuration: NaturalSlideTransition.duration,
+    ),
+    GetPage(
+      name: Routes.accountFiche,
+      page: () => const MyFicheView(),
+      customTransition: NaturalSlideTransition(),
+      transitionDuration: NaturalSlideTransition.duration,
+    ),
+    GetPage(
+      name: Routes.legal,
+      page: () => const LegalMenuView(),
+      customTransition: NaturalSlideTransition(),
+      transitionDuration: NaturalSlideTransition.duration,
+    ),
+    GetPage(
+      name: Routes.legalDoc,
+      page: () => const LegalDocView(),
+      customTransition: NaturalSlideTransition(),
+      transitionDuration: NaturalSlideTransition.duration,
+    ),
+    GetPage(
+      name: Routes.accountDelete,
+      page: () => const DeleteAccountView(),
+      customTransition: NaturalSlideTransition(),
+      transitionDuration: NaturalSlideTransition.duration,
     ),
     GetPage(
       name: Routes.accountSettings,

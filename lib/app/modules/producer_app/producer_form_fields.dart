@@ -236,16 +236,15 @@ class _ProducerCropPickerState extends State<ProducerCropPicker> {
   @override
   Widget build(BuildContext context) {
     final selected = widget.value.trim();
-    final display = selected.isEmpty
-        ? null
-        : '${widget.label} · $selected';
+    final display = selected.isEmpty ? null : '${widget.label} · $selected';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (display != null) ...[
           Text(display,
-              style: jakarta(12, weight: FontWeight.w700, color: AppColors.forest)),
+              style: jakarta(12,
+                  weight: FontWeight.w700, color: AppColors.forest)),
           const SizedBox(height: 6),
         ],
         if (_customMode) ...[

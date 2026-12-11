@@ -32,9 +32,7 @@ class QuickSaleController extends GetxController {
     final arg = Get.arguments;
     if (arg is Producer) {
       // Même code, instance potentiellement différente → éviter crash Dropdown.
-      producer.value = producers
-          .where((p) => p.code == arg.code)
-          .firstOrNull;
+      producer.value = producers.where((p) => p.code == arg.code).firstOrNull;
     }
   }
 
@@ -170,8 +168,7 @@ class QuickSaleView extends GetView<QuickSaleController> {
                         keyboardType: const TextInputType.numberWithOptions(
                             decimal: true),
                         inputFormatters: [
-                          FilteringTextInputFormatter.allow(
-                              RegExp(r'[0-9.,]')),
+                          FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
                         ],
                         onChanged: (_) => c.producer.refresh(),
                         decoration: _dec('Quantité *'),
@@ -215,7 +212,8 @@ class QuickSaleView extends GetView<QuickSaleController> {
                 const Spacer(),
                 const SizedBox(height: 12),
                 Obx(() => OutlinedButton(
-                      onPressed: c.valid ? () => c.save(addAnother: true) : null,
+                      onPressed:
+                          c.valid ? () => c.save(addAnother: true) : null,
                       style: OutlinedButton.styleFrom(
                         foregroundColor: AppColors.forest,
                         side: const BorderSide(color: AppColors.forest),

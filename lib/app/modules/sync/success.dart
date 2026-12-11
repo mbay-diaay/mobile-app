@@ -47,8 +47,11 @@ class SuccessGroup {
 class SuccessView extends StatelessWidget {
   const SuccessView({super.key});
 
-  static void backHome() =>
-      Get.until((r) => r.settings.name == Routes.shell || r.isFirst);
+  static void backHome() => Get.until((r) =>
+      r.settings.name == Routes.shell ||
+      r.settings.name == Routes.producerHome ||
+      r.settings.name == Routes.producerPlanForm ||
+      r.isFirst);
 
   @override
   Widget build(BuildContext context) {

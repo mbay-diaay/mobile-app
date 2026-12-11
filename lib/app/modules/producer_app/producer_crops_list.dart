@@ -92,8 +92,7 @@ class _ProducerCropsListPageState extends State<ProducerCropsListPage> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        error =
-            'Impossible de charger les cultures (délai dépassé ou réseau).';
+        error = 'Impossible de charger les cultures (délai dépassé ou réseau).';
         loading = false;
       });
     }
@@ -127,14 +126,14 @@ class _ProducerCropsListPageState extends State<ProducerCropsListPage> {
         final plot =
             '${line['plotCode'] ?? line['plot'] ?? p['plotCode'] ?? p['plot'] ?? ''}'
                 .trim();
-        final sowing = '${line['sowingMonth'] ?? p['sowingMonth'] ?? ''}'.trim();
+        final sowing =
+            '${line['sowingMonth'] ?? p['sowingMonth'] ?? ''}'.trim();
         final merged = Map<String, dynamic>.from(p)..addAll(line);
         out.add(_CropListItem(
           crop: crop,
           detail: [
             if (plot.isNotEmpty) plot,
-            if (ha is num)
-              '${ha.toStringAsFixed(2).replaceAll('.', ',')} ha',
+            if (ha is num) '${ha.toStringAsFixed(2).replaceAll('.', ',')} ha',
             if (campaign.isNotEmpty) campaign,
             if (sowing.isNotEmpty) 'semis $sowing',
             status,
@@ -168,8 +167,7 @@ class _ProducerCropsListPageState extends State<ProducerCropsListPage> {
         out.add(_CropListItem(
           crop: crop,
           detail: [
-            if (ha is num)
-              '${ha.toStringAsFixed(2).replaceAll('.', ',')} ha',
+            if (ha is num) '${ha.toStringAsFixed(2).replaceAll('.', ',')} ha',
             if (kg is num) '${kg.round()} kg prévus',
             key == 'cooperative' ? 'coopérative' : 'personnel',
           ].join(' · '),
@@ -231,7 +229,8 @@ class _ProducerCropsListPageState extends State<ProducerCropsListPage> {
                     child: Text(
                       'Chargement de vos cultures…\nVous pouvez revenir en arrière à tout moment.',
                       textAlign: TextAlign.center,
-                      style: jakarta(12.5, color: AppColors.muted, height: 1.35),
+                      style:
+                          jakarta(12.5, color: AppColors.muted, height: 1.35),
                     ),
                   ),
                 ],

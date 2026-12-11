@@ -7,87 +7,89 @@ import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
-import '../../services/network_service.dart';
+import '../../services/api_client.dart';
+import '../../services/producer_repository.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
-import '../../widgets/empty_state.dart';
 import '../../widgets/layout.dart';
-import '../../widgets/local_paging.dart';
 import 'shell.dart';
 
 /// 09 · Recherche producteur
-///
-/// Pagination **UI locale** (fenêtre + scroll infini) pour 2–3 k fiches sans jank.
-/// L’annuaire reste en mémoire (`SessionService`) ; `paging.loadMoreRemote` est le
-/// point d’extension pour un vrai paging serveur (voir `ProducerRepository.fetchPage`).
 class ProducersController extends GetxController {
   final session = Get.find<SessionService>();
   final query = ''.obs;
-  final searchCtrl = TextEditingController();
 
   /// Vue des fiches archivées (restaurables) au lieu des fiches actives.
   final showArchived = false.obs;
 
-  /// Fenêtre locale + garde-fou fin de page (`remoteHasMore`, pas de loader infini).
-  final paging = LocalPaging(pageSize: 40, animCap: 12);
+  final repo = Get.find<ProducerRepository>();
 
-  Worker? _pagingReset;
-
-  /// Total affiché = annuaire réel (API / seed), hors archivées.
-  int get total => session.activeProducers.length;
+  /// Résultats de la recherche côté serveur pour [query] (fiches pas encore chargées).
+  final serverResults = <Producer>[].obs;
+  final searching = false.obs;
+  final searchError = RxnString();
 
   @override
   void onInit() {
     super.onInit();
-    // Recherche / filtre archivées → repartir du haut de liste.
-    _pagingReset = everAll([query, showArchived], (_) => paging.reset());
+    // Attente de frappe : on interroge le serveur 400 ms après la dernière lettre.
+    debounce(query, (_) => _searchServer(),
+        time: const Duration(milliseconds: 400));
   }
 
-  @override
-  void onClose() {
-    _pagingReset?.dispose();
-    searchCtrl.dispose();
-    super.onClose();
+  Future<void> _searchServer() async {
+    final q = query.value.trim();
+    if (q.length < 2 || showArchived.value) {
+      serverResults.clear();
+      searchError.value = null;
+      return;
+    }
+    searching.value = true;
+    try {
+      final found = await repo.search(q);
+      if (q != query.value.trim()) return; // saisie changée entre-temps
+      serverResults.assignAll(found);
+      searchError.value = null;
+    } on ApiException catch (e) {
+      debugPrint("[ERROR][ProducersController._searchServer] $e");
+      searchError.value = e.userMessage;
+    } finally {
+      searching.value = false;
+    }
   }
 
-  void clearQuery() {
-    searchCtrl.clear();
-    query.value = '';
+  /// Total annoncé par l'API, sinon le nombre de fiches chargées.
+  int get total => repo.total.value ?? session.activeProducers.length;
+
+  Future<void> refreshList() async {
+    final e = await session.refreshProducers();
+    if (e != null) showToast(e.userMessage, icon: Symbols.cloud_off_rounded);
+    if (query.value.trim().length >= 2) await _searchServer();
   }
 
-  static String _norm(String s) => s
-      .toLowerCase()
-      .replaceAll(RegExp(r'\s+'), '')
-      .replaceAll(RegExp(r'[éèêë]'), 'e')
-      .replaceAll(RegExp(r'[àâä]'), 'a')
-      .replaceAll(RegExp(r'[ôö]'), 'o')
-      .replaceAll(RegExp(r'[ùûü]'), 'u')
-      .replaceAll(RegExp(r'[îï]'), 'i')
-      .replaceAll('ç', 'c');
-
-  /// Résultats filtrés (recherche + actives/archivées) — liste complète en mémoire.
   List<Producer> get results {
-    final raw = query.value.trim();
-    final q = _norm(raw);
-    final digits = raw.replaceAll(RegExp(r'\D'), '');
+    final q = query.value.trim().toLowerCase();
     final all = showArchived.value
         ? session.archivedProducers
         : session.activeProducers;
-    if (q.isEmpty && digits.isEmpty) return all;
-    return all.where((p) {
-      final name = _norm(p.name);
-      final village = _norm(p.village);
-      final code = _norm(p.code);
-      final phone = p.phone.replaceAll(RegExp(r'\D'), '');
-      final hitText = q.isNotEmpty &&
-          (name.contains(q) || village.contains(q) || code.contains(q));
-      final hitPhone = digits.isNotEmpty && phone.contains(digits);
-      return hitText || hitPhone;
-    }).toList();
+    if (q.isEmpty) return all;
+    final local = all
+        .where((p) =>
+            p.name.toLowerCase().contains(q) ||
+            p.village.toLowerCase().contains(q) ||
+            p.code.toLowerCase().contains(q) ||
+            p.phone.replaceAll(' ', '').contains(q))
+        .toList();
+    if (showArchived.value) return local;
+    // Fiches trouvées par le serveur mais pas encore chargées (ni archivées ici).
+    final known = {for (final p in session.producers) p.code};
+    return [
+      ...local,
+      for (final p in serverResults)
+        if (!known.contains(p.code)) p
+    ];
   }
-
-  Future<void> loadMore() => paging.loadMore(results.length);
 }
 
 class ProducersTab extends GetView<ProducersController> {
@@ -102,7 +104,7 @@ class ProducersTab extends GetView<ProducersController> {
         DarkHeader(
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('producers.title'.tr, style: display(26, color: Colors.white)),
+            Text('Producteurs', style: display(26, color: Colors.white)),
             const SizedBox(height: 12),
             Container(
               height: 50,
@@ -114,51 +116,35 @@ class ProducersTab extends GetView<ProducersController> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: TextField(
-                    controller: controller.searchCtrl,
                     onChanged: (v) => controller.query.value = v,
                     style: jakarta(14, weight: FontWeight.w600),
                     decoration: InputDecoration(
                       border: InputBorder.none,
                       isCollapsed: true,
-                      hintText: 'producers.search'.tr,
+                      hintText: 'Nom, village ou téléphone',
                       hintStyle: jakarta(14, color: AppColors.muted),
                     ),
                   ),
                 ),
-                Obx(() => controller.query.value.isEmpty
-                    ? const SizedBox.shrink()
-                    : GestureDetector(
-                        onTap: controller.clearQuery,
-                        child: const Sym(Symbols.close_rounded,
-                            size: 20, color: AppColors.muted),
-                      )),
               ]),
             ),
             const SizedBox(height: 12),
-            Obx(() {
-              final filtered = controller.results;
-              final shown = controller.paging.visibleOf(filtered).length;
-              if (controller.showArchived.value) {
-                return Text('producers.archived'.tr,
+            Obx(() => controller.showArchived.value
+                ? Text('Fiches archivées · touchez une fiche pour la restaurer',
                     style: jakarta(11,
-                        weight: FontWeight.w600, color: AppColors.white(.65)));
-              }
-              final countLabel = filtered.length > controller.paging.pageSize
-                  ? 'producers.countPaged'.trParams({
-                      'shown': '$shown',
-                      'count': '${filtered.length}',
-                      'scoop': s.scoop,
-                    })
-                  : 'producers.count'.trParams({
-                      'count': '${filtered.length}',
-                      'scoop': s.scoop,
-                    });
-              return Text(
-                countLabel,
-                style: jakarta(11,
-                    weight: FontWeight.w600, color: AppColors.white(.65)),
-              );
-            }),
+                        weight: FontWeight.w600, color: AppColors.white(.65)))
+                : Text.rich(TextSpan(
+                    style: jakarta(11, color: AppColors.white(.65)),
+                    children: [
+                        TextSpan(
+                            text: '${controller.total}',
+                            style: jakarta(11,
+                                weight: FontWeight.w800,
+                                color: AppColors.lime)),
+                        TextSpan(text: ' producteurs · SCOOP ${s.scoop}'),
+                      ]))),
+            // Raccourcis sous le décompte : fiches à corriger, et accès aux fiches archivées
+            // (seulement s'il y en a, ou si on les consulte).
             Obx(() {
               final fix = s.toFix.length;
               final n = s.archivedProducers.length;
@@ -169,14 +155,12 @@ class ProducersTab extends GetView<ProducersController> {
                 child: Wrap(spacing: 6, runSpacing: 6, children: [
                   if (fix > 0)
                     Chip2(
-                        label: 'producers.fix'.trParams({'count': '$fix'}),
+                        label: '$fix à corriger',
                         icon: Symbols.error_rounded,
                         onTap: () => Get.toNamed(Routes.sync)),
                   if (n > 0 || on)
                     Chip2(
-                      label: on
-                          ? 'producers.backList'.tr
-                          : 'producers.archivedChip'.trParams({'count': '$n'}),
+                      label: on ? 'Retour aux fiches' : 'Archivées · $n',
                       icon: on
                           ? Symbols.arrow_back_rounded
                           : Symbols.inventory_2_rounded,
@@ -190,75 +174,74 @@ class ProducersTab extends GetView<ProducersController> {
           ]),
         ),
         Expanded(
-          child: Obx(() {
-            final filtered = controller.results;
-            if (filtered.isEmpty) {
-              final offline = !Get.find<NetworkService>().online.value;
-              final archived = controller.showArchived.value;
-              return EmptyState(
-                offline: offline && !archived,
-                icon: Symbols.person_search_rounded,
-                title: archived
-                    ? 'producers.noneArchived'.tr
-                    : (offline
-                        ? 'Annuaire indisponible hors ligne'
-                        : 'producers.empty'.tr),
-                subtitle: archived
-                    ? 'producers.noneArchivedHint'.tr
-                    : (offline
-                        ? 'Réessayez le réseau pour rafraîchir le cache local.'
-                        : 'producers.emptyHint'.tr),
-                actionLabel: offline && !archived
-                    ? 'Réessayer le réseau'
-                    : (archived ? null : 'Nouveau producteur'),
-                onAction: offline && !archived
-                    ? () {
-                        final net = Get.find<NetworkService>();
-                        if (!net.online.value) net.toggle();
-                        showToast(
-                          net.online.value
-                              ? 'offline.toastOn'.tr
-                              : 'Hors ligne (simulation active)',
-                          icon: net.online.value
-                              ? Symbols.wifi_rounded
-                              : Symbols.wifi_off_rounded,
-                        );
-                        Get.find<SessionService>().refreshProducers();
-                      }
-                    : () => Get.toNamed(Routes.newProducer),
-              );
-            }
-            // Toucher visibleCount / loadingMore / remoteHasMore pour Obx.
-            final paging = controller.paging;
-            final visible = paging.visibleOf(filtered);
-            final hasMore = paging.hasMore(filtered.length);
-            final footer = hasMore || paging.loadingMore.value;
-            return ListView.separated(
-              key: ValueKey(
-                  '${controller.query.value}|${controller.showArchived.value}'),
-              physics: const BouncingScrollPhysics(),
-              padding: EdgeInsets.fromLTRB(16, 12, 16, bottom + 70),
-              itemCount: visible.length + (footer ? 1 : 0),
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
-              itemBuilder: (_, i) {
-                if (i >= visible.length) {
-                  return PagedListFooter(
-                    hasMore: hasMore,
-                    loading: paging.loadingMore.value,
-                    onLoadMore: controller.loadMore,
-                  );
-                }
-                final row = ProducerRow(p: visible[i]);
-                // Animations d’entrée plafonnées : au-delà, rendu immédiat (perf).
-                if (i >= paging.animCap) return row;
-                return FadeSlideIn(
-                  delay: Motion.stagger(i, step: 45, base: 120),
-                  offset: const Offset(40, 0),
-                  child: row,
+          child: RefreshIndicator(
+            color: AppColors.forest,
+            backgroundColor: AppColors.lime,
+            onRefresh: controller.refreshList,
+            child: Obx(() {
+              final list = controller.results;
+              final searching = controller.searching.value;
+              final error = controller.searchError.value;
+              if (list.isEmpty) {
+                // Défilable pour que « tirer pour actualiser » marche aussi sur une liste vide.
+                return ListView(
+                  physics: const AlwaysScrollableScrollPhysics(
+                      parent: BouncingScrollPhysics()),
+                  children: [
+                    FadeSlideIn(
+                      child: Padding(
+                        padding: const EdgeInsets.all(40),
+                        child: Column(children: [
+                          const IconTile(Symbols.person_search_rounded,
+                              size: 56,
+                              radius: 18,
+                              bg: AppColors.sage,
+                              iconSize: 28),
+                          const SizedBox(height: 12),
+                          Text(
+                              controller.showArchived.value
+                                  ? 'Aucune fiche archivée'
+                                  : searching
+                                      ? 'Recherche sur le serveur…'
+                                      : 'Aucun producteur trouvé',
+                              style: jakarta(15, weight: FontWeight.w800)),
+                          Text(
+                              controller.showArchived.value
+                                  ? 'Les fiches archivées apparaissent ici.'
+                                  : error ??
+                                      'Vérifiez l\'orthographe ou créez une fiche.',
+                              textAlign: TextAlign.center,
+                              style: jakarta(12, color: AppColors.muted)),
+                        ]),
+                      ),
+                    ),
+                  ],
                 );
-              },
-            );
-          }),
+              }
+              return ListView.separated(
+                key: ValueKey(
+                    '${controller.query.value.isEmpty}|${controller.showArchived.value}'),
+                physics: const AlwaysScrollableScrollPhysics(
+                    parent: BouncingScrollPhysics()),
+                padding: EdgeInsets.fromLTRB(16, 12, 16, bottom + 70),
+                itemCount: list.length + (searching ? 1 : 0),
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (_, i) => i == list.length
+                    ? Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Center(
+                          child: Text('Recherche sur le serveur…',
+                              style: jakarta(12, color: AppColors.muted)),
+                        ),
+                      )
+                    : FadeSlideIn(
+                        delay: Motion.stagger(i % 12, step: 45, base: 120),
+                        offset: const Offset(40, 0),
+                        child: ProducerRow(p: list[i]),
+                      ),
+              );
+            }),
+          ),
         ),
       ]),
       Positioned(
@@ -338,27 +321,25 @@ class ProducerRow extends StatelessWidget {
                   ]),
             ),
             if (p.archived)
-              Padding(
-                padding: const EdgeInsets.only(right: 4),
+              const Padding(
+                padding: EdgeInsets.only(right: 4),
                 child: Chip2(
-                    label: 'producers.chipArchived'.tr,
+                    label: 'Archivée',
                     icon: Symbols.inventory_2_rounded,
                     bg: AppColors.sand,
                     fg: AppColors.muted,
                     size: 10,
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3)),
+                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 3)),
               )
             else if (p.isNew)
-              Padding(
-                padding: const EdgeInsets.only(right: 4),
+              const Padding(
+                padding: EdgeInsets.only(right: 4),
                 child: Chip2(
-                    label: 'producers.chipNew'.tr,
+                    label: 'Nouveau',
                     bg: AppColors.lime,
                     fg: AppColors.forest,
                     size: 10,
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3)),
+                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 3)),
               ),
             if (trailing != null)
               Padding(

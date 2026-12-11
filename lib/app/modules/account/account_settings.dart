@@ -120,8 +120,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
                   ],
                   Text('Identité', style: jakarta(16, weight: FontWeight.w800)),
                   const SizedBox(height: 8),
-                  TextField(
-                      controller: first, decoration: _dec('Prénom')),
+                  TextField(controller: first, decoration: _dec('Prénom')),
                   const SizedBox(height: 8),
                   TextField(controller: last, decoration: _dec('Nom')),
                   const SizedBox(height: 8),
@@ -169,8 +168,7 @@ InputDecoration _dec(String label) => InputDecoration(
       filled: true,
       fillColor: AppColors.sage,
       border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none),
+          borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
     );
 
 /// Carte section avec titre + contenu.
@@ -218,11 +216,13 @@ class _InfoRow extends StatelessWidget {
           SizedBox(
             width: 120,
             child: Text(label,
-                style: jakarta(12, color: AppColors.muted, weight: FontWeight.w600)),
+                style: jakarta(12,
+                    color: AppColors.muted, weight: FontWeight.w600)),
           ),
           Expanded(
             child: Text(value,
-                style: jakarta(13, weight: FontWeight.w600, color: AppColors.ink)),
+                style:
+                    jakarta(13, weight: FontWeight.w600, color: AppColors.ink)),
           ),
         ],
       ),
@@ -268,7 +268,12 @@ class _PreferencesSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final map = prefs ?? const <String, dynamic>{};
-    final knownKeys = {'locale', 'notifications', 'notifySales', 'notifyAlerts'};
+    final knownKeys = {
+      'locale',
+      'notifications',
+      'notifySales',
+      'notifyAlerts'
+    };
     final hasUseful = map.entries.any((e) {
       if (e.value == null) return false;
       if (e.value is Map && (e.value as Map).isEmpty) return false;
@@ -284,9 +289,8 @@ class _PreferencesSection extends StatelessWidget {
     }
 
     final locale = '${map['locale'] ?? 'fr'}';
-    final notifications = map['notifications'] ??
-        map['notifySales'] ??
-        map['notifyAlerts'];
+    final notifications =
+        map['notifications'] ?? map['notifySales'] ?? map['notifyAlerts'];
 
     return _SectionCard(
       title: 'Préférences',
@@ -294,7 +298,8 @@ class _PreferencesSection extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('Langue',
-              style: jakarta(12, color: AppColors.muted, weight: FontWeight.w600)),
+              style:
+                  jakarta(12, color: AppColors.muted, weight: FontWeight.w600)),
           const SizedBox(height: 6),
           Wrap(
             spacing: 8,
@@ -348,8 +353,7 @@ class _BrandingSection extends StatelessWidget {
     final logoUrl = _asUrl(map['logoUrl']);
     final logoInverseUrl = _asUrl(map['logoInverseUrl']);
     final custom = map['custom'];
-    final customMap =
-        custom is Map ? Map<String, dynamic>.from(custom) : null;
+    final customMap = custom is Map ? Map<String, dynamic>.from(custom) : null;
     final updatedAt = map['updatedAt'];
     final updatedBy = map['updatedBy'];
 
@@ -360,8 +364,8 @@ class _BrandingSection extends StatelessWidget {
         children: [
           if (logoUrl != null) ...[
             Text('Logo',
-                style:
-                    jakarta(12, color: AppColors.muted, weight: FontWeight.w600)),
+                style: jakarta(12,
+                    color: AppColors.muted, weight: FontWeight.w600)),
             const SizedBox(height: 8),
             ClipRRect(
               borderRadius: BorderRadius.circular(12),
@@ -392,8 +396,8 @@ class _BrandingSection extends StatelessWidget {
             ),
           if (logoInverseUrl != null) ...[
             Text('Logo inversé',
-                style:
-                    jakarta(12, color: AppColors.muted, weight: FontWeight.w600)),
+                style: jakarta(12,
+                    color: AppColors.muted, weight: FontWeight.w600)),
             const SizedBox(height: 8),
             ClipRRect(
               borderRadius: BorderRadius.circular(12),
@@ -404,7 +408,8 @@ class _BrandingSection extends StatelessWidget {
                   logoInverseUrl,
                   height: 48,
                   fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => Text('Logo inversé indisponible',
+                  errorBuilder: (_, __, ___) => Text(
+                      'Logo inversé indisponible',
                       style: jakarta(13, color: AppColors.white(.7))),
                 ),
               ),
@@ -466,7 +471,8 @@ class _PublicSettingsSection extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(portalLabel,
-              style: jakarta(13, weight: FontWeight.w600, color: AppColors.ink)),
+              style:
+                  jakarta(13, weight: FontWeight.w600, color: AppColors.ink)),
           for (final e in other)
             _InfoRow(label: _humanKey(e.key), value: _humanValue(e.value)),
         ],

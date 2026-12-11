@@ -8,7 +8,6 @@ import '../../widgets/layout.dart';
 import 'home.dart';
 import 'map_tab.dart';
 import 'producers.dart';
-import 'production.dart';
 import 'profile.dart';
 import 'todo.dart';
 
@@ -18,6 +17,7 @@ class ShellBinding extends Bindings {
     Get.lazyPut(() => ShellController());
     Get.lazyPut(() => ProducersController());
     Get.lazyPut(() => TodoController());
+    Get.lazyPut(() => MapController());
   }
 }
 
@@ -29,13 +29,12 @@ class ShellController extends GetxController {
   void onReady() {
     super.onReady();
     final session = Get.find<SessionService>();
-    // Seed local : aucun GET /producers (sinon 401 → Reconnexion).
-    if (session.isDemoSeed) {
-      debugPrint('[SESSION] shell onReady — skip refreshProducers (seed)');
-      return;
-    }
+    // Seed local : aucun appel API (sinon 401 → Reconnexion).
+    if (session.isDemoSeed) return;
     // Actualise l'annuaire depuis l'API ; hors ligne, le cache local reste affiché.
     session.refreshProducers();
+    // Profil et permissions : silencieux si le réseau manque.
+    session.loadProfile();
   }
 
   /// +1 si on va vers la droite : sert à orienter le glissé entre onglets.
@@ -48,7 +47,7 @@ class ShellController extends GetxController {
   }
 }
 
-/// Coquille à 6 onglets (accueil, producteurs, production, carte, à faire, profil).
+/// Coquille à 5 onglets (accueil, producteurs, carte, à faire, profil).
 class ShellView extends GetView<ShellController> {
   const ShellView({super.key});
 
@@ -94,7 +93,6 @@ class ShellView extends GetView<ShellController> {
                   index: controller.tab.value,
                   onTap: controller.go,
                   badge: session.todoCount.value,
-                  badgeIndex: 4,
                 )),
           ),
         ]),
@@ -105,9 +103,8 @@ class ShellView extends GetView<ShellController> {
   Widget _tab(int i) => switch (i) {
         0 => const HomeTab(),
         1 => const ProducersTab(),
-        2 => const ProductionTab(),
-        3 => const MapTab(),
-        4 => const TodoTab(),
+        2 => const MapTab(),
+        3 => const TodoTab(),
         _ => const ProfileTab(),
       };
 }

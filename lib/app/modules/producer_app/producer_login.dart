@@ -1,25 +1,21 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
-import '../../core/app_colors.dart';
-import '../../core/app_text.dart';
+import '../../core/app_theme.dart';
 import '../../core/phone_sn.dart';
-import '../../data/producer_seed.dart';
 import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/auth_form.dart';
-import '../../widgets/buttons.dart';
-import '../../widgets/layout.dart';
+import '../../widgets/auth_soft.dart';
 
-/// Connexion producteur — **même trame** que `activation/phone.dart` mode
-/// `LoginMode.password` (header forêt + IconTile + RisingSheet + champs
-/// AuthField + bandeau + SwipeCta sticky + seed).
+/// Connexion producteur — même page que la connexion technicien
+/// (`activation/tech_login.dart`, kit `auth_soft.dart`) : numéro puis code
+/// en 5 cases ; on glisse pour se connecter (pas d’envoi automatique).
 class ProducerLoginController extends GetxController {
   final phone = TextEditingController();
   final password = TextEditingController();
@@ -60,19 +56,38 @@ class ProducerLoginController extends GetxController {
     passFocus.requestFocus();
   }
 
+  /// Numéro complet et code encore vide : on passe directement au code
+  /// (le pavé téléphone n’a pas de touche « Suivant » sur iPhone).
+  void onPhoneTyped(String v) {
+    onPhoneChanged(v);
+    if (PhoneSn.isValid(phone.text) && password.text.isEmpty) {
+      requestPassFocus();
+    }
+  }
+
+  /// 5ᵉ chiffre tapé : pas d’envoi automatique, on range le clavier pour
+  /// dégager le bouton « Glissez pour vous connecter ».
+  void onCodeCompleted() {
+    if (busy.value) return;
+    if (!PhoneSn.isValid(phone.text)) {
+      error.value = 'Vérifiez votre numéro (ex. 77 123 45 67).';
+      shake.value++;
+      return;
+    }
+    HapticFeedback.selectionClick();
+    _unfocusAll();
+  }
+
+  /// Code refusé : on vide les cases pour une nouvelle saisie.
+  void _clearCode() {
+    password.clear();
+    rev.value++;
+  }
+
   void _unfocusAll() {
     if (isClosed || _focusDisposed) return;
     phoneFocus.unfocus();
     passFocus.unfocus();
-  }
-
-  Future<void> enterSeed() async {
-    if (kReleaseMode) return;
-    _unfocusAll();
-    final session = Get.find<SessionService>();
-    await session.setAppRole(AppRole.producer);
-    await session.saveProducerUser(ProducerSeed.user);
-    Get.offAllNamed(Routes.producerHome, arguments: ProducerSeed.user);
   }
 
   Future<void> submit() async {
@@ -113,7 +128,7 @@ class ProducerLoginController extends GetxController {
             me = user;
           } else {
             await auth.logout();
-            error.value = e.userMessage;
+            error.value = e.userMessageDebug;
             shake.value++;
             return;
           }
@@ -127,11 +142,14 @@ class ProducerLoginController extends GetxController {
       }
       await session.setAppRole(AppRole.producer);
       await session.saveProducerUser(me.name.isEmpty ? user : me);
+      // Profil renvoyé par /me : affiché dans « Profil » et gardé chiffré.
+      if (!api.isLocalSession) await session.saveProfile(me);
       Get.offAllNamed(Routes.producerHome,
           arguments: me.name.isEmpty ? user : me);
     } on ApiException catch (e) {
-      error.value = e.userMessage;
+      error.value = e.userMessageDebug;
       shake.value++;
+      if (!e.isNetwork) _clearCode();
       debugPrint(
           '[ERROR][ProducerLogin.submit] code=${e.code} status=${e.status} '
           'msg=${e.message}');
@@ -169,159 +187,89 @@ class ProducerLoginView extends GetView<ProducerLoginController> {
   @override
   Widget build(BuildContext context) {
     final c = controller;
-    // Structure = phone.dart mode Connexion : SafeArea header → RisingSheet →
-    // Column(Expanded FillScroll + SwipeCta sticky + liens).
-    return StatusBarStyle(
-      dark: true,
-      child: Scaffold(
-        backgroundColor: AppColors.forest,
-        body: Column(children: [
-          SafeArea(
-            bottom: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    FadeSlideIn(
-                      child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            TextButton.icon(
-                              onPressed: Get.back,
-                              style: TextButton.styleFrom(
-                                foregroundColor: AppColors.white(.8),
-                                padding: EdgeInsets.zero,
-                              ),
-                              icon: const Icon(Symbols.arrow_back_rounded,
-                                  size: 18),
-                              label: Text('common.back'.tr,
-                                  style: jakarta(13, weight: FontWeight.w700)),
-                            ),
-                          ]),
-                    ),
-                    const SizedBox(height: 20),
-                    const FadeSlideIn(
-                      delay: Duration(milliseconds: 100),
-                      scale: .4,
-                      curve: Curves.elasticOut,
-                      duration: Duration(milliseconds: 1100),
-                      child: IconTile(Symbols.call_rounded,
-                          size: 56, radius: 18, iconSize: 30, fill: true),
-                    ),
-                    const SizedBox(height: 20),
-                    FadeSlideIn(
-                      delay: const Duration(milliseconds: 180),
-                      child: Text('Connexion',
-                          style: display(30, color: Colors.white)),
-                    ),
-                    const SizedBox(height: 8),
-                  ]),
+    return AuthSoftPage(
+      onBack: Navigator.of(context).canPop() ? Get.back : null,
+      child: Obx(() {
+        c.rev.value;
+        final error = c.error.value;
+        final phoneOk = PhoneSn.isValid(c.phone.text);
+        final codeOk = c.password.text.length == 5;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const FadeSlideIn(
+              child: AuthHeadline(
+                  role: 'Producteur',
+                  lead: 'bon ',
+                  marked: 'retour',
+                  tail: '.'),
             ),
-          ),
-          Expanded(
-            child: RisingSheet(
-              child: Obx(() {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(
-                      child: FillScroll(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const AuthFieldLabel('TÉLÉPHONE'),
-                            const SizedBox(height: 10),
-                            Shake(
-                              trigger: c.shake.value,
-                              child: AuthField(
-                                controller: c.phone,
-                                focus: c.phoneFocus,
-                                hint: '77 123 45 67',
-                                icon: Symbols.call_rounded,
-                                keyboard: TextInputType.phone,
-                                onChanged: () {},
-                                onText: c.onPhoneChanged,
-                                onSubmitted: c.requestPassFocus,
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                            const AuthFieldLabel('CODE DE CONNEXION'),
-                            const SizedBox(height: 10),
-                            AuthField(
-                              controller: c.password,
-                              focus: c.passFocus,
-                              hint: '48291',
-                              icon: Symbols.pin_rounded,
-                              obscure: c.hidden.value,
-                              keyboard: TextInputType.number,
-                              formatters: [
-                                FilteringTextInputFormatter.digitsOnly,
-                                LengthLimitingTextInputFormatter(5),
-                              ],
-                              onChanged: c.touch,
-                              onSubmitted: c.submit,
-                              trailing: GestureDetector(
-                                onTap: c.hidden.toggle,
-                                child: Sym(
-                                    c.hidden.value
-                                        ? Symbols.visibility_rounded
-                                        : Symbols.visibility_off_rounded,
-                                    size: 22,
-                                    color: AppColors.muted),
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            AuthInfoBanner(
-                              message: c.error.value,
-                              hint: 'auth.prod.hintLogin'.tr,
-                              tone: c.error.value == null
-                                  ? AuthBannerTone.info
-                                  : AuthBannerTone.error,
-                            ),
-                            const Spacer(),
-                            const SizedBox(height: 8),
-                          ],
-                        ),
-                      ),
-                    ),
-                    // CTA sticky — même placement que phone.dart.
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(0, 8, 0, 4),
-                      child: FadeSlideIn(
-                        delay: const Duration(milliseconds: 600),
-                        child: SwipeCta(
-                          label: 'Glissez pour vous connecter',
-                          busyLabel: 'Connexion…',
-                          onConfirm: c.busy.value ? null : c.submit,
-                        ),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () => Get.toNamed(Routes.producerRegister),
-                      child: Text(
-                        'Créer un compte',
-                        style: jakarta(14,
-                            weight: FontWeight.w800, color: AppColors.forest),
-                      ),
-                    ),
-                    if (!kReleaseMode)
-                      TextButton(
-                        onPressed: c.busy.value ? null : c.enterSeed,
-                        child: Text(
-                          'auth.prod.seed'.tr,
-                          textAlign: TextAlign.center,
-                          style: jakarta(14,
-                              weight: FontWeight.w800, color: AppColors.forest),
-                        ),
-                      ),
-                  ],
-                );
-              }),
+            const SizedBox(height: 8),
+            FadeSlideIn(
+              delay: Motion.stagger(1),
+              child: const AuthLead(
+                  'Votre numéro, puis votre code secret à 5 chiffres.'),
             ),
-          ),
-        ]),
-      ),
+            const SizedBox(height: 30),
+            const AuthSectionTitle(index: '01', title: 'Votre numéro'),
+            const SizedBox(height: 12),
+            AuthSoftField(
+              controller: c.phone,
+              focus: c.phoneFocus,
+              label: 'Téléphone',
+              hint: '77 123 45 67',
+              keyboard: TextInputType.phone,
+              autofillHints: const [AutofillHints.telephoneNumberNational],
+              leading: const AuthPhonePrefix(),
+              valid: phoneOk,
+              onChanged: c.onPhoneTyped,
+              onSubmitted: c.requestPassFocus,
+            ),
+            const SizedBox(height: 26),
+            Row(children: [
+              const Expanded(
+                child:
+                    AuthSectionTitle(index: '02', title: 'Votre code secret'),
+              ),
+              AuthRevealToggle(
+                  hidden: c.hidden.value, onToggle: c.hidden.toggle),
+            ]),
+            const SizedBox(height: 14),
+            Shake(
+              trigger: c.shake.value,
+              child: AuthCodeBoxes(
+                controller: c.password,
+                focus: c.passFocus,
+                obscure: c.hidden.value,
+                semanticLabel: 'Code secret à 5 chiffres',
+                error: error != null && c.password.text.isEmpty,
+                onChanged: (_) => c.touch(),
+                onCompleted: (_) => c.onCodeCompleted(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            AuthHint('auth.prod.hintLogin'.tr, icon: Symbols.lock_rounded),
+            const SizedBox(height: 32),
+            AuthSwipeBlock(
+              label: 'Glissez pour vous connecter',
+              busyLabel: 'Connexion…',
+              ready: c.valid,
+              busy: c.busy.value,
+              missing: !phoneOk
+                  ? 'Entrez votre numéro pour continuer.'
+                  : (codeOk ? null : 'Tapez votre code à 5 chiffres.'),
+              onConfirm: c.submit,
+              error: error,
+            ),
+            const SizedBox(height: 6),
+            AuthFooterLink(
+              lead: 'Pas encore de compte ?',
+              action: 'Créer un compte',
+              onTap: () => Get.toNamed(Routes.producerRegister),
+            ),
+          ],
+        );
+      }),
     );
   }
 }

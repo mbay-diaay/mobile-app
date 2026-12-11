@@ -7,72 +7,29 @@ import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
-import '../../services/network_service.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
-import '../../widgets/empty_state.dart';
 import '../../widgets/layout.dart';
-import '../../widgets/local_paging.dart';
 import 'shell.dart';
 
-/// 22 · À compléter — seed MockData ou todos dérivés de la session API.
+/// 22 · À compléter, avec filtres Tout / Fiches / Parcelles.
 class TodoController extends GetxController {
-  final filter = 0.obs;
   final session = Get.find<SessionService>();
-  final paging = LocalPaging(pageSize: 40, animCap: 12);
-  Worker? _filterReset;
+  final filter = 0.obs;
 
-  List<TodoItem> get _all => session.buildTodos();
-
-  List<TodoItem> get items => switch (filter.value) {
-        1 => _all.where((t) => !t.isPlot).toList(),
-        2 => _all.where((t) => t.isPlot).toList(),
-        _ => _all,
-      };
-
-  @override
-  void onInit() {
-    super.onInit();
-    _filterReset = ever(filter, (_) => paging.reset());
+  List<TodoItem> get items {
+    final all = session.todos;
+    return switch (filter.value) {
+      1 => all.where((t) => !t.isPlot).toList(),
+      2 => all.where((t) => t.isPlot).toList(),
+      _ => all,
+    };
   }
-
-  @override
-  void onClose() {
-    _filterReset?.dispose();
-    super.onClose();
-  }
-
-  Future<void> loadMore() => paging.loadMore(items.length);
 
   void open(TodoItem t) {
-    if (t.isPlot) {
-      final bits = t.subtitle.split(' · ');
-      final code = bits.first;
-      final ownerName = bits.length > 1 ? bits[1] : bits.first;
-      final owner = session.activeProducers
-              .firstWhereOrNull((p) => p.name == ownerName || p.code == code) ??
-          session.activeProducers.firstWhereOrNull((p) => true);
-      if (owner == null) return;
-      final plot =
-          session.plotsOf(owner).firstWhereOrNull((p) => p.code == code) ??
-              Plot(
-                code.startsWith('PA') ? code : session.nextPlotCode(),
-                '—',
-                '—',
-                'À reprendre',
-                AppColors.amberSoft,
-                AppColors.amberInk,
-              );
-      Get.toNamed(Routes.plotValidate, arguments: {
-        'owner': owner,
-        'plot': plot,
-      });
-    } else {
-      final name = t.subtitle.split(' · ').first;
-      final p = session.activeProducers.firstWhereOrNull((p) => p.name == name);
-      if (p != null) Get.toNamed(Routes.producer, arguments: p);
-    }
+    final p = t.producer;
+    if (p != null) Get.toNamed(Routes.producer, arguments: p);
   }
 }
 
@@ -82,162 +39,139 @@ class TodoTab extends GetView<TodoController> {
   @override
   Widget build(BuildContext context) {
     final s = Get.find<SessionService>();
-    return Obx(() {
-      final allItems = s.buildTodos();
-      final all = allItems.length;
-      final plots = allItems.where((t) => t.isPlot).length;
-      final labels = [
-        'Tout · $all',
-        'Fiches · ${all - plots}',
-        'Parcelles · $plots'
-      ];
-      return Column(children: [
-        DarkHeader(
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Expanded(
-                  child: Text('À compléter',
-                      style: display(26, color: Colors.white))),
-              Obx(() => s.toFix.isEmpty
-                  ? const SizedBox.shrink()
-                  : Chip2(
-                      label: '${s.toFix.length} à corriger',
-                      icon: Symbols.error_rounded,
-                      onTap: () => Get.toNamed(Routes.sync))),
-            ]),
-            const SizedBox(height: 14),
-            Obx(() {
-              final f = controller.filter.value;
-              return Row(children: [
-                for (var i = 0; i < labels.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 8),
-                  Pressable(
-                    onTap: () => controller.filter.value = i,
-                    child: Chip2(
-                      label: labels[i],
-                      bg: f == i ? AppColors.lime : AppColors.white(.12),
-                      fg: f == i ? AppColors.forest : Colors.white,
-                    ),
-                  ),
-                ],
-              ]);
-            }),
+    List<String> tabLabels() {
+      final todos = s.todos;
+      final all = todos.length;
+      final plots = todos.where((t) => t.isPlot).length;
+      return ['Tout · $all', 'Fiches · ${all - plots}', 'Parcelles · $plots'];
+    }
+
+    return Column(children: [
+      DarkHeader(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(
+                child: Text('À compléter',
+                    style: display(26, color: Colors.white))),
+            Obx(() => s.toFix.isEmpty
+                ? const SizedBox.shrink()
+                : Chip2(
+                    label: '${s.toFix.length} à corriger',
+                    icon: Symbols.error_rounded,
+                    onTap: () => Get.toNamed(Routes.sync))),
           ]),
-        ),
-        Expanded(
-          child: Obx(() {
-            final rows = controller.items;
-            if (rows.isEmpty) {
-              final offline = !Get.find<NetworkService>().online.value;
-              return EmptyState(
-                offline: offline,
-                icon: Symbols.task_alt_rounded,
-                title: s.usingDemoCatalog.value
-                    ? 'Rien à compléter'
-                    : 'Aucune tâche — annuaire à jour',
-                subtitle: offline
-                    ? 'Hors ligne : les tâches locales restent ici. Réessayez le réseau si besoin.'
-                    : 'Tout est à jour pour le moment.',
-                actionLabel:
-                    offline ? 'Réessayer le réseau' : 'Voir l’annuaire',
-                onAction: offline
-                    ? () {
-                        final net = Get.find<NetworkService>();
-                        if (!net.online.value) net.toggle();
-                        showToast(
-                          net.online.value
-                              ? 'offline.toastOn'.tr
-                              : 'Hors ligne (simulation active)',
-                          icon: net.online.value
-                              ? Symbols.wifi_rounded
-                              : Symbols.wifi_off_rounded,
-                        );
-                      }
-                    : () => Get.find<ShellController>().go(1),
-              );
-            }
-            final paging = controller.paging;
-            final visible = paging.visibleOf(rows);
-            final hasMore = paging.hasMore(rows.length);
-            final footer = hasMore || paging.loadingMore.value;
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (rows.length > paging.pageSize)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                    child: Text(
-                      '${visible.length} / ${rows.length} tâches',
-                      style: jakarta(11,
-                          weight: FontWeight.w600, color: AppColors.muted),
-                    ),
-                  ),
-                Expanded(
-                  child: ListView.separated(
-                    padding: EdgeInsets.fromLTRB(
-                        16, 12, 16, ShellView.bottomInset(context) + 16),
-                    itemCount: visible.length + (footer ? 1 : 0),
-                    separatorBuilder: (_, __) => const SizedBox(height: 10),
-                    itemBuilder: (_, i) {
-                      if (i >= visible.length) {
-                        return PagedListFooter(
-                          hasMore: hasMore,
-                          loading: paging.loadingMore.value,
-                          onLoadMore: controller.loadMore,
-                        );
-                      }
-                      final t = visible[i];
-                      final row = Pressable(
-                        onTap: () => controller.open(t),
-                        child: Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(children: [
-                            Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                color: t.bg,
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: Sym(t.icon, size: 22, color: t.ink),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(t.title,
-                                      style:
-                                          jakarta(14, weight: FontWeight.w800)),
-                                  Text(t.subtitle,
-                                      style:
-                                          jakarta(12, color: AppColors.muted)),
-                                ],
-                              ),
-                            ),
-                            const Sym(Symbols.chevron_right_rounded,
-                                size: 22, color: AppColors.muted),
-                          ]),
-                        ),
-                      );
-                      if (i >= paging.animCap) return row;
-                      return FadeSlideIn(
-                        delay: Motion.stagger(i, base: 40, step: 40),
-                        child: row,
-                      );
-                    },
-                  ),
+          const SizedBox(height: 8),
+          Text('Fiches et parcelles de votre SCOOP à reprendre.',
+              style: jakarta(12, color: AppColors.white(.7))),
+          const SizedBox(height: 12),
+          Obx(() {
+            final labels = tabLabels();
+            return Row(children: [
+              for (var i = 0; i < labels.length; i++) ...[
+                if (i > 0) const SizedBox(width: 6),
+                Chip2(
+                  label: labels[i],
+                  bg: controller.filter.value == i
+                      ? AppColors.lime
+                      : AppColors.white(.1),
+                  fg: controller.filter.value == i
+                      ? AppColors.forest
+                      : Colors.white,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  onTap: () => controller.filter.value = i,
                 ),
               ],
-            );
+            ]);
           }),
-        ),
-      ]);
-    });
+        ]),
+      ),
+      Expanded(
+        child: Obx(() {
+          final list = controller.items;
+          if (list.isEmpty) {
+            return FadeSlideIn(
+              child: Padding(
+                padding: const EdgeInsets.all(40),
+                child: Column(children: [
+                  const IconTile(Symbols.task_alt_rounded,
+                      size: 56, radius: 18, bg: AppColors.sage, iconSize: 28),
+                  const SizedBox(height: 12),
+                  Text('Rien à compléter',
+                      style: jakarta(15, weight: FontWeight.w800)),
+                  Text('Les fiches incomplètes apparaîtront ici.',
+                      textAlign: TextAlign.center,
+                      style: jakarta(12, color: AppColors.muted)),
+                ]),
+              ),
+            );
+          }
+          return ListView.separated(
+            key: ValueKey(controller.filter.value),
+            physics: const BouncingScrollPhysics(),
+            padding:
+                EdgeInsets.fromLTRB(16, 12, 16, ShellView.bottomInset(context)),
+            itemCount: list.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 10),
+            itemBuilder: (_, i) {
+              final t = list[i];
+              return FadeSlideIn(
+                delay: Motion.stagger(i, step: 55, base: 100),
+                offset: const Offset(0, 30),
+                scale: .9,
+                child: Pressable(
+                  scale: .97,
+                  onTap: () => controller.open(t),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(14, 16, 10, 16),
+                    decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(24)),
+                    child: Row(children: [
+                      IconTile(t.icon,
+                          size: 48,
+                          radius: 16,
+                          bg: t.bg,
+                          fg: t.ink,
+                          iconSize: 24),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(t.title,
+                                  style: jakarta(15,
+                                      weight: FontWeight.w800,
+                                      height: 1.25,
+                                      tracking: -.01)),
+                              const SizedBox(height: 4),
+                              Row(children: [
+                                Sym(
+                                    t.isPlot
+                                        ? Symbols.pentagon_rounded
+                                        : Symbols.person_rounded,
+                                    size: 14,
+                                    color: AppColors.muted),
+                                const SizedBox(width: 4),
+                                Expanded(
+                                    child: Text(t.subtitle,
+                                        style: jakarta(12.5,
+                                            color: AppColors.muted),
+                                        overflow: TextOverflow.ellipsis)),
+                              ]),
+                            ]),
+                      ),
+                      const SizedBox(width: 6),
+                      const Sym(Symbols.chevron_right_rounded,
+                          size: 24, color: AppColors.faint),
+                    ]),
+                  ),
+                ),
+              );
+            },
+          );
+        }),
+      ),
+    ]);
   }
 }

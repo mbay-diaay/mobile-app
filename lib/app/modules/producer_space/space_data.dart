@@ -1,0 +1,477 @@
+import 'package:flutter/foundation.dart';
+import 'package:get/get.dart';
+
+import '../../services/api_client.dart';
+import '../../services/producer_me_service.dart';
+
+/// Données de l'espace producteur, toutes lues sur l'API `/me/*`.
+///
+/// Le serveur déduit la fiche et la coopérative du compte : aucune route
+/// n'accepte d'identifiant. Un compte pas encore relié à une fiche reçoit
+/// `404 NOT_LINKED` partout ([notLinked]).
+
+/// Formate un montant : 1250000 → « 1 250 000 F ».
+String fcfa(num v, {bool unit = true}) {
+  final neg = v < 0;
+  final s = v.abs().round().toString();
+  final b = StringBuffer();
+  for (var i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 == 0) b.write(' ');
+    b.write(s[i]);
+  }
+  return '${neg ? '−' : ''}$b${unit ? ' F' : ''}';
+}
+
+/// Montant court pour les compteurs : 850 · 125 k · 1,25 M.
+String fcfaShort(num v) {
+  final a = v.abs();
+  final sign = v < 0 ? '−' : '';
+  if (a < 1000) return '$sign${a.round()}';
+  if (a < 1000000) {
+    final k = a / 1000;
+    return '$sign${k >= 100 ? k.round() : k.toStringAsFixed(k % 1 == 0 ? 0 : 1).replaceAll('.', ',')} k';
+  }
+  final m = a / 1000000;
+  return '$sign${m.toStringAsFixed(m >= 10 ? 1 : 2).replaceAll('.', ',')} M';
+}
+
+const _months = [
+  'janv.',
+  'févr.',
+  'mars',
+  'avr.',
+  'mai',
+  'juin',
+  'juil.',
+  'août',
+  'sept.',
+  'oct.',
+  'nov.',
+  'déc.',
+];
+const monthsLong = [
+  'janvier',
+  'février',
+  'mars',
+  'avril',
+  'mai',
+  'juin',
+  'juillet',
+  'août',
+  'septembre',
+  'octobre',
+  'novembre',
+  'décembre',
+];
+const weekDays = ['lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.', 'dim.'];
+
+/// « 2026-12-08 » → « 8 déc. 2026 » (année omise si c'est l'année en cours).
+String dayLabel(String iso) {
+  final d = DateTime.tryParse(iso);
+  if (d == null) return iso;
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(d.year, d.month, d.day);
+  final diff = today.difference(day).inDays;
+  if (diff == 0) return 'Aujourd\'hui';
+  if (diff == 1) return 'Hier';
+  return '${d.day} ${_months[d.month - 1]}${d.year == now.year ? '' : ' ${d.year}'}';
+}
+
+/// « 2026-03 » → « mars 2026 ».
+String monthLabel(String? ym) {
+  if (ym == null || ym.length < 7) return '—';
+  final m = int.tryParse(ym.substring(5, 7)) ?? 0;
+  if (m < 1 || m > 12) return ym;
+  return '${monthsLong[m - 1]} ${ym.substring(0, 4)}';
+}
+
+String isoDay(DateTime d) =>
+    '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+int _int(dynamic v) => v is num ? v.round() : int.tryParse('${v ?? ''}') ?? 0;
+double _dbl(dynamic v) =>
+    v is num ? v.toDouble() : double.tryParse('${v ?? ''}') ?? 0;
+String _str(dynamic v) => v == null ? '' : '$v'.trim();
+
+/// Catégories exactes de l'API (`EXPENSE_CATEGORIES`).
+const expenseCategories = [
+  'intrants',
+  "main-d'œuvre",
+  'transport',
+  'irrigation',
+  'location de matériel',
+  'foncier',
+  'amortissement',
+  'frais financiers',
+  'autre',
+];
+
+String expenseCategoryLabel(String c) => switch (c) {
+      'intrants' => 'Intrants',
+      "main-d'œuvre" => 'Main-d\'œuvre',
+      'transport' => 'Transport',
+      'irrigation' => 'Irrigation',
+      'location de matériel' => 'Location de matériel',
+      'foncier' => 'Terre (location)',
+      'amortissement' => 'Matériel (usure)',
+      'frais financiers' => 'Frais bancaires',
+      _ => 'Autre',
+    };
+
+/// Circuits de vente proposés ; l'API accepte aussi une saisie libre.
+const saleChannels = ['local', 'bana-bana', 'coopérative', 'export', 'autre'];
+
+String saleChannelLabel(String c) => switch (c) {
+      'local' => 'Marché local',
+      'bana-bana' => 'Bana-bana',
+      'coopérative' => 'Coopérative',
+      'export' => 'Export',
+      '' => '—',
+      'autre' => 'Autre',
+      _ => c[0].toUpperCase() + c.substring(1),
+    };
+
+class Expense {
+  Expense.fromJson(Map<String, dynamic> j)
+      : id = _str(j['id']),
+        crop = _str(j['crop']),
+        campaign = _str(j['campaign']),
+        category = _str(j['category']),
+        label = _str(j['label']),
+        amount = _int(j['amountFcfa']),
+        date = _str(j['expenseDate']),
+        mine = j['enteredByProducer'] == true,
+        plotCode = _str(j['plotCode']);
+
+  final String id, crop, campaign, category, label, date, plotCode;
+  final int amount;
+
+  /// Saisie par le producteur lui-même : lui seul peut l'annuler.
+  final bool mine;
+}
+
+enum SaleState { pending, validated, refused }
+
+class Sale {
+  Sale.fromJson(Map<String, dynamic> j)
+      : id = _str(j['id']),
+        crop = _str(j['crop']),
+        campaign = _str(j['campaign']),
+        quantityKg = _dbl(j['quantityKg']),
+        pricePerKg = _int(j['pricePerKgFcfa']),
+        total = _int(j['totalFcfa']) > 0
+            ? _int(j['totalFcfa'])
+            : (_dbl(j['quantityKg']) * _int(j['pricePerKgFcfa'])).round(),
+        paid = _int(j['paidFcfa']),
+        payment = _str(j['paymentStatus']),
+        buyer = _str(j['buyer']),
+        channel = _str(j['channel']),
+        date = _str(j['saleDate']),
+        refusalReason = _str(j['refusalReason']),
+        mine = j['enteredByProducer'] == true,
+        state = switch (_str(j['validationStatus'])) {
+          'à valider' => SaleState.pending,
+          'refusée' => SaleState.refused,
+          _ => SaleState.validated,
+        };
+
+  final String id, crop, campaign, payment, buyer, channel, date;
+  final String refusalReason;
+  final double quantityKg;
+  final int pricePerKg, total, paid;
+  final bool mine;
+  final SaleState state;
+
+  int get unpaid => (total - paid).clamp(0, total);
+}
+
+class Credit {
+  Credit.fromJson(Map<String, dynamic> j)
+      : id = _str(j['id']),
+        purpose = _str(j['purpose']),
+        amount = _int(j['amountFcfa']),
+        ratePct = _dbl(j['ratePct']),
+        totalDue = _int(j['totalDueFcfa']),
+        repaid = _int(j['repaidFcfa']),
+        grantedAt = _str(j['grantedAt']),
+        nextDueAt = _str(j['nextDueAt']),
+        status = _str(j['status']),
+        schedule = [
+          for (final e in (j['schedule'] as List? ?? const []))
+            if (e is Map) (_str(e['dueDate']), _int(e['amountFcfa'])),
+        ];
+
+  final String id, purpose, grantedAt, nextDueAt, status;
+  final int amount, totalDue, repaid;
+  final double ratePct;
+  final List<(String, int)> schedule;
+
+  int get remaining => (totalDue - repaid).clamp(0, totalDue);
+  double get progress => totalDue <= 0 ? 1 : (repaid / totalDue).clamp(0, 1);
+}
+
+class PlanLine {
+  PlanLine.fromJson(Map<String, dynamic> j)
+      : raw = j,
+        crop = _str(j['crop']),
+        areaHa = _dbl(j['areaHa']),
+        sowingMonth = _str(j['sowingMonth']),
+        sowingDate = _str(j['sowingDate']),
+        expectedKg = _dbl(j['expectedKg']),
+        plotCode = _str(j['plotCode']);
+
+  final String crop, sowingMonth, plotCode;
+
+  /// Jour de semis (AAAA-MM-JJ), vide si seul le mois est connu.
+  final String sowingDate;
+  final double areaHa, expectedKg;
+
+  /// Ligne brute de l'API (garde `plotId`, `inputs`… pour la renvoyer telle quelle).
+  final Map<String, dynamic> raw;
+}
+
+class Plan {
+  Plan.fromJson(Map<String, dynamic> j)
+      : id = _str(j['id']),
+        campaign = _str(j['campaign']),
+        campaignId = _str(j['campaignId']),
+        status = _str(j['status']),
+        notes = _str(j['notes']),
+        personal = _str(j['campaignScope']) == 'personnelle',
+        lines = [
+          for (final e in (j['lines'] as List? ?? const []))
+            if (e is Map) PlanLine.fromJson(Map<String, dynamic>.from(e)),
+        ];
+
+  final String id, campaign, status, notes;
+
+  /// Campagne par identifiant (résiste aux renommages), vide sur les anciens plans.
+  final String campaignId;
+  final bool personal;
+  final List<PlanLine> lines;
+
+  /// Ce plan appartient-il à cette campagne ? (id d'abord, sinon le nom)
+  bool isFor(Campaign c) =>
+      campaignId.isNotEmpty ? campaignId == c.id : campaign == c.name;
+
+  double get areaHa => lines.fold(0, (s, l) => s + l.areaHa);
+}
+
+class Campaign {
+  Campaign.fromJson(Map<String, dynamic> j)
+      : id = _str(j['id']),
+        name = _str(j['name']),
+        startDate = _str(j['startDate']),
+        endDate = _str(j['endDate']),
+        status = _str(j['status']),
+        personal = _str(j['kind']) == 'personnelle';
+
+  final String id, name, startDate, endDate, status;
+  final bool personal;
+
+  bool get running => status == 'en cours';
+}
+
+/// Contrôleur de l'espace producteur (partagé par les onglets et les formulaires).
+class ProducerSpace extends GetxController {
+  ProducerMeService get _api => Get.find<ProducerMeService>();
+
+  final loading = false.obs;
+  final notLinked = false.obs;
+
+  /// État du dernier dossier d'adhésion quand le compte n'est pas relié à une
+  /// fiche : null = inconnu, '' = aucun dossier, sinon `brouillon`, `soumis`…
+  final dossierStatus = RxnString();
+  final error = RxnString();
+
+  final producerName = ''.obs;
+
+  /// Fiche producteur liée (`/me/summary`), vide tant qu'elle n'est pas connue.
+  final producerId = ''.obs;
+
+  /// Ma fiche (`GET /me/producer`) et ses champs obligatoires manquants
+  /// (`cni`, `phone`, `age`, `village`, `orgId`, `firstName`, `lastName`).
+  final fiche = <String, dynamic>{}.obs;
+  final ficheMissing = <String>[].obs;
+
+  /// Mes parcelles côté serveur (résumé).
+  final plotsCount = 0.obs;
+  final plotsAreaHa = 0.0.obs;
+  final expensesTotal = 0.obs;
+  final salesTotal = 0.obs;
+  final salesPaid = 0.obs;
+  final salesPending = 0.obs;
+  final salesRefused = 0.obs;
+  final creditsBalance = 0.obs;
+
+  final expenses = <Expense>[].obs;
+  final sales = <Sale>[].obs;
+  final credits = <Credit>[].obs;
+  final plans = <Plan>[].obs;
+  final campaigns = <Campaign>[].obs;
+
+  final loadedOnce = false.obs;
+
+  /// Heure du dernier chargement réussi depuis l'API.
+  final lastLoad = Rxn<DateTime>();
+
+  @override
+  void onReady() {
+    super.onReady();
+    load();
+  }
+
+  /// Bénéfice encaissé : ventes validées encaissées − charges.
+  int get cashBalance => salesPaid.value - expensesTotal.value;
+
+  /// Cultures connues (plans, charges, ventes), pour les sélecteurs.
+  List<String> get knownCrops {
+    final set = <String>{};
+    for (final p in plans) {
+      for (final l in p.lines) {
+        if (l.crop.isNotEmpty) set.add(l.crop);
+      }
+    }
+    for (final e in expenses) {
+      if (e.crop.isNotEmpty) set.add(e.crop);
+    }
+    for (final s in sales) {
+      if (s.crop.isNotEmpty) set.add(s.crop);
+    }
+    return set.toList()..sort();
+  }
+
+  /// Campagne en cours (officielle d'abord), sinon la plus récente.
+  Campaign? get currentCampaign {
+    final running = campaigns.where((c) => c.running).toList()
+      ..sort((a, b) => (a.personal ? 1 : 0) - (b.personal ? 1 : 0));
+    if (running.isNotEmpty) return running.first;
+    return campaigns.isEmpty ? null : campaigns.first;
+  }
+
+  Future<void> load() async {
+    if (loading.value) return;
+    loading.value = true;
+    error.value = null;
+    try {
+      final s = await _api.summary();
+      notLinked.value = false;
+      _applySummary(s);
+      final r = await Future.wait([
+        _api.expenses(),
+        _api.sales(),
+        _api.credits(),
+        _api.plans(),
+        _api.campaigns(),
+      ]);
+      expenses.assignAll(r[0].map(Expense.fromJson));
+      sales.assignAll(r[1].map(Sale.fromJson));
+      credits.assignAll(r[2].map(Credit.fromJson));
+      plans.assignAll(r[3].map(Plan.fromJson));
+      campaigns.assignAll(r[4].map(Campaign.fromJson));
+      await loadFiche();
+      lastLoad.value = DateTime.now();
+    } on ApiException catch (e) {
+      if (e.code == 'NOT_LINKED' || e.status == 404) {
+        notLinked.value = true;
+        await _loadDossierStatus();
+      } else {
+        error.value = e.userMessage;
+      }
+      if (!kReleaseMode) debugPrint('[API] ${e.debugLine}');
+    } catch (e) {
+      error.value = 'Impossible de charger vos données.';
+      debugPrint('[ERROR][ProducerSpace.load] $e');
+    } finally {
+      loading.value = false;
+      loadedOnce.value = true;
+    }
+  }
+
+  /// Ma fiche et ce qui lui manque (alerte « fiche incomplète » de l'accueil).
+  Future<void> loadFiche() async {
+    try {
+      final f = await _api.myProducer();
+      fiche.assignAll(f);
+      ficheMissing.assignAll(
+          [for (final m in (f['missing'] as List? ?? const [])) '$m']);
+    } catch (e) {
+      debugPrint('[ProducerSpace] fiche indisponible : $e');
+    }
+  }
+
+  /// Sans fiche liée, l'accueil dit où en est le dossier d'adhésion.
+  Future<void> _loadDossierStatus() async {
+    try {
+      final list = await _api.dossiers();
+      list.sort((a, b) =>
+          '${b['updatedAt'] ?? ''}'.compareTo('${a['updatedAt'] ?? ''}'));
+      dossierStatus.value =
+          list.isEmpty ? '' : '${list.first['status'] ?? 'brouillon'}';
+    } catch (e) {
+      dossierStatus.value = null;
+      debugPrint('[ProducerSpace] dossiers indisponibles : $e');
+    }
+  }
+
+  void _applySummary(Map<String, dynamic> s) {
+    final p = s['producer'];
+    if (p is Map) {
+      producerName.value = _str(p['producerName']);
+      producerId.value = _str(p['producerId']);
+    }
+    expensesTotal.value = _int(s['expensesFcfa']);
+    salesTotal.value = _int(s['salesFcfa']);
+    salesPaid.value = _int(s['salesPaidFcfa']);
+    salesPending.value = _int(s['salesPending']);
+    salesRefused.value = _int(s['salesRefused']);
+    creditsBalance.value = _int(s['creditsBalanceFcfa']);
+    plotsCount.value = _int(s['plotsCount']);
+    final ha = s['plotsAreaHa'];
+    plotsAreaHa.value = ha is num ? ha.toDouble() : 0;
+  }
+
+  Future<void> _reloadSummary() async {
+    try {
+      _applySummary(await _api.summary());
+    } catch (_) {}
+  }
+
+  Future<void> addExpense(Map<String, dynamic> body) async {
+    final created = await _api.createExpense(body);
+    expenses.insert(0, Expense.fromJson(created));
+    await _reloadSummary();
+  }
+
+  Future<void> cancelExpense(Expense e, String reason) async {
+    await _api.cancelExpense(e.id, reason: reason);
+    expenses.removeWhere((x) => x.id == e.id);
+    await _reloadSummary();
+  }
+
+  Future<void> addSale(Map<String, dynamic> body) async {
+    final created = await _api.createSale(body);
+    sales.insert(0, Sale.fromJson(created));
+    await _reloadSummary();
+  }
+
+  Future<void> cancelSale(Sale s, String reason) async {
+    await _api.cancelSale(s.id, reason: reason);
+    sales.removeWhere((x) => x.id == s.id);
+    await _reloadSummary();
+  }
+}
+
+/// Libellé lisible d'un champ manquant de la fiche (`missing` de l'API).
+String ficheFieldLabel(String f) => switch (f) {
+      'cni' => 'N° de CNI',
+      'phone' => 'Téléphone',
+      'age' => 'Âge',
+      'village' => 'Village',
+      'orgId' => 'Organisation (GIE)',
+      'firstName' => 'Prénom',
+      'lastName' => 'Nom',
+      'birthDate' => 'Date de naissance',
+      _ => f,
+    };

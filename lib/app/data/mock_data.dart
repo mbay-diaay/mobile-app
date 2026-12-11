@@ -19,6 +19,9 @@ class Producer {
     this.createdAt,
     this.archived = false,
     this.remoteId,
+    this.status,
+    this.scoop,
+    this.updatedAt,
   });
 
   final String initials;
@@ -46,6 +49,12 @@ class Producer {
   /// Identifiant côté API (null tant que la fiche n'a pas été envoyée).
   final String? remoteId;
 
+  /// Statut (« recensé », « membre »…), SCOOP de rattachement et date de
+  /// dernière modification (renseignés quand la fiche vient de l'API).
+  final String? status;
+  final String? scoop;
+  final DateTime? updatedAt;
+
   Producer copyWith({
     String? initials,
     String? name,
@@ -59,6 +68,9 @@ class Producer {
     bool? isNew,
     String? remoteId,
     DateTime? createdAt,
+    String? status,
+    String? scoop,
+    DateTime? updatedAt,
   }) =>
       Producer(
         initials: initials ?? this.initials,
@@ -75,6 +87,9 @@ class Producer {
         createdAt: createdAt ?? this.createdAt,
         archived: archived ?? this.archived,
         remoteId: remoteId ?? this.remoteId,
+        status: status ?? this.status,
+        scoop: scoop ?? this.scoop,
+        updatedAt: updatedAt ?? this.updatedAt,
       );
 
   /// Date d'enregistrement de la fiche.
@@ -86,13 +101,16 @@ class Producer {
 
 class TodoItem {
   const TodoItem(this.icon, this.bg, this.ink, this.title, this.subtitle,
-      {this.isPlot = false});
+      {this.isPlot = false, this.producer});
   final IconData icon;
   final Color bg;
   final Color ink;
   final String title;
   final String subtitle;
   final bool isPlot;
+
+  /// Fiche à ouvrir pour compléter.
+  final Producer? producer;
 }
 
 class SyncIssue {

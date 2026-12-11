@@ -775,7 +775,8 @@ class _OptionsSheetState extends State<_OptionsSheet> {
                       final o = _options[i];
                       final selected = o == widget.selected;
                       return FadeSlideIn(
-                        delay: Motion.stagger(i.clamp(0, 8), base: 40, step: 30),
+                        delay:
+                            Motion.stagger(i.clamp(0, 8), base: 40, step: 30),
                         child: Pressable(
                           onTap: () => Get.back(result: o),
                           child: Container(

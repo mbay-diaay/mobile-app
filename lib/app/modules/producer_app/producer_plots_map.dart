@@ -65,7 +65,8 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
       return;
     }
 
-    final wantSeed = (args is Map && args['seed'] == true) || _isLocalSeedUser();
+    final wantSeed =
+        (args is Map && args['seed'] == true) || _isLocalSeedUser();
     if (wantSeed) {
       _applySeed();
       return;
@@ -96,8 +97,7 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
         loading = false;
         ready = true;
         if (points.isEmpty) {
-          error =
-              'Impossible de charger la carte (délai dépassé ou réseau).';
+          error = 'Impossible de charger la carte (délai dépassé ou réseau).';
         }
       });
     }
@@ -155,10 +155,12 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
           : Get.put(ProducerMeService(), permanent: true);
 
       // Appels en parallèle (comme une carte qui ne bloque pas l’UI tech).
-      final summaryFut = svc.summary().then<Map<String, dynamic>?>((v) => v,
-          onError: (_) => null);
-      final statsFut = svc.stats().then<Map<String, dynamic>?>((v) => v,
-          onError: (_) => null);
+      final summaryFut = svc
+          .summary()
+          .then<Map<String, dynamic>?>((v) => v, onError: (_) => null);
+      final statsFut = svc
+          .stats()
+          .then<Map<String, dynamic>?>((v) => v, onError: (_) => null);
 
       final settled = await Future.wait([summaryFut, statsFut]);
       if (!mounted || gen != _bootGen) return;
@@ -198,8 +200,7 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
     } catch (_) {
       if (!mounted || gen != _bootGen) return;
       setState(() {
-        error =
-            'Impossible de charger la carte (délai dépassé ou réseau).';
+        error = 'Impossible de charger la carte (délai dépassé ou réseau).';
         loading = false;
         ready = true;
         points = const [];
@@ -225,8 +226,8 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
         final label =
             '${m['crop'] ?? m['culture'] ?? m['label'] ?? m['name'] ?? m['landmark'] ?? code}'
                 .trim();
-        final ha =
-            _asNum(m['areaHa'] ?? m['ha'] ?? m['surfaceHa'] ?? m['declaredAreaHa']);
+        final ha = _asNum(
+            m['areaHa'] ?? m['ha'] ?? m['surfaceHa'] ?? m['declaredAreaHa']);
         out.add(ProducerPlotMapPoint(
           code: code.isEmpty ? 'Parcelle' : code,
           label: label.isEmpty ? code : label,
@@ -266,7 +267,8 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
     final centroid = m['centroid'];
     if ((lat == null || lng == null) && centroid is Map) {
       lat ??= _asNum(centroid['lat'] ?? centroid['latitude']);
-      lng ??= _asNum(centroid['lng'] ?? centroid['longitude'] ?? centroid['lon']);
+      lng ??=
+          _asNum(centroid['lng'] ?? centroid['longitude'] ?? centroid['lon']);
     }
     final geo = m['geometry'] ?? m['center'];
     if ((lat == null || lng == null) && geo is Map) {
@@ -274,7 +276,9 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
       lng ??= _asNum(geo['lng'] ?? geo['longitude'] ?? geo['lon']);
       final coords = geo['coordinates'];
       // GeoJSON Point : [lng, lat]
-      if ((lat == null || lng == null) && coords is List && coords.length >= 2) {
+      if ((lat == null || lng == null) &&
+          coords is List &&
+          coords.length >= 2) {
         final a = _asNum(coords[0]);
         final b = _asNum(coords[1]);
         if (a != null && b != null) {
@@ -493,8 +497,7 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
         top: 10,
         child: FadeSlideIn(
           child: Container(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(16),
@@ -534,8 +537,7 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
                     children: [
                       Text(selected!.code,
                           style: jakarta(12,
-                              color: AppColors.lime,
-                              weight: FontWeight.w700)),
+                              color: AppColors.lime, weight: FontWeight.w700)),
                       const SizedBox(height: 2),
                       Text(selected!.label,
                           style: jakarta(16,

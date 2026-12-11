@@ -16,8 +16,7 @@ class AppSecureStorage {
     mOptions: MacOsOptions(usesDataProtectionKeychain: false),
   );
 
-  static bool get _macosDebugPrefs =>
-      kDebugMode && !kIsWeb && Platform.isMacOS;
+  static bool get _macosDebugPrefs => kDebugMode && !kIsWeb && Platform.isMacOS;
 
   Future<String?> read({required String key}) async {
     if (_macosDebugPrefs) return _prefsRead(key);

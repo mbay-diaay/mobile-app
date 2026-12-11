@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -9,11 +11,30 @@ import '../../routes/app_routes.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/brand_logo.dart';
-import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
+import '../../widgets/photo_hero.dart';
 
-/// Choix du profil : même charte que l’activation technicien (forêt + feuille crème).
+/// Choix du profil : diaporama de photos plein écran (fondu + zoom lent),
+/// titre en bas et deux grands boutons. Producteur en citron (action
+/// principale), technicien en verre dépoli. Crédits photos : `photo_hero.dart`.
 class RoleGateController extends GetxController {
+  final slide = 0.obs;
+  Timer? _timer;
+
+  @override
+  void onInit() {
+    super.onInit();
+    _timer = Timer.periodic(HeroPhoto.slideDuration, (_) {
+      slide.value = (slide.value + 1) % HeroPhoto.all.length;
+    });
+  }
+
+  @override
+  void onClose() {
+    _timer?.cancel();
+    super.onClose();
+  }
+
   Future<void> choose(AppRole role) async {
     final session = Get.find<SessionService>();
     await session.setAppRole(role);
@@ -22,7 +43,7 @@ class RoleGateController extends GetxController {
       Get.offAllNamed(Routes.unlock);
       return;
     }
-    Get.offAllNamed(Routes.authIntent, arguments: role);
+    Get.toNamed(Routes.authIntent, arguments: role);
   }
 }
 
@@ -34,78 +55,80 @@ class RoleGateView extends GetView<RoleGateController> {
     return StatusBarStyle(
       dark: true,
       child: Scaffold(
-        backgroundColor: AppColors.forest,
-        body: Column(children: [
+        backgroundColor: AppColors.forestDeep,
+        body: Stack(fit: StackFit.expand, children: [
+          PhotoBackdrop(photos: HeroPhoto.all, index: controller.slide),
+          const HeroScrim(),
           SafeArea(
-            bottom: false,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
+              padding: const EdgeInsets.fromLTRB(22, 12, 22, 14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const FadeSlideIn(
-                    child: BrandLogo.tile(size: 56),
+                  FadeSlideIn(
+                    offset: const Offset(0, -12),
+                    child: Row(children: [
+                      const BrandLogo(
+                        variant: BrandLogoVariant.inverse,
+                        size: 34,
+                        wordmark: true,
+                      ),
+                      const Spacer(),
+                      PhotoDots(
+                          count: HeroPhoto.all.length, index: controller.slide),
+                    ]),
                   ),
-                  const SizedBox(height: 20),
+                  const Spacer(),
                   FadeSlideIn(
                     delay: Motion.stagger(1),
-                    child: const BrandLogo(
-                      variant: BrandLogoVariant.inverse,
-                      size: 36,
-                      wordmark: true,
-                    ),
+                    child: HeroEyebrow('role.eyebrow'.tr),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 14),
                   FadeSlideIn(
                     delay: Motion.stagger(2),
                     child: Text(
-                      'role.lead'.tr,
-                      style: jakarta(14,
-                          color: AppColors.white(.72), height: 1.4),
+                      'role.headline'.tr,
+                      style: display(36, color: Colors.white, height: 1.04),
                     ),
                   ),
+                  const SizedBox(height: 10),
+                  FadeSlideIn(
+                    delay: Motion.stagger(3),
+                    child: Text(
+                      'role.lead'.tr,
+                      style:
+                          jakarta(15, color: AppColors.white(.78), height: 1.4),
+                    ),
+                  ),
+                  const SizedBox(height: 26),
+                  FadeSlideIn(
+                    delay: Motion.stagger(4),
+                    child: HeroCta(
+                      primary: true,
+                      icon: Symbols.agriculture_rounded,
+                      title: 'role.producerCta'.tr,
+                      hint: 'role.producerHint'.tr,
+                      onTap: () => controller.choose(AppRole.producer),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  FadeSlideIn(
+                    delay: Motion.stagger(5),
+                    child: HeroCta(
+                      primary: false,
+                      icon: Symbols.engineering_rounded,
+                      title: 'role.techCta'.tr,
+                      hint: 'role.techHint'.tr,
+                      onTap: () => controller.choose(AppRole.technician),
+                    ),
+                  ),
+                  const SizedBox(height: 40),
+                  FadeSlideIn(
+                    delay: Motion.stagger(6),
+                    child: const Center(child: _SupportBadge()),
+                  ),
+                  const SizedBox(height: 6),
                 ],
-              ),
-            ),
-          ),
-          Expanded(
-            child: RisingSheet(
-              child: FillScroll(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    FadeSlideIn(
-                      delay: Motion.stagger(2),
-                      child: _RoleCard(
-                        icon: Symbols.engineering_rounded,
-                        title: 'role.tech'.tr,
-                        subtitle: 'role.techSub'.tr,
-                        onTap: () =>
-                            controller.choose(AppRole.technician),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    FadeSlideIn(
-                      delay: Motion.stagger(3),
-                      child: _RoleCard(
-                        icon: Symbols.agriculture_rounded,
-                        title: 'role.producer'.tr,
-                        subtitle: 'role.producerSub'.tr,
-                        onTap: () => controller.choose(AppRole.producer),
-                        accent: true,
-                      ),
-                    ),
-                    const Spacer(),
-                    FadeSlideIn(
-                      delay: Motion.stagger(4),
-                      child: Text(
-                        'role.footer'.tr,
-                        textAlign: TextAlign.center,
-                        style: jakarta(12, color: AppColors.muted),
-                      ),
-                    ),
-                  ],
-                ),
               ),
             ),
           ),
@@ -115,66 +138,56 @@ class RoleGateView extends GetView<RoleGateController> {
   }
 }
 
-class _RoleCard extends StatelessWidget {
-  const _RoleCard({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-    this.accent = false,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-  final bool accent;
+/// « Projet soutenu par CRADESC » : emblème sur pastille blanche (le logo est
+/// prévu pour fond clair), texte à côté.
+class _SupportBadge extends StatelessWidget {
+  const _SupportBadge();
 
   @override
   Widget build(BuildContext context) {
-    return Pressable(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(16, 16, 14, 16),
-        decoration: BoxDecoration(
-          color: accent ? AppColors.forest : Colors.white,
-          borderRadius: BorderRadius.circular(22),
-          border: accent
-              ? null
-              : Border.all(color: AppColors.sage, width: 1.5),
+    return Semantics(
+      label: '${'role.supportedBy'.tr} CRADESC',
+      excludeSemantics: true,
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Container(
+          width: 42,
+          height: 42,
+          padding: const EdgeInsets.all(5),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            shape: BoxShape.circle,
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: .25),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Image.asset('assets/brand/cradesc-embleme.png',
+              fit: BoxFit.contain),
         ),
-        child: Row(children: [
-          IconTile(
-            icon,
-            size: 52,
-            radius: 16,
-            iconSize: 26,
-            bg: accent ? AppColors.lime : AppColors.sage,
-            fill: true,
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title,
-                    style: jakarta(17,
-                        weight: FontWeight.w800,
-                        color: accent ? Colors.white : AppColors.ink)),
-                const SizedBox(height: 4),
-                Text(subtitle,
-                    style: jakarta(12,
-                        height: 1.35,
-                        color: accent
-                            ? AppColors.white(.72)
-                            : AppColors.muted)),
-              ],
+        const SizedBox(width: 12),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'role.supportedBy'.tr.toUpperCase(),
+              style: jakarta(10.5,
+                  weight: FontWeight.w700,
+                  color: AppColors.white(.6),
+                  tracking: .12),
             ),
-          ),
-          Sym(Symbols.chevron_right_rounded,
-              color: accent ? AppColors.white(.6) : AppColors.muted),
-        ]),
-      ),
+            const SizedBox(height: 2),
+            Text(
+              'CRADESC',
+              style: jakarta(16,
+                  weight: FontWeight.w800, color: Colors.white, tracking: .06),
+            ),
+          ],
+        ),
+      ]),
     );
   }
 }

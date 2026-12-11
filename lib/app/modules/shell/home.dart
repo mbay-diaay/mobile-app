@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
@@ -12,129 +11,10 @@ import '../../services/network_service.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
-import '../../widgets/empty_state.dart';
 import '../../widgets/layout.dart';
+import '../tech/tech_field_pages.dart' show TechToolsSection;
 import 'producers.dart' show ProducerRow;
 import 'shell.dart';
-
-/// Une action prioritaire du jour (au-dessus des tuiles).
-class _DayAction {
-  const _DayAction({
-    required this.title,
-    required this.subtitle,
-    required this.icon,
-    required this.onTap,
-    this.urgent = false,
-  });
-  final String title;
-  final String subtitle;
-  final IconData icon;
-  final VoidCallback onTap;
-  final bool urgent;
-}
-
-_DayAction _primaryDayAction(SessionService s) {
-  if (s.toFix.isNotEmpty) {
-    return _DayAction(
-      title:
-          'Corriger ${s.toFix.length} dossier${s.toFix.length > 1 ? 's' : ''}',
-      subtitle: 'Des fiches attendent une correction',
-      icon: Symbols.priority_high_rounded,
-      urgent: true,
-      onTap: () => Get.toNamed(Routes.sync),
-    );
-  }
-  if (s.pending.isNotEmpty) {
-    return _DayAction(
-      title:
-          'Envoyer ${s.pending.length} élément${s.pending.length > 1 ? 's' : ''}',
-      subtitle: 'File d’attente prête à synchroniser',
-      icon: Symbols.cloud_upload_rounded,
-      onTap: () => Get.toNamed(Routes.sync),
-    );
-  }
-  if (s.todoCount.value > 0) {
-    return _DayAction(
-      title: 'Continuer les dossiers à compléter',
-      subtitle:
-          '${s.todoCount.value} fiche${s.todoCount.value > 1 ? 's' : ''} en attente',
-      icon: Symbols.checklist_rounded,
-      onTap: () => _goTab(3),
-    );
-  }
-  if (s.recent.isNotEmpty) {
-    final p = s.recent.first;
-    return _DayAction(
-      title: 'Reprendre ${p.name}',
-      subtitle: 'Dernière fiche consultée · ${p.code}',
-      icon: Symbols.person_rounded,
-      onTap: () => Get.toNamed(Routes.producer, arguments: p),
-    );
-  }
-  return _DayAction(
-    title: 'Créer un producteur',
-    subtitle: 'Démarrer le recensement du jour',
-    icon: Symbols.person_add_rounded,
-    onTap: () => Get.toNamed(Routes.newProducer),
-  );
-}
-
-Widget _dayActionCard(_DayAction a) {
-  return FadeSlideIn(
-    delay: const Duration(milliseconds: 160),
-    child: Pressable(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        a.onTap();
-      },
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: a.urgent ? AppColors.coral : AppColors.forest,
-          borderRadius: BorderRadius.circular(22),
-        ),
-        child: Row(children: [
-          IconTile(
-            a.icon,
-            size: 48,
-            radius: 16,
-            iconSize: 24,
-            bg: a.urgent ? AppColors.maroon : AppColors.lime,
-            fg: a.urgent ? AppColors.coral : AppColors.forest,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Action du jour',
-                    style: jakarta(11,
-                        weight: FontWeight.w700,
-                        color: a.urgent
-                            ? AppColors.maroon.withValues(alpha: .7)
-                            : AppColors.white(.65))),
-                const SizedBox(height: 2),
-                Text(a.title,
-                    style: jakarta(16,
-                        weight: FontWeight.w800,
-                        color: a.urgent ? AppColors.maroon : Colors.white)),
-                const SizedBox(height: 2),
-                Text(a.subtitle,
-                    style: jakarta(12,
-                        color: a.urgent
-                            ? AppColors.maroon.withValues(alpha: .8)
-                            : AppColors.white(.72))),
-              ],
-            ),
-          ),
-          Sym(Symbols.arrow_forward_rounded,
-              color: a.urgent ? AppColors.maroon : AppColors.lime),
-        ]),
-      ),
-    ),
-  );
-}
 
 /// Accueil : variante A (07, hors ligne) ou B (08, en ligne) selon le réseau.
 class HomeTab extends StatelessWidget {
@@ -187,6 +67,13 @@ String _frenchDate(DateTime d) {
 
 void _goTab(int i) => Get.find<ShellController>().go(i);
 
+/// Un relevé appartient toujours à un producteur : on passe par la liste.
+void pickProducerForSurvey() {
+  _goTab(1);
+  showToast('Choisissez le producteur, puis « Relever parcelle ».',
+      icon: Symbols.person_search_rounded);
+}
+
 // ───────────────────────────── 07 · Accueil A · hors ligne
 
 class _HomeOffline extends StatelessWidget {
@@ -206,7 +93,7 @@ class _HomeOffline extends StatelessWidget {
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('home.hello'.tr,
+                    Text('Bonjour',
                         style: jakarta(11, color: AppColors.white(.6))),
                     Text(s.technician,
                         style: jakarta(16,
@@ -216,23 +103,12 @@ class _HomeOffline extends StatelessWidget {
                   ]),
             ),
             Chip2(
-              label: 'home.offline'.tr,
+              label: 'Hors ligne',
               bg: AppColors.white(.1),
               fg: Colors.white,
               dot: const PulseDot(color: AppColors.orange, size: 7),
               padding: const EdgeInsets.fromLTRB(4, 3, 10, 3),
-              onTap: () {
-                final net = Get.find<NetworkService>();
-                net.toggle();
-                showToast(
-                  net.online.value
-                      ? 'offline.toastOn'.tr
-                      : 'offline.toastOff'.tr,
-                  icon: net.online.value
-                      ? Symbols.wifi_rounded
-                      : Symbols.wifi_off_rounded,
-                );
-              },
+              onTap: Get.find<NetworkService>().toggle,
             ),
           ]),
           const SizedBox(height: 16),
@@ -269,12 +145,12 @@ class _HomeOffline extends StatelessWidget {
                           child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('home.fix'.tr,
+                                Text('éléments à corriger',
                                     style: jakarta(16,
                                         weight: FontWeight.w800,
                                         color: AppColors.maroon)),
                                 const SizedBox(height: 2),
-                                Text('home.fixHint'.tr,
+                                Text('Touchez pour voir et corriger.',
                                     style:
                                         jakarta(12.5, color: AppColors.maroon)),
                               ]),
@@ -294,56 +170,15 @@ class _HomeOffline extends StatelessWidget {
           padding:
               EdgeInsets.fromLTRB(16, 16, 16, ShellView.bottomInset(context)),
           children: [
-            Obx(() => _dayActionCard(_primaryDayAction(s))),
-            const SizedBox(height: 12),
-            FadeSlideIn(
-              delay: const Duration(milliseconds: 200),
-              child: Pressable(
-                onTap: () {
-                  final net = Get.find<NetworkService>();
-                  if (!net.online.value) net.toggle();
-                  showToast(
-                    net.online.value
-                        ? 'offline.toastOn'.tr
-                        : 'Hors ligne (simulation active)',
-                    icon: net.online.value
-                        ? Symbols.wifi_rounded
-                        : Symbols.wifi_off_rounded,
-                  );
-                },
-                child: Container(
-                  width: double.infinity,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: AppColors.amberSoft,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Row(children: [
-                    const Sym(Symbols.wifi_off_rounded,
-                        size: 20, color: AppColors.amberInk),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Hors ligne — travail local possible. Touchez pour réessayer le réseau.',
-                        style: jakarta(12.5,
-                            weight: FontWeight.w700, color: AppColors.amberInk),
-                      ),
-                    ),
-                  ]),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
             Row(children: [
               Expanded(
                 child: FadeSlideIn(
                   delay: Motion.stagger(0, base: 200),
                   offset: const Offset(-30, 30),
-                  child: _BigTile(
+                  child: const _BigTile(
                     icon: Symbols.person_add_rounded,
-                    title: 'home.newProducer'.tr,
-                    height: 148,
+                    title: 'Nouveau producteur',
+                    height: 172,
                     variant: _TileVariant.lime,
                     route: Routes.newProducer,
                   ),
@@ -354,10 +189,10 @@ class _HomeOffline extends StatelessWidget {
                 child: FadeSlideIn(
                   delay: Motion.stagger(1, base: 200),
                   offset: const Offset(30, 30),
-                  child: _BigTile(
+                  child: const _BigTile(
                     icon: Symbols.location_on_rounded,
-                    title: 'home.survey'.tr,
-                    height: 148,
+                    title: 'Relever une parcelle',
+                    height: 172,
                     variant: _TileVariant.forest,
                     route: Routes.survey,
                   ),
@@ -373,7 +208,7 @@ class _HomeOffline extends StatelessWidget {
                     icon: Symbols.checklist_rounded,
                     bg: AppColors.amberIconBg,
                     fg: AppColors.amberIcon,
-                    title: 'home.todo'.tr,
+                    title: 'À faire',
                     sub: '${s.todoCount.value} fiches',
                     onTap: () => _goTab(3),
                   ),
@@ -387,88 +222,48 @@ class _HomeOffline extends StatelessWidget {
                     icon: Symbols.search_rounded,
                     bg: AppColors.sage,
                     fg: AppColors.forest,
-                    title: 'home.search'.tr,
-                    sub: 'shell.producers'.tr,
+                    title: 'Chercher',
+                    sub: 'un producteur',
                     onTap: () => _goTab(1),
-                  ),
-                ),
-              ),
-            ]),
-            const SizedBox(height: 10),
-            Row(children: [
-              Expanded(
-                child: FadeSlideIn(
-                  delay: Motion.stagger(4, base: 200),
-                  child: _SmallCard(
-                    icon: Symbols.shopping_bag_rounded,
-                    bg: AppColors.lime,
-                    fg: AppColors.forest,
-                    title: 'home.sale'.tr,
-                    sub: 'home.quick'.tr,
-                    onTap: () => Get.toNamed(Routes.quickSale),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: FadeSlideIn(
-                  delay: Motion.stagger(5, base: 200),
-                  child: _SmallCard(
-                    icon: Symbols.payments_rounded,
-                    bg: AppColors.blueSoft,
-                    fg: AppColors.blueInk,
-                    title: 'home.charge'.tr,
-                    sub: 'home.quick'.tr,
-                    onTap: () => Get.toNamed(Routes.quickExpense),
                   ),
                 ),
               ),
             ]),
             const SizedBox(height: 14),
             FadeSlideIn(
-              delay: Motion.stagger(6, base: 200),
+              delay: Motion.stagger(4, base: 200),
               child: Row(children: [
                 Expanded(
-                    child: Text('home.recent'.tr,
+                    child: Text('Vus récemment',
                         style: jakarta(16,
                             weight: FontWeight.w800, tracking: -.01))),
                 GestureDetector(
                   onTap: () => _goTab(1),
-                  child: Text('home.seeAll'.tr,
+                  child: Text('Tout voir',
                       style: jakarta(12,
                           weight: FontWeight.w700, color: AppColors.forest)),
                 ),
               ]),
             ),
             const SizedBox(height: 10),
-            Obx(() {
-              if (s.recent.isEmpty) {
-                return EmptyState(
-                  title: 'Aucun producteur récent',
-                  subtitle: 'Ouvrez une fiche pour la retrouver ici.',
-                  icon: Symbols.history_rounded,
-                  actionLabel: 'Voir l’annuaire',
-                  onAction: () => _goTab(1),
-                );
-              }
-              return IntrinsicHeight(
-                child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (var i = 0; i < s.recent.length; i++) ...[
-                        if (i > 0) const SizedBox(width: 8),
-                        Expanded(
-                          child: FadeSlideIn(
-                            key: ValueKey(s.recent[i].code),
-                            delay: Motion.stagger(5 + i, base: 200),
-                            scale: .8,
-                            child: _RecentCard(p: s.recent[i]),
+            // Hauteur commune : un nom sur deux lignes ne décale pas les cartes voisines.
+            Obx(() => IntrinsicHeight(
+                  child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < s.recent.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 8),
+                          Expanded(
+                            child: FadeSlideIn(
+                              key: ValueKey(s.recent[i].code),
+                              delay: Motion.stagger(5 + i, base: 200),
+                              scale: .8,
+                              child: _RecentCard(p: s.recent[i]),
+                            ),
                           ),
-                        ),
-                      ],
-                    ]),
-              );
-            }),
+                        ],
+                      ]),
+                )),
           ],
         ),
       ),
@@ -494,7 +289,7 @@ class _HomeOnline extends StatelessWidget {
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('${'home.hello'.tr} ${s.technician}',
+                    Text('Bonjour ${s.technician}',
                         style: jakarta(16,
                             weight: FontWeight.w800,
                             color: Colors.white,
@@ -504,18 +299,7 @@ class _HomeOnline extends StatelessWidget {
                   ]),
             ),
             GestureDetector(
-              onTap: () {
-                final net = Get.find<NetworkService>();
-                net.toggle();
-                showToast(
-                  net.online.value
-                      ? 'offline.toastOn'.tr
-                      : 'offline.toastOff'.tr,
-                  icon: net.online.value
-                      ? Symbols.wifi_rounded
-                      : Symbols.wifi_off_rounded,
-                );
-              },
+              onTap: Get.find<NetworkService>().toggle,
               child: const PulseDot(color: AppColors.green, size: 8),
             ),
           ]),
@@ -527,17 +311,17 @@ class _HomeOnline extends StatelessWidget {
                     children: [
                       _Stat(
                           value: s.createdToday.value,
-                          label: 'home.statProducers'.tr,
+                          label: 'fiche créée',
                           i: 0),
                       const SizedBox(width: 6),
                       _Stat(
                           value: s.surveyedToday.value,
-                          label: 'home.statPlots'.tr,
+                          label: 'parcelle relevée',
                           i: 1),
                       const SizedBox(width: 6),
                       _Stat(
                           value: s.cropsToday.value,
-                          label: 'home.statCrops'.tr,
+                          label: 'culture déclarée',
                           i: 2),
                     ]),
               )),
@@ -549,8 +333,6 @@ class _HomeOnline extends StatelessWidget {
           padding:
               EdgeInsets.fromLTRB(16, 14, 16, ShellView.bottomInset(context)),
           children: [
-            Obx(() => _dayActionCard(_primaryDayAction(s))),
-            const SizedBox(height: 14),
             GridView(
               shrinkWrap: true,
               // Sans padding explicite, la grille ajouterait les marges système (encoche, barre du bas).
@@ -561,30 +343,30 @@ class _HomeOnline extends StatelessWidget {
                 crossAxisCount: 2,
                 mainAxisSpacing: 12,
                 crossAxisSpacing: 12,
-                mainAxisExtent: 148,
+                mainAxisExtent: 160,
               ),
               children: [
-                for (final (i, t) in [
+                for (final (i, t) in const [
                   _BigTile(
                       icon: Symbols.groups_rounded,
-                      title: 'home.producersList'.tr,
+                      title: 'Liste des producteurs',
                       variant: _TileVariant.lime,
                       tab: 1),
                   _BigTile(
                       icon: Symbols.location_on_rounded,
-                      title: 'home.survey'.tr,
+                      title: 'Relever une parcelle',
                       variant: _TileVariant.forest,
                       route: Routes.survey),
                   _BigTile(
                       icon: Symbols.person_add_rounded,
-                      title: 'home.newProducer'.tr,
+                      title: 'Nouveau producteur',
                       variant: _TileVariant.white,
                       route: Routes.newProducer),
                   _BigTile(
                       icon: Symbols.checklist_rounded,
-                      title: 'home.todoList'.tr,
+                      title: 'Liste des tâches à effectuer',
                       variant: _TileVariant.amber,
-                      tab: 4,
+                      tab: 3,
                       badge: true),
                 ].indexed)
                   FadeSlideIn(
@@ -594,70 +376,10 @@ class _HomeOnline extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 14),
-            FadeSlideIn(
-              delay: const Duration(milliseconds: 500),
-              child: Text('home.quick'.tr,
-                  style: jakarta(16, weight: FontWeight.w800, tracking: -.01)),
-            ),
-            const SizedBox(height: 10),
-            FadeSlideIn(
-              delay: const Duration(milliseconds: 520),
-              child: Row(children: [
-                Expanded(
-                  child: _SmallCard(
-                    icon: Symbols.shopping_bag_rounded,
-                    bg: AppColors.lime,
-                    fg: AppColors.forest,
-                    title: 'home.sale'.tr,
-                    sub: '3 infos',
-                    onTap: () => Get.toNamed(Routes.quickSale),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _SmallCard(
-                    icon: Symbols.payments_rounded,
-                    bg: AppColors.amberIconBg,
-                    fg: AppColors.amberIcon,
-                    title: 'home.charge'.tr,
-                    sub: '3 infos',
-                    onTap: () => Get.toNamed(Routes.quickExpense),
-                  ),
-                ),
-              ]),
-            ),
-            const SizedBox(height: 10),
-            FadeSlideIn(
-              delay: const Duration(milliseconds: 540),
-              child: Row(children: [
-                Expanded(
-                  child: _SmallCard(
-                    icon: Symbols.folder_rounded,
-                    bg: AppColors.forest,
-                    fg: AppColors.lime,
-                    title: 'Dossiers',
-                    sub: 'Recensement',
-                    onTap: () => Get.toNamed(Routes.techDossiers),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _SmallCard(
-                    icon: Symbols.analytics_rounded,
-                    bg: AppColors.blueSoft,
-                    fg: AppColors.blueInk,
-                    title: 'Périmètre',
-                    sub: 'Stats · SCOOP',
-                    onTap: () => Get.toNamed(Routes.techPerimeter),
-                  ),
-                ),
-              ]),
-            ),
-            const SizedBox(height: 14),
             Obx(() => s.pending.isEmpty
                 ? const SizedBox.shrink()
                 : FadeSlideIn(
-                    delay: const Duration(milliseconds: 580),
+                    delay: const Duration(milliseconds: 550),
                     child: Pressable(
                       onTap: () => Get.toNamed(Routes.sync),
                       child: Container(
@@ -686,7 +408,7 @@ class _HomeOnline extends StatelessWidget {
                                           weight: FontWeight.w800,
                                           color: AppColors.amberInk)),
                                   const SizedBox(height: 2),
-                                  Text('home.autoSend'.tr,
+                                  Text('Envoi automatique en cours de route.',
                                       style: jakarta(12.5,
                                           color: AppColors.amberInk)),
                                 ]),
@@ -698,6 +420,9 @@ class _HomeOnline extends StatelessWidget {
                       ),
                     ),
                   )),
+            const SizedBox(height: 18),
+            // Outils branchés sur l'API (opérations, dossiers, prix, alertes…).
+            const TechToolsSection(),
             const SizedBox(height: 18),
             const _History(),
           ],
@@ -744,7 +469,7 @@ class _History extends StatelessWidget {
         FadeSlideIn(
           delay: const Duration(milliseconds: 600),
           child: Row(children: [
-            Text('home.registered'.tr,
+            Text('Producteurs enregistrés',
                 style: jakarta(16, weight: FontWeight.w800, tracking: -.01)),
             const SizedBox(width: 8),
             Chip2(
@@ -757,7 +482,7 @@ class _History extends StatelessWidget {
             const Spacer(),
             GestureDetector(
               onTap: () => _goTab(1),
-              child: Text('home.seeAll'.tr,
+              child: Text('Tout voir',
                   style: jakarta(13,
                       weight: FontWeight.w700, color: AppColors.forest)),
             ),
@@ -826,11 +551,7 @@ class _Stat extends StatelessWidget {
                     height: 1),
               ),
               const SizedBox(height: 6),
-              Text(label,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style:
-                      jakarta(10.5, color: AppColors.white(.75), height: 1.2)),
+              Text(label, style: jakarta(11.5, color: AppColors.white(.75))),
             ]),
           ),
         ),
@@ -913,7 +634,11 @@ class _BigTile extends StatelessWidget {
     };
     final big = (height ?? 0) > 130;
     return Pressable(
-      onTap: () => route != null ? Get.toNamed(route!) : _goTab(tab!),
+      onTap: () => route == Routes.survey
+          ? pickProducerForSurvey()
+          : route != null
+              ? Get.toNamed(route!)
+              : _goTab(tab!),
       child: Container(
         height: height,
         padding: const EdgeInsets.all(16),
@@ -931,13 +656,14 @@ class _BigTile extends StatelessWidget {
                     variant == _TileVariant.lime),
             const Spacer(),
             Text(title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: jakarta(big ? 18 : 16,
+                style: jakarta(big ? 19 : 18,
                     weight: FontWeight.w800,
                     color: fg,
                     tracking: -.02,
-                    height: 1.15)),
+                    height: 1.1)),
+            const SizedBox(height: 3),
+            Text('Wolof · à traduire',
+                style: jakarta(11, style: FontStyle.italic, color: sub)),
           ]),
           if (badge)
             Positioned(
@@ -985,27 +711,20 @@ class _SmallCard extends StatelessWidget {
   Widget build(BuildContext context) => Pressable(
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.fromLTRB(12, 12, 10, 12),
+          padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
               color: Colors.white, borderRadius: BorderRadius.circular(24)),
           child: Row(children: [
-            IconTile(icon, size: 42, radius: 14, bg: bg, fg: fg, iconSize: 22),
-            const SizedBox(width: 10),
+            IconTile(icon, size: 46, radius: 15, bg: bg, fg: fg, iconSize: 24),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // maxLines:1 évite le wrap « Périmètr / e » sur largeurs étroites.
-                    Text(title,
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.ellipsis,
-                        style: jakarta(14, weight: FontWeight.w800)),
+                    Text(title, style: jakarta(15, weight: FontWeight.w800)),
                     Text(sub,
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.ellipsis,
-                        style: jakarta(12, color: AppColors.muted)),
+                        style: jakarta(12.5, color: AppColors.muted),
+                        overflow: TextOverflow.ellipsis),
                   ]),
             ),
           ]),

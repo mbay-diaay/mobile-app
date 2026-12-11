@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -15,37 +15,52 @@ import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
+import '../../widgets/auth_form.dart';
+import '../../widgets/auth_soft.dart';
+import '../../widgets/brand_logo.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/choice_sheet.dart';
 import '../../widgets/layout.dart';
+
+import 'register_flow.dart';
+
+part 'tech_login.dart';
+part 'tech_register.dart';
 
 /// - `first` : inscription (téléphone + code 5 chiffres + coopérative).
 /// - `password` : connexion (téléphone + code 5 chiffres).
 /// - `email` : parcours test e-mail + OTP.
 enum LoginMode { first, password, email }
 
-/// Ton du bandeau métier (attente ≠ erreur rouge).
-enum AuthBannerTone { info, waiting, error }
-
 final _codeRe = RegExp(r'^\d{5}$');
 
-class PhoneController extends GetxController {
+class PhoneController extends GetxController with SoftRegisterFlow {
   final mode = LoginMode.first.obs;
   bool reconnect = false;
   bool modeLocked = false;
 
+  @override
   final phone = TextEditingController();
+  @override
   final code = TextEditingController();
+  @override
   final confirm = TextEditingController();
+  @override
   final first = TextEditingController();
+  @override
   final last = TextEditingController();
   final email = TextEditingController();
   final password = TextEditingController();
 
+  @override
   final phoneFocus = FocusNode();
+  @override
   final codeFocus = FocusNode();
+  @override
   final confirmFocus = FocusNode();
+  @override
   final firstFocus = FocusNode();
+  @override
   final lastFocus = FocusNode();
   final emailFocus = FocusNode();
   final passFocus = FocusNode();
@@ -53,12 +68,14 @@ class PhoneController extends GetxController {
   /// Empêche requestFocus / unfocus / Listenable après [onClose].
   bool _focusDisposed = false;
 
+  @override
   final hidden = true.obs;
-  /// Masquage indépendant du champ « confirmer le code » (inscription).
-  final confirmHidden = true.obs;
   final revision = 0.obs;
+  @override
   final error = RxnString();
+  @override
   final shake = 0.obs;
+  @override
   final busy = false.obs;
   final pendingMessage = RxnString();
 
@@ -66,19 +83,29 @@ class PhoneController extends GetxController {
   final sessionBanner = RxnString();
 
   /// CTA métier sous le bandeau d’erreur (« Réessayer », « Changer de coop »…).
+  @override
   final errorActionLabel = RxnString();
+  @override
   VoidCallback? errorAction;
+  @override
   final bannerTone = AuthBannerTone.info.obs;
 
+  @override
   final scoops = <PublicScoop>[].obs;
+  @override
   final organisations = <PublicOrganisation>[].obs;
+  @override
   final scoopId = ''.obs;
+  @override
   final organisationId = ''.obs;
+  @override
   final loadingScoops = false.obs;
 
   /// `F` | `H` — obligatoire à l’inscription (spec application-mobile).
+  @override
   final sex = ''.obs;
 
+  @override
   String? get selectedScoopName {
     final id = scoopId.value;
     if (id.isEmpty) return null;
@@ -125,10 +152,7 @@ class PhoneController extends GetxController {
     loadingScoops.value = true;
     try {
       scoops.assignAll(await Get.find<AuthService>().listPublicScoops());
-      if (scoops.isNotEmpty && scoopId.value.isEmpty) {
-        scoopId.value = scoops.first.id;
-        await _loadOrgs();
-      }
+      // Aucune coopérative présélectionnée : la personne choisit elle-même.
       _clearBusinessError();
     } on ApiException catch (e) {
       _applyApiError(e, retry: _loadScoops);
@@ -161,6 +185,7 @@ class PhoneController extends GetxController {
     }
   }
 
+  @override
   Future<void> chooseScoop(String? id) async {
     scoopId.value = id ?? '';
     await _loadOrgs();
@@ -168,6 +193,8 @@ class PhoneController extends GetxController {
   }
 
   Future<void> openScoopSheet() async {
+    // Inscription : la coopérative se choisit sur son propre écran.
+    if (mode.value == LoginMode.first) return backToCoop();
     if (loadingScoops.value) return;
     if (scoops.isEmpty) {
       await _loadScoops();
@@ -198,6 +225,7 @@ class PhoneController extends GetxController {
     onChanged();
   }
 
+  @override
   bool get valid {
     revision.value;
     switch (mode.value) {
@@ -221,6 +249,7 @@ class PhoneController extends GetxController {
   void setMode(LoginMode next) {
     if (mode.value == next) return;
     mode.value = next;
+    resetStages();
     reconnect = false;
     modeLocked = false;
     sessionBanner.value = null;
@@ -229,15 +258,80 @@ class PhoneController extends GetxController {
     revision.value++;
   }
 
-  /// Depuis « Reconnexion », ouvrir l’inscription (nouveau technicien).
+  /// Inscription ouverte depuis l’écran de connexion : le retour y ramène.
+  bool cameFromLogin = false;
+
+  /// Depuis la connexion / reconnexion, ouvrir l’inscription.
   void goRegister() {
+    cameFromLogin = mode.value == LoginMode.password;
     setMode(LoginMode.first);
+  }
+
+  /// Depuis l’inscription, revenir à la connexion.
+  void goLogin() {
+    cameFromLogin = false;
+    setMode(LoginMode.password);
+  }
+
+  /// Retour système / bouton retour de l’inscription.
+  void registerBack() {
+    if (stageBack()) return;
+    if (cameFromLogin) goLogin();
+  }
+
+  // --- Contrat SoftRegisterFlow --------------------------------------------
+  @override
+  RxInt get formRev => revision;
+
+  @override
+  void touch() => onChanged();
+
+  @override
+  void clearAuthError() => _clearBusinessError();
+
+  @override
+  Future<void> reloadScoops() => _loadScoops();
+
+  /// Champs remplis sur 7 (carte technicien en direct).
+  int get filledCount {
+    revision.value;
+    return [
+      first.text.trim().length >= 2,
+      last.text.trim().length >= 2,
+      sex.value == 'F' || sex.value == 'H',
+      PhoneSn.isValid(phone.text),
+      scoopId.value.isNotEmpty,
+      _codeRe.hasMatch(code.text),
+      _codeRe.hasMatch(confirm.text) && confirm.text == code.text,
+    ].where((ok) => ok).length;
   }
 
   void onChanged() {
     revision.value++;
     // Ne pas effacer sessionBanner : bandeau session ≠ erreur de saisie.
     _clearBusinessError();
+  }
+
+  // --- Connexion : saisie guidée -------------------------------------------
+  /// Numéro complet et code vide : on passe au code (le pavé téléphone n’a
+  /// pas de touche « Suivant » sur iPhone).
+  void onLoginPhoneTyped(String v) {
+    onPhoneChanged(v);
+    if (PhoneSn.isValid(phone.text) && code.text.isEmpty) {
+      _requestFocus(codeFocus);
+    }
+  }
+
+  /// 5ᵉ chiffre tapé : pas d’envoi automatique, on range le clavier pour
+  /// dégager le bouton « Glissez pour vous connecter ».
+  void onLoginCodeCompleted() {
+    if (busy.value) return;
+    if (!PhoneSn.isValid(phone.text)) {
+      _fail('Vérifiez votre numéro (ex. 77 123 45 67).');
+      return;
+    }
+    HapticFeedback.selectionClick();
+    FocusManager.instance.primaryFocus?.unfocus();
   }
 
   void _clearBusinessError() {
@@ -247,6 +341,7 @@ class PhoneController extends GetxController {
     bannerTone.value = AuthBannerTone.info;
   }
 
+  @override
   void onPhoneChanged(String v) {
     final formatted = PhoneSn.format(v);
     if (formatted != phone.text) {
@@ -299,6 +394,8 @@ class PhoneController extends GetxController {
 
   void _applyApiError(ApiException e, {Future<void> Function()? retry}) {
     debugPrint('[ERROR][Phone] $e');
+    // Build debug : la réponse brute de l'API est ajoutée au bandeau.
+    if (!kReleaseMode) debugPrint('[API] ${e.debugLine}');
     final waiting = e.code == 'REGISTRATION_PENDING' ||
         e.code == 'PENDING_APPROVAL' ||
         e.code == 'ACCOUNT_PENDING';
@@ -352,6 +449,14 @@ class PhoneController extends GetxController {
       );
       return;
     }
+    if (mode.value == LoginMode.password) {
+      // Code refusé : les cases sont vidées, on invite à le retaper.
+      _fail(e.userMessage, actionLabel: 'Retaper le code', action: () {
+        _clearBusinessError();
+        _requestFocus(codeFocus);
+      });
+      return;
+    }
     _fail(e.userMessage, actionLabel: 'Réessayer', action: () {
       _clearBusinessError();
       unawaited(submit());
@@ -369,6 +474,7 @@ class PhoneController extends GetxController {
     SessionService.safeOffAllNamed(Routes.shell);
   }
 
+  @override
   Future<void> submit() async {
     if (busy.value) return;
     if (!valid) {
@@ -449,6 +555,12 @@ class PhoneController extends GetxController {
       await _finish(auth, user);
     } on ApiException catch (e) {
       _applyApiError(e);
+      if (mode.value == LoginMode.password &&
+          !e.isNetwork &&
+          e.code != 'RATE_LIMITED') {
+        code.clear();
+        revision.value++;
+      }
     } finally {
       busy.value = false;
     }
@@ -464,6 +576,8 @@ class PhoneController extends GetxController {
     }
     final session = Get.find<SessionService>();
     await session.setAppRole(AppRole.technician);
+    // Profil renvoyé par /me : affiché dans « Profil » et gardé chiffré.
+    await session.saveProfile(me);
     if (reconnect) {
       if (session.activated.value && me.email == session.account.value.email) {
         await session.refreshMe();
@@ -515,696 +629,37 @@ class PhoneController extends GetxController {
 class PhoneView extends GetView<PhoneController> {
   const PhoneView({super.key});
 
-  String _title(LoginMode mode) {
-    if (controller.reconnect) return 'auth.tech.reconnect'.tr;
-    return switch (mode) {
-      LoginMode.first => 'auth.tech.register'.tr,
-      LoginMode.password => 'auth.tech.password'.tr,
-      LoginMode.email => 'auth.tech.email'.tr,
-    };
-  }
-
-  String _hint(LoginMode mode) => switch (mode) {
-        LoginMode.first => 'auth.tech.hintRegister'.tr,
-        LoginMode.password => 'auth.tech.hintLogin'.tr,
-        LoginMode.email => 'Un code de vérification arrive par e-mail.',
-      };
-
   @override
   Widget build(BuildContext context) {
-    return StatusBarStyle(
-      dark: true,
-      child: Scaffold(
-        backgroundColor: AppColors.forest,
-        body: Column(children: [
-          SafeArea(
-            bottom: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    FadeSlideIn(
-                      child: Obx(() {
-                        final isRegister =
-                            controller.mode.value == LoginMode.first;
-                        final showBack = isRegister ||
-                            (controller.modeLocked && !controller.reconnect);
-                        return Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              if (showBack)
-                                TextButton.icon(
-                                  onPressed: () => Get.back(),
-                                  style: TextButton.styleFrom(
-                                    foregroundColor: AppColors.white(.8),
-                                    padding: EdgeInsets.zero,
-                                  ),
-                                  icon: const Icon(Symbols.arrow_back_rounded,
-                                      size: 18),
-                                  label: Text('common.back'.tr,
-                                      style:
-                                          jakarta(13, weight: FontWeight.w700)),
-                                )
-                              else
-                                const StepLabel(1),
-                              // Inscription ≠ parcours activation PIN (étapes 1–4).
-                              if (!isRegister) const StepIndicator(step: 1),
-                            ]);
-                      }),
-                    ),
-                    const SizedBox(height: 20),
-                    FadeSlideIn(
-                      delay: const Duration(milliseconds: 100),
-                      scale: .4,
-                      curve: Curves.elasticOut,
-                      duration: const Duration(milliseconds: 1100),
-                      child: Obx(() => IconTile(
-                          controller.mode.value == LoginMode.email
-                              ? Symbols.mail_rounded
-                              : Symbols.call_rounded,
-                          size: 56,
-                          radius: 18,
-                          iconSize: 30,
-                          fill: true)),
-                    ),
-                    const SizedBox(height: 20),
-                    FadeSlideIn(
-                      delay: const Duration(milliseconds: 180),
-                      child: Obx(() => Text(_title(controller.mode.value),
-                          style: display(30, color: Colors.white))),
-                    ),
-                    const SizedBox(height: 8),
-                  ]),
-            ),
-          ),
-          Expanded(
-            child: RisingSheet(
-              child: Obx(() {
-                final mode = controller.mode.value;
-                final c = controller;
-                final theme = Theme.of(context);
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(
-                      child: FillScroll(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (c.sessionBanner.value != null) ...[
-                              _Banner(
-                                message: c.sessionBanner.value,
-                                hint: '',
-                                tone: AuthBannerTone.waiting,
-                              ),
-                              const SizedBox(height: 14),
-                            ],
-                            if (!c.modeLocked &&
-                                !c.reconnect &&
-                                mode != LoginMode.email) ...[
-                              _ModeSwitch(controller: c),
-                              const SizedBox(height: 18),
-                            ],
-                            if (c.pendingMessage.value != null) ...[
-                              _Banner(
-                                  message: null,
-                                  hint: c.pendingMessage.value!,
-                                  tone: AuthBannerTone.info,
-                                  success: true),
-                              const SizedBox(height: 14),
-                            ],
-                            if (mode == LoginMode.email) ...[
-                              const _FieldLabel('E-MAIL'),
-                              const SizedBox(height: 10),
-                              Shake(
-                                  trigger: c.shake.value,
-                                  child: _Field(
-                                    controller: c.email,
-                                    focus: c.emailFocus,
-                                    hint: 'prenom.nom@cradesc.example',
-                                    icon: Symbols.alternate_email_rounded,
-                                    keyboard: TextInputType.emailAddress,
-                                    onChanged: c.onChanged,
-                                    onSubmitted: () =>
-                                        c._requestFocus(c.passFocus),
-                                  )),
-                              const SizedBox(height: 16),
-                              const _FieldLabel('MOT DE PASSE'),
-                              const SizedBox(height: 10),
-                              _Field(
-                                controller: c.password,
-                                focus: c.passFocus,
-                                hint: 'Mot de passe',
-                                obscure: c.hidden.value,
-                                icon: Symbols.lock_rounded,
-                                onChanged: c.onChanged,
-                                onSubmitted: c.submit,
-                                trailing: GestureDetector(
-                                  onTap: c.hidden.toggle,
-                                  child: Sym(
-                                      c.hidden.value
-                                          ? Symbols.visibility_rounded
-                                          : Symbols.visibility_off_rounded,
-                                      size: 22,
-                                      color: AppColors.muted),
-                                ),
-                              ),
-                            ] else ...[
-                              if (mode == LoginMode.first) ...[
-                                Row(children: [
-                                  Expanded(
-                                    child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.stretch,
-                                        children: [
-                                          const _FieldLabel('PRÉNOM'),
-                                          const SizedBox(height: 10),
-                                          _Field(
-                                            controller: c.first,
-                                            focus: c.firstFocus,
-                                            hint: 'Seydou',
-                                            icon: Symbols.badge_rounded,
-                                            onChanged: c.onChanged,
-                                            onSubmitted: () =>
-                                                c._requestFocus(c.lastFocus),
-                                          ),
-                                        ]),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.stretch,
-                                        children: [
-                                          const _FieldLabel('NOM'),
-                                          const SizedBox(height: 10),
-                                          _Field(
-                                            controller: c.last,
-                                            focus: c.lastFocus,
-                                            hint: 'Diop',
-                                            icon: Symbols.badge_rounded,
-                                            onChanged: c.onChanged,
-                                            onSubmitted: () =>
-                                                c._requestFocus(c.phoneFocus),
-                                          ),
-                                        ]),
-                                  ),
-                                ]),
-                                const SizedBox(height: 16),
-                                const _FieldLabel('SEXE'),
-                                const SizedBox(height: 10),
-                                Row(children: [
-                                  for (final (label, value) in [
-                                    ('Femme', 'F'),
-                                    ('Homme', 'H'),
-                                  ]) ...[
-                                    if (value == 'H') const SizedBox(width: 10),
-                                    Expanded(
-                                      child: GestureDetector(
-                                        onTap: () {
-                                          c.sex.value = value;
-                                          c.onChanged();
-                                        },
-                                        child: AnimatedContainer(
-                                          duration: Motion.fast,
-                                          padding: const EdgeInsets.symmetric(
-                                              vertical: 14),
-                                          decoration: BoxDecoration(
-                                            color: c.sex.value == value
-                                                ? AppColors.forest
-                                                : Colors.white,
-                                            borderRadius:
-                                                BorderRadius.circular(16),
-                                            border: Border.all(
-                                                color: AppColors.forest,
-                                                width: 2),
-                                          ),
-                                          alignment: Alignment.center,
-                                          child: Text(label,
-                                              style: jakarta(14,
-                                                  weight: FontWeight.w700,
-                                                  color: c.sex.value == value
-                                                      ? Colors.white
-                                                      : AppColors.forest)),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ]),
-                                const SizedBox(height: 16),
-                              ],
-                              const _FieldLabel('TÉLÉPHONE'),
-                              const SizedBox(height: 10),
-                              Shake(
-                                  trigger: c.shake.value,
-                                  child: _Field(
-                                    controller: c.phone,
-                                    focus: c.phoneFocus,
-                                    hint: '77 123 45 67',
-                                    icon: Symbols.call_rounded,
-                                    keyboard: TextInputType.phone,
-                                    onChanged: () {},
-                                    onText: c.onPhoneChanged,
-                                    onSubmitted: () =>
-                                        c._requestFocus(c.codeFocus),
-                                  )),
-                              if (mode == LoginMode.first) ...[
-                                const SizedBox(height: 16),
-                                if (c.loadingScoops.value)
-                                  const Padding(
-                                    padding: EdgeInsets.symmetric(vertical: 12),
-                                    child: Center(
-                                        child: CircularProgressIndicator(
-                                            color: AppColors.forest)),
-                                  )
-                                else
-                                  ChoiceField(
-                                    label: 'COOPÉRATIVE',
-                                    placeholder: c.scoops.isEmpty
-                                        ? 'Aucune coopérative ouverte'
-                                        : 'Choisir une coopérative',
-                                    valueLabel: c.selectedScoopName,
-                                    enabled: c.scoops.isNotEmpty,
-                                    onTap: c.openScoopSheet,
-                                  ),
-                                if (c.organisations.length > 1) ...[
-                                  const SizedBox(height: 16),
-                                  ChoiceField(
-                                    label: 'GIE (FACULTATIF)',
-                                    placeholder: 'Aucun · toucher pour choisir',
-                                    valueLabel: c.selectedOrgName ?? 'Aucun',
-                                    onTap: c.openOrgSheet,
-                                  ),
-                                ],
-                              ],
-                              const SizedBox(height: 16),
-                              _FieldLabel(mode == LoginMode.first
-                                  ? 'CODE À 5 CHIFFRES'
-                                  : 'CODE DE CONNEXION'),
-                              const SizedBox(height: 10),
-                              _Field(
-                                controller: c.code,
-                                focus: c.codeFocus,
-                                hint: '48291',
-                                icon: Symbols.pin_rounded,
-                                keyboard: TextInputType.number,
-                                obscure: c.hidden.value,
-                                formatters: [
-                                  FilteringTextInputFormatter.digitsOnly,
-                                  LengthLimitingTextInputFormatter(5),
-                                ],
-                                onChanged: c.onChanged,
-                                onSubmitted: mode == LoginMode.first
-                                    ? () => c._requestFocus(c.confirmFocus)
-                                    : c.submit,
-                                trailing: GestureDetector(
-                                  onTap: c.hidden.toggle,
-                                  child: Sym(
-                                      c.hidden.value
-                                          ? Symbols.visibility_rounded
-                                          : Symbols.visibility_off_rounded,
-                                      size: 22,
-                                      color: AppColors.muted),
-                                ),
-                              ),
-                              if (mode == LoginMode.first) ...[
-                                const SizedBox(height: 16),
-                                const _FieldLabel('CONFIRMER LE CODE'),
-                                const SizedBox(height: 10),
-                                _Field(
-                                  controller: c.confirm,
-                                  focus: c.confirmFocus,
-                                  hint: 'Retapez le code',
-                                  icon: Symbols.lock_rounded,
-                                  keyboard: TextInputType.number,
-                                  obscure: c.confirmHidden.value,
-                                  formatters: [
-                                    FilteringTextInputFormatter.digitsOnly,
-                                    LengthLimitingTextInputFormatter(5),
-                                  ],
-                                  onChanged: c.onChanged,
-                                  onSubmitted: c.submit,
-                                  trailing: GestureDetector(
-                                    onTap: c.confirmHidden.toggle,
-                                    child: Sym(
-                                        c.confirmHidden.value
-                                            ? Symbols.visibility_rounded
-                                            : Symbols.visibility_off_rounded,
-                                        size: 22,
-                                        color: AppColors.muted),
-                                  ),
-                                ),
-                              ],
-                            ],
-                            const SizedBox(height: 14),
-                            _Banner(
-                              message: c.error.value,
-                              hint: _hint(mode),
-                              tone: c.error.value == null
-                                  ? AuthBannerTone.info
-                                  : c.bannerTone.value,
-                              actionLabel: c.errorActionLabel.value,
-                              onAction: c.errorAction,
-                            ),
-                            const Spacer(),
-                            const SizedBox(height: 8),
-                          ],
-                        ),
-                      ),
-                    ),
-                    // CTA sticky — toujours visible hors du scroll.
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(0, 8, 0, 4),
-                      child: FadeSlideIn(
-                        delay: const Duration(milliseconds: 600),
-                        child: SwipeCta(
-                          label: switch (mode) {
-                            LoginMode.first => 'auth.tech.swipeRegister'.tr,
-                            LoginMode.password => 'auth.tech.swipeLogin'.tr,
-                            LoginMode.email => 'auth.tech.swipeOtp'.tr,
-                          },
-                          busyLabel:
-                              mode == LoginMode.first ? 'Envoi…' : 'Connexion…',
-                          onConfirm: c.busy.value ? null : c.submit,
-                        ),
-                      ),
-                    ),
-                    if (mode == LoginMode.password) ...[
-                      const SizedBox(height: 4),
-                      TextButton(
-                        onPressed: c.goRegister,
-                        child: Text(
-                          'Créer un compte',
-                          style: jakarta(14,
-                              weight: FontWeight.w800, color: AppColors.forest),
-                        ),
-                      ),
-                    ],
-                    if (mode == LoginMode.first && !c.modeLocked) ...[
-                      const SizedBox(height: 4),
-                      TextButton(
-                        onPressed: () => c.setMode(LoginMode.password),
-                        child: Text(
-                          'Se connecter',
-                          style: jakarta(14,
-                              weight: FontWeight.w800, color: AppColors.forest),
-                        ),
-                      ),
-                    ],
-                    if (kDebugMode) ...[
-                      const SizedBox(height: 4),
-                      Theme(
-                        data: theme.copyWith(dividerColor: Colors.transparent),
-                        child: ExpansionTile(
-                          tilePadding: EdgeInsets.zero,
-                          childrenPadding: EdgeInsets.zero,
-                          title: Text('Debug local',
-                              style: jakarta(12,
-                                  weight: FontWeight.w700,
-                                  color: AppColors.muted)),
-                          children: [
-                            Text(
-                              'PIN 1234 = déverrouillage seed uniquement (pas le code API à 5 chiffres).',
-                              textAlign: TextAlign.center,
-                              style: jakarta(11,
-                                  color: AppColors.muted, height: 1.35),
-                            ),
-                            TextButton(
-                              onPressed: c.enterLocalSeed,
-                              child: Text(
-                                'auth.tech.seed'.tr,
-                                style: jakarta(13,
-                                    weight: FontWeight.w700,
-                                    color: AppColors.forest),
-                              ),
-                            ),
-                            if (!c.modeLocked)
-                              TextButton(
-                                onPressed: () => c.setMode(LoginMode.email),
-                                child: Text('auth.tech.byEmail'.tr,
-                                    style: jakarta(12, color: AppColors.muted)),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ],
-                );
-              }),
-            ),
-          ),
-        ]),
-      ),
-    );
-  }
-}
-
-class _ModeSwitch extends StatelessWidget {
-  const _ModeSwitch({required this.controller});
-  final PhoneController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    Widget option(String label, LoginMode value) {
-      final selected = controller.mode.value == value;
-      return Expanded(
-        child: GestureDetector(
-          onTap: () => controller.setMode(value),
-          child: AnimatedContainer(
-            duration: Motion.fast,
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            decoration: BoxDecoration(
-                color: selected ? AppColors.forest : Colors.transparent,
-                borderRadius: BorderRadius.circular(14)),
-            alignment: Alignment.center,
-            child: Text(label,
-                textAlign: TextAlign.center,
-                style: jakarta(12,
-                    weight: FontWeight.w700,
-                    color: selected ? Colors.white : AppColors.forest)),
-          ),
-        ),
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-          color: AppColors.sage, borderRadius: BorderRadius.circular(18)),
-      child: Row(children: [
-        option('S’inscrire', LoginMode.first),
-        option('J’ai un compte', LoginMode.password),
-      ]),
-    );
-  }
-}
-
-class _Banner extends StatelessWidget {
-  const _Banner({
-    required this.message,
-    required this.hint,
-    this.success = false,
-    this.tone = AuthBannerTone.info,
-    this.actionLabel,
-    this.onAction,
-  });
-  final String? message;
-  final String hint;
-  final bool success;
-  final AuthBannerTone tone;
-  final String? actionLabel;
-  final VoidCallback? onAction;
-
-  @override
-  Widget build(BuildContext context) {
-    final hasMsg = message != null;
-    final waiting = hasMsg && tone == AuthBannerTone.waiting;
-    final bad = hasMsg && tone == AuthBannerTone.error;
-    final bg = bad
-        ? AppColors.redSoft
-        : (waiting ? AppColors.amberSoft : AppColors.sage);
-    final fg = bad
-        ? AppColors.redInk
-        : (waiting ? AppColors.amberInk : AppColors.forest);
-    final icon = bad
-        ? Symbols.error_rounded
-        : (waiting
-            ? Symbols.hourglass_top_rounded
-            : (success ? Symbols.check_circle_rounded : Symbols.info_rounded));
-    return AnimatedContainer(
-      duration: Motion.medium,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration:
-          BoxDecoration(color: bg, borderRadius: BorderRadius.circular(16)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(children: [
-            Sym(icon, size: 20, color: fg),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(message ?? hint,
-                  style: jakarta(13,
-                      color: hasMsg ? fg : AppColors.inkSoft,
-                      weight: hasMsg ? FontWeight.w700 : FontWeight.w500)),
-            ),
-          ]),
-          if (actionLabel != null && onAction != null) ...[
-            const SizedBox(height: 10),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Pressable(
-                onTap: onAction,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: fg.withValues(alpha: .12),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(actionLabel!,
-                      style: jakarta(12, weight: FontWeight.w800, color: fg)),
-                ),
+    final c = controller;
+    return Obx(() {
+      final mode = c.mode.value;
+      final canPop = Navigator.of(context).canPop();
+      // Inscription en 3 écrans (`register_flow.dart`), connexion
+      // (`tech_login.dart`) : même style, fondu court de l’une à l’autre.
+      final Widget page = mode == LoginMode.first
+          ? PopScope(
+              canPop: !c.cameFromLogin && c.registerStage.value == 0,
+              onPopInvokedWithResult: (didPop, _) {
+                if (!didPop) c.registerBack();
+              },
+              child: RegisterFlowPage(
+                c: c,
+                role: 'Technicien',
+                intro: 'Créez votre compte en une minute. Votre coopérative '
+                    'le valide, puis vous vous connectez.',
+                onLogin: c.goLogin,
+                onBack: c.cameFromLogin || c.registerStage.value > 0
+                    ? c.registerBack
+                    : (canPop ? Get.back : null),
               ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _FieldLabel extends StatelessWidget {
-  const _FieldLabel(this.text);
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Text(text,
-      style: jakarta(11,
-          weight: FontWeight.w700, tracking: .06, color: AppColors.muted));
-}
-
-class _Field extends StatefulWidget {
-  const _Field({
-    required this.controller,
-    required this.focus,
-    required this.hint,
-    required this.icon,
-    required this.onChanged,
-    required this.onSubmitted,
-    this.onText,
-    this.keyboard,
-    this.formatters,
-    this.obscure = false,
-    this.trailing,
-  });
-
-  final TextEditingController controller;
-  final FocusNode focus;
-  final String hint;
-  final IconData icon;
-  final VoidCallback onChanged;
-  final VoidCallback onSubmitted;
-  final ValueChanged<String>? onText;
-  final TextInputType? keyboard;
-  final List<TextInputFormatter>? formatters;
-  final bool obscure;
-  final Widget? trailing;
-
-  @override
-  State<_Field> createState() => _FieldState();
-}
-
-class _FieldState extends State<_Field> {
-  bool _focused = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _focused = widget.focus.hasFocus;
-    widget.focus.addListener(_onFocus);
-  }
-
-  @override
-  void didUpdateWidget(covariant _Field oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.focus != widget.focus) {
-      oldWidget.focus.removeListener(_onFocus);
-      widget.focus.addListener(_onFocus);
-      _focused = widget.focus.hasFocus;
-    }
-  }
-
-  @override
-  void dispose() {
-    // Retirer l’écoute avant que GetX ne dispose le FocusNode.
-    try {
-      widget.focus.removeListener(_onFocus);
-    } catch (_) {}
-    super.dispose();
-  }
-
-  void _onFocus() {
-    if (!mounted) return;
-    try {
-      final next = widget.focus.hasFocus;
-      if (next != _focused) setState(() => _focused = next);
-    } catch (_) {
-      // FocusNode déjà disposé (course GetX onClose vs démontage).
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedContainer(
-      duration: Motion.medium,
-      height: 60,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.forest, width: 2),
-        boxShadow: _focused
-            ? [
-                BoxShadow(
-                    color: AppColors.lime.withValues(alpha: .7),
-                    spreadRadius: 4)
-              ]
-            : const [],
-      ),
-      child: Row(children: [
-        Sym(widget.icon, size: 22, color: AppColors.forest),
-        const SizedBox(width: 12),
-        Expanded(
-          child: TextField(
-            controller: widget.controller,
-            focusNode: widget.focus,
-            keyboardType: widget.keyboard,
-            inputFormatters: widget.formatters,
-            obscureText: widget.obscure,
-            autocorrect: false,
-            enableSuggestions: false,
-            textInputAction:
-                widget.obscure ? TextInputAction.done : TextInputAction.next,
-            onChanged: (v) {
-              if (widget.onText != null) {
-                widget.onText!(v);
-              } else {
-                widget.onChanged();
-              }
-            },
-            onSubmitted: (_) => widget.onSubmitted(),
-            style: jakarta(16, weight: FontWeight.w700),
-            decoration: InputDecoration(
-              border: InputBorder.none,
-              hintText: widget.hint,
-              hintStyle: jakarta(15, color: AppColors.muted),
-            ),
-          ),
-        ),
-        if (widget.trailing != null) widget.trailing!,
-      ]),
-    );
+            )
+          : _TechLoginPage(c: c, onBack: canPop ? Get.back : null);
+      return AnimatedSwitcher(
+        duration: const Duration(milliseconds: 220),
+        child:
+            KeyedSubtree(key: ValueKey(mode == LoginMode.first), child: page),
+      );
+    });
   }
 }

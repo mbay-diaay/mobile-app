@@ -14,8 +14,11 @@ class ProducerMeService extends GetxService {
     return Map<String, dynamic>.from(data as Map);
   }
 
-  Future<List<Map<String, dynamic>>> expenses({String? campaign}) async {
+  Future<List<Map<String, dynamic>>> expenses(
+      {String? campaign, int limit = 100}) async {
     final data = await _client.get('/me/expenses', query: {
+      'page': 1,
+      'limit': limit,
       if (campaign != null && campaign.isNotEmpty) 'campaign': campaign,
     });
     return _items(data);
@@ -30,8 +33,9 @@ class ProducerMeService extends GetxService {
     await _client.post('/me/expenses/$id/cancel', body: {'reason': reason});
   }
 
-  Future<List<Map<String, dynamic>>> sales() async {
-    final data = await _client.get('/me/sales');
+  Future<List<Map<String, dynamic>>> sales({int limit = 100}) async {
+    final data =
+        await _client.get('/me/sales', query: {'page': 1, 'limit': limit});
     return _items(data);
   }
 
@@ -45,12 +49,14 @@ class ProducerMeService extends GetxService {
   }
 
   Future<List<Map<String, dynamic>>> credits() async {
-    final data = await _client.get('/me/credits');
+    final data =
+        await _client.get('/me/credits', query: {'page': 1, 'limit': 100});
     return _items(data);
   }
 
   Future<List<Map<String, dynamic>>> campaigns() async {
-    final data = await _client.get('/me/campaigns');
+    final data =
+        await _client.get('/me/campaigns', query: {'page': 1, 'limit': 100});
     return _items(data);
   }
 
@@ -68,12 +74,28 @@ class ProducerMeService extends GetxService {
   }
 
   Future<void> patchCampaignStatus(String id, String status) async {
-    await _client
-        .patch('/me/campaigns/$id/status', body: {'status': status});
+    await _client.patch('/me/campaigns/$id/status', body: {'status': status});
+  }
+
+  /// Renomme ma campagne ou change ses dates (`PATCH /me/campaigns/:id`).
+  Future<void> updateCampaign(String id,
+      {String? name, String? startDate, String? endDate}) async {
+    await _client.patch('/me/campaigns/$id', body: {
+      if (name != null) 'name': name,
+      if (startDate != null) 'startDate': startDate,
+      if (endDate != null) 'endDate': endDate,
+    });
+  }
+
+  /// Supprime ma campagne « planifiée » sans plan (`409 CAMPAIGN_NOT_EMPTY`).
+  Future<void> deleteCampaign(String id) async {
+    await _client.request('DELETE', '/me/campaigns/$id');
   }
 
   Future<List<Map<String, dynamic>>> plans({String? campaignScope}) async {
     final data = await _client.get('/me/plans', query: {
+      'page': 1,
+      'limit': 100,
       if (campaignScope != null && campaignScope.isNotEmpty)
         'campaignScope': campaignScope,
     });
@@ -94,6 +116,79 @@ class ProducerMeService extends GetxService {
   Future<Map<String, dynamic>> stats() async {
     final data = await _client.get('/me/stats');
     return Map<String, dynamic>.from(data as Map);
+  }
+
+  // ── Ma fiche (`/me/producer`)
+
+  /// Ma fiche : CNI et téléphone masqués, `cniSet`, `missing` (champs
+  /// obligatoires manquants : cni, phone, age, village, orgId…) et `pieces`.
+  Future<Map<String, dynamic>> myProducer() async {
+    final data = await _client.get('/me/producer');
+    return Map<String, dynamic>.from(data as Map? ?? {});
+  }
+
+  /// Je complète ma fiche : phone, village, age, birthDate, et cni seulement
+  /// si elle manque (`409 CNI_ALREADY_SET` sinon). Appliqué tout de suite.
+  Future<Map<String, dynamic>> patchMyProducer(
+      Map<String, dynamic> body) async {
+    final data = await _client.patch('/me/producer', body: body);
+    return Map<String, dynamic>.from(data as Map? ?? {});
+  }
+
+  /// Photo de ma CNI (ou justificatif) sur ma fiche (multipart `file` + `kind`).
+  Future<void> uploadMyPiece(String filePath, {required String kind}) async {
+    await _client
+        .postFile('/me/producer/pieces', filePath, fields: {'kind': kind});
+  }
+
+  /// Demande de correction de ma fiche (motif ≥ 10 caractères).
+  Future<void> submitMyCorrection({
+    required List<({String field, String from, String to})> changes,
+    required String motif,
+  }) async {
+    await _client.post('/me/corrections', body: {
+      'changes': [
+        for (final c in changes) {'field': c.field, 'from': c.from, 'to': c.to}
+      ],
+      'motif': motif,
+    });
+  }
+
+  /// Mes demandes de correction (en attente, approuvée, refusée).
+  Future<List<Map<String, dynamic>>> myCorrections() async {
+    final data =
+        await _client.get('/me/corrections', query: {'page': 1, 'limit': 50});
+    return _items(data);
+  }
+
+  // ── Mes parcelles (`/me/plots`)
+
+  /// Mes parcelles : id, code, repère, village, surface, mode, cultures.
+  Future<List<Map<String, dynamic>>> myPlots() async {
+    final data = await _client.get('/me/plots');
+    return _items(data);
+  }
+
+  /// J'enregistre une parcelle relevée : `gps` (contour [lat, lng], 3 points
+  /// au moins) ou `declaree` (surface annoncée). Renvoie l'id serveur.
+  Future<String?> createMyPlot({
+    required double areaHa,
+    List<List<double>>? contour,
+    double? lat,
+    double? lng,
+    String landmark = '',
+  }) async {
+    final gps = contour != null && contour.length >= 3;
+    final data = await _client.post('/me/plots', body: {
+      'mode': gps ? 'gps' : 'declaree',
+      'areaHa': double.parse(areaHa.clamp(0.01, 1000).toStringAsFixed(4)),
+      if (lat != null && lng != null) 'centroid': {'lat': lat, 'lng': lng},
+      if (gps) 'contour': contour,
+      if (landmark.trim().isNotEmpty) 'landmark': landmark.trim(),
+    });
+    if (data is! Map) return null;
+    final id = data['id'] ?? (data['plot'] is Map ? data['plot']['id'] : null);
+    return id?.toString();
   }
 
   /// Parcelles liées au producteur (`GET /plots?producerId=`), si l’id est connu.
@@ -139,7 +234,8 @@ class ProducerMeService extends GetxService {
 
   /// Dossiers du producteur (même contrat `/dossiers`, périmètre serveur).
   Future<List<Map<String, dynamic>>> dossiers() async {
-    final data = await _client.get('/dossiers', query: {'page': 1, 'limit': 50});
+    final data =
+        await _client.get('/dossiers', query: {'page': 1, 'limit': 50});
     return _items(data);
   }
 
@@ -154,13 +250,43 @@ class ProducerMeService extends GetxService {
     return Map<String, dynamic>.from(data as Map);
   }
 
+  /// Modifie un brouillon (ou un dossier en « complément demandé ») :
+  /// `PUT /dossiers/:id` avec les seuls champs changés.
+  Future<Map<String, dynamic>> updateDossier(
+      String id, Map<String, dynamic> draft) async {
+    final data =
+        await _client.request('PUT', '/dossiers/$id', body: {'draft': draft});
+    return Map<String, dynamic>.from(data as Map? ?? {});
+  }
+
   Future<Map<String, dynamic>> submitDossier(String id) async {
     final data = await _client.post('/dossiers/$id/submit', body: {});
     return Map<String, dynamic>.from(data as Map? ?? {});
   }
 
-  Future<void> uploadDossierDocument(String id, String filePath) async {
-    await _client.postFile('/dossiers/$id/documents', filePath);
+  /// Ancien nom : dépose une CNI via `POST /dossiers/:id/files`.
+  Future<void> uploadDossierDocument(String id, String filePath) =>
+      uploadDossierPiece(id, filePath, kind: 'cni');
+
+  /// Dépose une pièce dans son dossier, sans technicien :
+  /// `POST /dossiers/:id/files` (multipart `file` + `kind` = cni, photo ou
+  /// justificatif ; PDF ou image, 5 Mo au plus, 6 pièces par dossier).
+  Future<void> uploadDossierPiece(String id, String filePath,
+      {required String kind}) async {
+    await _client
+        .postFile('/dossiers/$id/files', filePath, fields: {'kind': kind});
+  }
+
+  /// Pièces du dossier (`GET /dossiers/:id/documents`).
+  Future<List<Map<String, dynamic>>> dossierPieces(String id) async {
+    final data = await _client.get('/dossiers/$id/documents');
+    return _items(data);
+  }
+
+  /// Lien signé (5 minutes) pour ouvrir une pièce.
+  Future<String?> dossierPieceLink(String id, String documentId) async {
+    final data = await _client.get('/dossiers/$id/documents/$documentId/link');
+    return data is Map ? data['url'] as String? : null;
   }
 
   List<Map<String, dynamic>> _items(dynamic data) {

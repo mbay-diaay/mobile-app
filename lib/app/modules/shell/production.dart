@@ -28,8 +28,7 @@ class ProductionTab extends StatelessWidget {
       DarkHeader(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 18),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Production',
-              style: display(28, color: Colors.white)),
+          Text('Production', style: display(28, color: Colors.white)),
           const SizedBox(height: 4),
           Text(
             'Récoltes, destinations (hors vente) et évolution du chiffre d’affaires.',
@@ -88,8 +87,7 @@ class ProductionTab extends StatelessWidget {
             Obx(() {
               final list = s.harvests;
               if (list.isEmpty) {
-                return _empty(
-                    'Aucune récolte saisie',
+                return _empty('Aucune récolte saisie',
                     'Le technicien peut noter ici les quantités pour le producteur.');
               }
               return Column(children: [
@@ -98,8 +96,7 @@ class ProductionTab extends StatelessWidget {
               ]);
             }),
             const SizedBox(height: 18),
-            Text('Journal récent',
-                style: jakarta(16, weight: FontWeight.w800)),
+            Text('Journal récent', style: jakarta(16, weight: FontWeight.w800)),
             const SizedBox(height: 8),
             Obx(() {
               final list = s.commerceLedger;
@@ -139,7 +136,8 @@ class ProductionTab extends StatelessWidget {
           decoration: BoxDecoration(
               color: AppColors.white(.1),
               borderRadius: BorderRadius.circular(16)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(value,
                 style: jakarta(15, weight: FontWeight.w800, color: tint)),
             const SizedBox(height: 2),
@@ -178,16 +176,14 @@ class ProductionTab extends StatelessWidget {
           IconTile(icon, size: 42, radius: 13, iconSize: 20),
           const SizedBox(width: 12),
           Expanded(
-            child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(e.label,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: jakarta(13, weight: FontWeight.w700)),
-                  Text(e.producerName,
-                      style: jakarta(11, color: AppColors.muted)),
-                ]),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(e.label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: jakarta(13, weight: FontWeight.w700)),
+              Text(e.producerName, style: jakarta(11, color: AppColors.muted)),
+            ]),
           ),
           if (e.qty > 0)
             Text('${e.qty.toStringAsFixed(e.qty % 1 == 0 ? 0 : 1)} ${e.unit}',
@@ -212,8 +208,7 @@ class _PeriodEvolutionCardState extends State<_PeriodEvolutionCard> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
         Expanded(
-          child: Text('Évolution',
-              style: jakarta(16, weight: FontWeight.w800)),
+          child: Text('Évolution', style: jakarta(16, weight: FontWeight.w800)),
         ),
         _PeriodChip(
           label: 'Semaine',
@@ -242,49 +237,48 @@ class _PeriodEvolutionCardState extends State<_PeriodEvolutionCard> {
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
               color: Colors.white, borderRadius: BorderRadius.circular(20)),
-          child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  height: 120,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      for (final b in series)
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 1),
-                            child: _DayBars(
-                              sales: b.sales,
-                              expenses: b.expenses,
-                              max: maxBar,
-                            ),
-                          ),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(
+              height: 120,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  for (final b in series)
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 1),
+                        child: _DayBars(
+                          sales: b.sales,
+                          expenses: b.expenses,
+                          max: maxBar,
                         ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(children: [
-                  ProductionTab._legendDot(AppColors.forest, 'Ventes'),
-                  const SizedBox(width: 12),
-                  ProductionTab._legendDot(AppColors.orange, 'Charges'),
-                  const Spacer(),
-                  Text(
-                    '${ProductionTab._fmt(salesSum)} / ${ProductionTab._fmt(expSum)} F',
-                    style: jakarta(12, weight: FontWeight.w800),
-                  ),
-                ]),
-                const SizedBox(height: 8),
-                Text(
-                  salesSum == 0 && expSum == 0
-                      ? 'Pas encore de saisie sur cette période.'
-                      : (salesSum >= expSum
-                          ? 'Les ventes couvrent les charges sur la période.'
-                          : 'Les charges dépassent les ventes — à surveiller.'),
-                  style: jakarta(12, color: AppColors.muted),
-                ),
-              ]),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(children: [
+              ProductionTab._legendDot(AppColors.forest, 'Ventes'),
+              const SizedBox(width: 12),
+              ProductionTab._legendDot(AppColors.orange, 'Charges'),
+              const Spacer(),
+              Text(
+                '${ProductionTab._fmt(salesSum)} / ${ProductionTab._fmt(expSum)} F',
+                style: jakarta(12, weight: FontWeight.w800),
+              ),
+            ]),
+            const SizedBox(height: 8),
+            Text(
+              salesSum == 0 && expSum == 0
+                  ? 'Pas encore de saisie sur cette période.'
+                  : (salesSum >= expSum
+                      ? 'Les ventes couvrent les charges sur la période.'
+                      : 'Les charges dépassent les ventes — à surveiller.'),
+              style: jakarta(12, color: AppColors.muted),
+            ),
+          ]),
         );
       }),
     ]);
@@ -382,10 +376,10 @@ class _ActionTile extends StatelessWidget {
             color: forest ? AppColors.forest : AppColors.lime,
             borderRadius: BorderRadius.circular(20),
           ),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Sym(icon,
-                size: 26,
-                color: forest ? AppColors.lime : AppColors.forest),
+                size: 26, color: forest ? AppColors.lime : AppColors.forest),
             const SizedBox(height: 10),
             Text(title,
                 style: jakarta(14,
@@ -504,9 +498,7 @@ class _HarvestSheet {
                       final p = producer.value;
                       final q =
                           double.tryParse(qty.text.replaceAll(',', '.')) ?? 0;
-                      if (p == null ||
-                          product.text.trim().isEmpty ||
-                          q <= 0) {
+                      if (p == null || product.text.trim().isEmpty || q <= 0) {
                         showToast('Producteur, produit et quantité requis',
                             icon: Symbols.error_rounded);
                         return;
@@ -669,9 +661,7 @@ class _DestinationSheet {
                       final p = producer.value;
                       final q =
                           double.tryParse(qty.text.replaceAll(',', '.')) ?? 0;
-                      if (p == null ||
-                          product.text.trim().isEmpty ||
-                          q <= 0) {
+                      if (p == null || product.text.trim().isEmpty || q <= 0) {
                         showToast('Champs incomplets',
                             icon: Symbols.error_rounded);
                         return;

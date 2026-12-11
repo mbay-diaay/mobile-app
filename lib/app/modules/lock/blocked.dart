@@ -177,9 +177,9 @@ class _RollingText extends StatelessWidget {
         return FadeTransition(
           opacity: animation,
           child: SlideTransition(
-            position: Tween(
-                    begin: Offset(0, entering ? -.4 : .4), end: Offset.zero)
-                .animate(animation),
+            position:
+                Tween(begin: Offset(0, entering ? -.4 : .4), end: Offset.zero)
+                    .animate(animation),
             child: child,
           ),
         );

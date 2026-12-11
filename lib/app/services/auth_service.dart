@@ -43,7 +43,10 @@ class AuthUser {
       required this.role,
       this.scoopId,
       this.scoopName,
-      this.permissions = const []});
+      this.permissions = const [],
+      this.phone,
+      this.sex,
+      this.age});
 
   final String id;
   final String email;
@@ -52,6 +55,15 @@ class AuthUser {
   final String? scoopId;
   final String? scoopName;
   final List<String> permissions;
+
+  /// Téléphone, sexe (`F` / `H`) et âge renvoyés par `GET /me` (facultatifs).
+  final String? phone;
+  final String? sex;
+  final int? age;
+
+  /// L'e-mail technique d'un compte créé par téléphone ne doit jamais s'afficher.
+  bool get hasRealEmail =>
+      email.isNotEmpty && !email.toLowerCase().endsWith('.local');
 
   factory AuthUser.fromJson(Map<String, dynamic> j) => AuthUser(
         id: (j['id'] ?? '') as String,
@@ -63,7 +75,28 @@ class AuthUser {
         permissions: [
           for (final p in (j['permissions'] as List? ?? const [])) p as String
         ],
+        phone: _nonEmpty(j['phone']),
+        sex: _nonEmpty(j['sex']),
+        age: (j['age'] as num?)?.toInt(),
       );
+
+  static String? _nonEmpty(Object? v) {
+    final s = v?.toString().trim() ?? '';
+    return s.isEmpty ? null : s;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'email': email,
+        'name': name,
+        'role': role,
+        'scoopId': scoopId,
+        'scoopName': scoopName,
+        'permissions': permissions,
+        'phone': phone,
+        'sex': sex,
+        'age': age,
+      };
 
   bool can(String permission) => permissions.contains(permission);
 
@@ -200,13 +233,11 @@ class AuthService extends GetxService {
     final device = await DeviceService.buildSignInDevice(
       installationId: _client.installationId,
     );
-    final data = await _client.post('/auth/phone/sign-in',
-        auth: false,
-        body: {
-          'phone': PhoneSn.forApi(phone),
-          'password': code.trim(),
-          'device': device,
-        });
+    final data = await _client.post('/auth/phone/sign-in', auth: false, body: {
+      'phone': PhoneSn.forApi(phone),
+      'password': code.trim(),
+      'device': device,
+    });
     return _keepSession(data as Map<String, dynamic>);
   }
 
@@ -254,13 +285,15 @@ class AuthService extends GetxService {
           : Get.put(LocalProducerAuth(), permanent: true);
       final user = await local.signIn(phone: phone, password: code);
       if (user == null) {
-        throw _isProducerApiMissing(e)
-            ? const ApiException(
-                'NOT_FOUND',
-                'Aucun compte local pour ce numéro. Inscrivez-vous ou utilisez le seed debug.',
-                status: 404,
-              )
-            : e;
+        // Réseau coupé : on le dit tel quel (« Pas de connexion »), au lieu
+        // de parler d'un compte local que la personne n'a jamais créé.
+        if (e.isNetwork) rethrow;
+        throw ApiException(
+          'NOT_FOUND',
+          'Compte introuvable pour ce numéro. Vérifiez-le ou inscrivez-vous.',
+          status: 404,
+          details: kReleaseMode ? null : 'Réponse initiale : ${e.debugLine}',
+        );
       }
       await _keepLocalProducerSession(user);
       return user;

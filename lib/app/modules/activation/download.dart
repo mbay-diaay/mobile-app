@@ -64,8 +64,7 @@ class DownloadController extends GetxController
       // Anneau à 100 % depuis 1,5 s : ne plus cacher le CTA derrière loading.
       showContinue.value = true;
       if (loading.value) {
-        debugPrint(
-            '[Download] watchdog UI — sync encore en cours, CTA forcé');
+        debugPrint('[Download] watchdog UI — sync encore en cours, CTA forcé');
         error.value ??=
             'Synchronisation lente. Vous pouvez continuer ; l’annuaire se complétera plus tard.';
       }

@@ -9,14 +9,15 @@ import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
+import '../../services/api_client.dart';
 import '../../services/producers_service.dart';
+import '../../services/quality_service.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/confirm_sheet.dart';
 import '../../widgets/layout.dart';
 import '../../widgets/retry.dart';
-import '../shell/production.dart' show openHarvestSheet;
 import 'new_producer.dart' show SourceSheet;
 
 /// 10 · Fiche producteur, avec les onglets Parcelles et Alertes (ajoutés).
@@ -30,6 +31,25 @@ class ProducerDetailController extends GetxController {
     super.onInit();
     if (!p.value.archived) session.visit(p.value);
     _loadPlots();
+    loadAlerts();
+  }
+
+  /// Alertes qualité de la fiche (`GET /quality/alerts`, filtrées sur ce producteur).
+  final alerts = <QualityAlert>[].obs;
+  final loadingAlerts = false.obs;
+  final alertsError = RxnString();
+  Future<void> loadAlerts() async {
+    if (p.value.remoteId == null) return;
+    loadingAlerts.value = true;
+    try {
+      alerts.assignAll(await Get.find<QualityService>().alertsFor(p.value));
+      alertsError.value = null;
+    } on ApiException catch (e) {
+      debugPrint('[ERROR][ProducerDetail.loadAlerts] $e');
+      alertsError.value = e.userMessage;
+    } finally {
+      loadingAlerts.value = false;
+    }
   }
 
   /// Parcelles et cultures lues sur le serveur ; en cas d'erreur : la raison et « Réessayer ».
@@ -55,13 +75,13 @@ class ProducerDetailController extends GetxController {
   }
 
   void surveyPlot() {
-    if (_guardArchived()) return;
+    if (_guardArchived() || _guardEdit()) return;
     Get.toNamed(Routes.survey, arguments: p.value);
   }
 
   /// Ouvre les cultures de la parcelle la plus récente du producteur.
   void openCrops([Plot? plot]) {
-    if (_guardArchived()) return;
+    if (_guardArchived() || _guardEdit()) return;
     final target = plot ?? plots.firstOrNull;
     if (target == null) {
       showToast("Relevez d'abord une parcelle.",
@@ -74,11 +94,69 @@ class ProducerDetailController extends GetxController {
         arguments: {'code': target.code, 'owner': p.value, 'area': area});
   }
 
+  // ───────── Parcelle · modifier · supprimer
+
+  Future<void> plotMenu(Plot plot) async {
+    if (_guardArchived() || _guardEdit()) return;
+    final action = await Get.bottomSheet<String>(
+      _PlotMenuSheet(plot: plot),
+      barrierColor: const Color(0x8C0A140F),
+      enterBottomSheetDuration: const Duration(milliseconds: 380),
+    );
+    switch (action) {
+      case 'crops':
+        return openCrops(plot);
+      case 'edit':
+        return editPlot(plot);
+      case 'delete':
+        return deletePlot(plot);
+    }
+  }
+
+  Future<void> editPlot(Plot plot) async {
+    final res = await Get.bottomSheet<(String, double)>(
+      _PlotEditSheet(plot: plot),
+      isScrollControlled: true,
+      barrierColor: const Color(0x8C0A140F),
+      enterBottomSheetDuration: const Duration(milliseconds: 420),
+    );
+    if (res == null) return;
+    final ok = await runWithRetry(
+        () => session.updatePlot(p.value, plot, name: res.$1, areaHa: res.$2),
+        title: 'Parcelle non modifiée');
+    if (ok) showToast('Parcelle modifiée', icon: Symbols.check_circle_rounded);
+  }
+
+  Future<void> deletePlot(Plot plot) async {
+    final ok = await confirmSheet(
+      title: 'Supprimer ${plot.title} ?',
+      message:
+          'La parcelle et ses cultures seront supprimées du serveur. Cette action est définitive.',
+      confirmLabel: 'Supprimer',
+      icon: Symbols.delete_rounded,
+      destructive: true,
+    );
+    if (!ok) return;
+    final done = await runWithRetry(() => session.deletePlot(p.value, plot),
+        title: 'Parcelle non supprimée');
+    if (done) showToast('Parcelle supprimée', icon: Symbols.delete_rounded);
+  }
+
   // ───────── Menu · modifier · archiver
+
+  /// Droit de modifier la fiche (`producer.edit` dans `/me`).
+  bool get canEdit => session.can('producer.edit');
+
+  bool _guardEdit() {
+    if (canEdit) return false;
+    showToast("Votre compte ne permet pas de modifier cette fiche.",
+        icon: Symbols.lock_rounded);
+    return true;
+  }
 
   Future<void> openMenu() async {
     final action = await Get.bottomSheet<String>(
-      _MenuSheet(p: p.value),
+      _MenuSheet(p: p.value, canEdit: canEdit),
       barrierColor: const Color(0x8C0A140F),
       enterBottomSheetDuration: const Duration(milliseconds: 380),
     );
@@ -89,7 +167,28 @@ class ProducerDetailController extends GetxController {
         return archive();
       case 'restore':
         return restore();
+      case 'delete':
+        return delete();
     }
+  }
+
+  /// Suppression définitive sur le serveur, après confirmation.
+  Future<void> delete() async {
+    final ok = await confirmSheet(
+      title: 'Supprimer ${p.value.name} ?',
+      message:
+          'La fiche, ses parcelles et ses cultures seront supprimées du serveur. '
+          'Cette action est définitive. Pour simplement la masquer, archivez-la.',
+      confirmLabel: 'Supprimer',
+      icon: Symbols.delete_rounded,
+      destructive: true,
+    );
+    if (!ok) return;
+    final done = await runWithRetry(() => session.deleteProducer(p.value),
+        title: 'Fiche non supprimée');
+    if (!done) return;
+    Get.back();
+    showToast('Fiche supprimée', icon: Symbols.delete_rounded);
   }
 
   /// Ouvre le formulaire en mode modification ; il renvoie la fiche mise à jour.
@@ -98,7 +197,10 @@ class ProducerDetailController extends GetxController {
     final updated = await Get.toNamed(Routes.newProducer, arguments: p.value);
     if (updated is! Producer) return;
     p.value = updated;
-    showToast('Fiche modifiée · elle partira au prochain envoi.',
+    showToast(
+        updated.remoteId != null
+            ? 'Fiche modifiée sur le serveur'
+            : 'Fiche modifiée · elle partira au prochain envoi.',
         icon: Symbols.check_circle_rounded);
   }
 
@@ -129,7 +231,7 @@ class ProducerDetailController extends GetxController {
 
   /// Ajoute ou remplace le recto/verso de la CNI depuis la fiche.
   Future<void> uploadCniPhoto({required bool front}) async {
-    if (_guardArchived()) return;
+    if (_guardArchived() || _guardEdit()) return;
     final remoteId = p.value.remoteId;
     if (remoteId == null) {
       showToast('Fiche non synchronisée avec le serveur.',
@@ -170,8 +272,7 @@ class ProducerDetailController extends GetxController {
     uploadingCni.value = true;
     try {
       final ok = await runWithRetry(
-        () => Get.find<ProducersService>()
-            .uploadCniPhoto(remoteId, shot!.path),
+        () => Get.find<ProducersService>().uploadCniPhoto(remoteId, shot!.path),
         title: front ? 'Photo recto non envoyée' : 'Photo verso non envoyée',
       );
       if (ok) {
@@ -184,9 +285,6 @@ class ProducerDetailController extends GetxController {
       uploadingCni.value = false;
     }
   }
-
-  /// La maquette montre une mise à jour serveur sur la fiche de Seynabou Seck.
-  bool get hasServerUpdate => p.value.code == 'PR-00007';
 }
 
 class ProducerDetailView extends GetView<ProducerDetailController> {
@@ -240,7 +338,9 @@ class ProducerDetailView extends GetView<ProducerDetailController> {
                             Chip2(
                               label: p.archived
                                   ? 'Archivée'
-                                  : (p.isNew ? 'Recensé' : 'Membre'),
+                                  : p.status != null
+                                      ? _cap(p.status!)
+                                      : (p.isNew ? 'Recensé' : 'Membre'),
                               icon: p.archived
                                   ? Symbols.inventory_2_rounded
                                   : null,
@@ -295,41 +395,6 @@ class ProducerDetailView extends GetView<ProducerDetailController> {
                     ),
                   ],
                 ]),
-                if (!p.archived) ...[
-                  const SizedBox(height: 10),
-                  Row(children: [
-                    for (final (i, a) in [
-                      (
-                        Symbols.shopping_bag_rounded,
-                        'Vente',
-                        () => Get.toNamed(Routes.quickSale, arguments: p),
-                      ),
-                      (
-                        Symbols.payments_rounded,
-                        'Charge',
-                        () => Get.toNamed(Routes.quickExpense, arguments: p),
-                      ),
-                      (
-                        Symbols.agriculture_rounded,
-                        'Récolte',
-                        () => openHarvestSheet(producer: p),
-                      ),
-                    ].indexed) ...[
-                      if (i > 0) const SizedBox(width: 6),
-                      Expanded(
-                        child: FadeSlideIn(
-                          delay: Motion.stagger(i, base: 320, step: 50),
-                          scale: .7,
-                          child: _Action(
-                              icon: a.$1,
-                              label: a.$2,
-                              primary: false,
-                              onTap: a.$3),
-                        ),
-                      ),
-                    ],
-                  ]),
-                ],
               ]),
             ),
             Expanded(
@@ -372,39 +437,11 @@ class ProducerDetailView extends GetView<ProducerDetailController> {
                     ),
                     const SizedBox(height: 10),
                   ],
-                  if (controller.hasServerUpdate) ...[
-                    FadeSlideIn(
-                      delay: const Duration(milliseconds: 300),
-                      child: Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                            color: AppColors.blueSoft,
-                            borderRadius: BorderRadius.circular(18)),
-                        child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Spin(
-                                  period: Duration(milliseconds: 2400),
-                                  child: Sym(Symbols.sync_rounded,
-                                      size: 20, color: AppColors.blueInk)),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  'Mise à jour reçue du serveur. La version du serveur remplace la vôtre sur le champ marqué.',
-                                  style: jakarta(11,
-                                      color: AppColors.blueInk, height: 1.4),
-                                ),
-                              ),
-                            ]),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
                   Obx(() => SegmentedPill(
                         labels: [
                           'Infos',
                           'Parcelles (${controller.plots.length})',
-                          'Alertes (${p.isNew ? 0 : 1})'
+                          'Alertes (${controller.alerts.where((a) => a.isOpen).length})'
                         ],
                         index: controller.tab.value,
                         onChanged: (i) => controller.tab.value = i,
@@ -425,10 +462,9 @@ class ProducerDetailView extends GetView<ProducerDetailController> {
                         child: KeyedSubtree(
                           key: ValueKey(controller.tab.value),
                           child: switch (controller.tab.value) {
-                            0 => _InfoTab(
-                                p: p, updated: controller.hasServerUpdate),
+                            0 => _InfoTab(p: p),
                             1 => _PlotsTab(c: controller),
-                            _ => _AlertsTab(p: p),
+                            _ => _AlertsTab(c: controller),
                           },
                         ),
                       )),
@@ -444,8 +480,9 @@ class ProducerDetailView extends GetView<ProducerDetailController> {
 
 /// Menu « ··· » de la fiche : modifier et archiver (ou restaurer si archivée).
 class _MenuSheet extends StatelessWidget {
-  const _MenuSheet({required this.p});
+  const _MenuSheet({required this.p, required this.canEdit});
   final Producer p;
+  final bool canEdit;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -465,15 +502,17 @@ class _MenuSheet extends StatelessWidget {
                         jakarta(16, weight: FontWeight.w800, tracking: -.01)),
               ),
               if (!p.archived) ...[
-                _MenuTile(
-                  icon: Symbols.edit_rounded,
-                  bg: AppColors.sage,
-                  fg: AppColors.forest,
-                  title: 'Modifier la fiche',
-                  sub: 'Nom, village, téléphone…',
-                  onTap: () => Get.back(result: 'edit'),
-                ),
-                const SizedBox(height: 8),
+                if (canEdit) ...[
+                  _MenuTile(
+                    icon: Symbols.edit_rounded,
+                    bg: AppColors.sage,
+                    fg: AppColors.forest,
+                    title: 'Modifier la fiche',
+                    sub: 'Nom, village, téléphone…',
+                    onTap: () => Get.back(result: 'edit'),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 _MenuTile(
                   icon: Symbols.inventory_2_rounded,
                   bg: AppColors.amberSoft,
@@ -482,6 +521,17 @@ class _MenuSheet extends StatelessWidget {
                   sub: 'Masque la fiche des listes · restaurable',
                   onTap: () => Get.back(result: 'archive'),
                 ),
+                if (canEdit) ...[
+                  const SizedBox(height: 8),
+                  _MenuTile(
+                    icon: Symbols.delete_rounded,
+                    bg: AppColors.redSoft,
+                    fg: AppColors.redInk,
+                    title: 'Supprimer',
+                    sub: 'Efface la fiche du serveur · définitif',
+                    onTap: () => Get.back(result: 'delete'),
+                  ),
+                ],
               ] else
                 _MenuTile(
                   icon: Symbols.unarchive_rounded,
@@ -492,6 +542,189 @@ class _MenuSheet extends StatelessWidget {
                   onTap: () => Get.back(result: 'restore'),
                 ),
             ]),
+      );
+}
+
+/// Menu d'une parcelle : cultures, modifier, supprimer.
+class _PlotMenuSheet extends StatelessWidget {
+  const _PlotMenuSheet({required this.plot});
+  final Plot plot;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        decoration: const BoxDecoration(
+            color: AppColors.cream,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+        padding: EdgeInsets.fromLTRB(
+            16, 18, 16, 16 + MediaQuery.paddingOf(context).bottom),
+        child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+                child: Text('${plot.title} · ${plot.area}',
+                    style:
+                        jakarta(16, weight: FontWeight.w800, tracking: -.01)),
+              ),
+              _MenuTile(
+                icon: Symbols.potted_plant_rounded,
+                bg: AppColors.lime,
+                fg: AppColors.forest,
+                title: 'Cultures',
+                sub: 'Déclarer ou modifier les cultures',
+                onTap: () => Get.back(result: 'crops'),
+              ),
+              const SizedBox(height: 8),
+              _MenuTile(
+                icon: Symbols.edit_rounded,
+                bg: AppColors.sage,
+                fg: AppColors.forest,
+                title: 'Modifier la parcelle',
+                sub: 'Nom, surface',
+                onTap: () => Get.back(result: 'edit'),
+              ),
+              const SizedBox(height: 8),
+              _MenuTile(
+                icon: Symbols.delete_rounded,
+                bg: AppColors.redSoft,
+                fg: AppColors.redInk,
+                title: 'Supprimer',
+                sub: 'Efface la parcelle du serveur · définitif',
+                onTap: () => Get.back(result: 'delete'),
+              ),
+            ]),
+      );
+}
+
+/// Correction du nom et de la surface d'une parcelle. Renvoie (nom, hectares).
+class _PlotEditSheet extends StatefulWidget {
+  const _PlotEditSheet({required this.plot});
+  final Plot plot;
+
+  @override
+  State<_PlotEditSheet> createState() => _PlotEditSheetState();
+}
+
+class _PlotEditSheetState extends State<_PlotEditSheet> {
+  late final _name = TextEditingController(text: widget.plot.title);
+  late final _area = TextEditingController(
+      text: widget.plot.areaHa > 0
+          ? widget.plot.areaHa.toStringAsFixed(2).replaceAll('.', ',')
+          : '');
+
+  double? get _ha {
+    final v = double.tryParse(_area.text.trim().replaceAll(',', '.'));
+    return v != null && v > 0 && v <= 10000 ? v : null;
+  }
+
+  bool get _ok =>
+      _name.text.trim().isNotEmpty &&
+      _name.text.trim().length <= 120 &&
+      _ha != null;
+
+  @override
+  void initState() {
+    super.initState();
+    _name.addListener(() => setState(() {}));
+    _area.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _area.dispose();
+    super.dispose();
+  }
+
+  Widget _field(String label, TextEditingController c,
+          {TextInputType? type,
+          List<TextInputFormatter>? formatters,
+          String? suffix}) =>
+      Container(
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+        decoration: BoxDecoration(
+            color: Colors.white, borderRadius: BorderRadius.circular(16)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(label,
+              style:
+                  jakarta(10, weight: FontWeight.w700, color: AppColors.muted)),
+          TextField(
+            controller: c,
+            keyboardType: type,
+            inputFormatters: formatters,
+            style: jakarta(18, weight: FontWeight.w800),
+            decoration: InputDecoration(
+              border: InputBorder.none,
+              isCollapsed: true,
+              suffixText: suffix,
+              suffixStyle:
+                  jakarta(14, weight: FontWeight.w700, color: AppColors.muted),
+            ),
+          ),
+        ]),
+      );
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding:
+            EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: Container(
+          decoration: const BoxDecoration(
+              color: AppColors.cream,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+          padding: EdgeInsets.fromLTRB(
+              16, 20, 16, 16 + MediaQuery.paddingOf(context).bottom),
+          child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Modifier la parcelle',
+                    style:
+                        jakarta(18, weight: FontWeight.w800, tracking: -.02)),
+                const SizedBox(height: 14),
+                _field('NOM', _name,
+                    formatters: [LengthLimitingTextInputFormatter(120)]),
+                const SizedBox(height: 8),
+                _field('SURFACE', _area,
+                    type: const TextInputType.numberWithOptions(decimal: true),
+                    formatters: [
+                      FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+                      LengthLimitingTextInputFormatter(8)
+                    ],
+                    suffix: 'ha'),
+                const SizedBox(height: 14),
+                Row(children: [
+                  Expanded(
+                      child: FlatButton(
+                          label: 'Annuler',
+                          height: 50,
+                          radius: 16,
+                          onTap: Get.back)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 2,
+                    child: AnimatedOpacity(
+                      duration: Motion.fast,
+                      opacity: _ok ? 1 : .45,
+                      child: FlatButton(
+                        label: 'Enregistrer',
+                        icon: Symbols.check_rounded,
+                        iconColor: AppColors.lime,
+                        bg: AppColors.forest,
+                        fg: Colors.white,
+                        height: 50,
+                        radius: 16,
+                        weight: FontWeight.w800,
+                        onTap: _ok
+                            ? () => Get.back(result: (_name.text.trim(), _ha!))
+                            : null,
+                      ),
+                    ),
+                  ),
+                ]),
+              ]),
+        ),
       );
 }
 
@@ -609,16 +842,19 @@ class _Action extends StatelessWidget {
 }
 
 class _InfoTab extends StatelessWidget {
-  const _InfoTab({required this.p, required this.updated});
+  const _InfoTab({required this.p});
   final Producer p;
-  final bool updated;
 
   @override
   Widget build(BuildContext context) {
+    // Âge et sexe ne viennent pas de l'API : affichés seulement s'ils sont connus.
     final rows = [
       ('Téléphone', p.phone),
-      ('Âge', '${p.age} ans'),
-      ('Sexe', p.sex)
+      if (p.status != null) ('Statut', _cap(p.status!)),
+      if (p.age > 0) ('Âge', '${p.age} ans'),
+      if (p.sex != '—' && p.sex.isNotEmpty) ('Sexe', p.sex),
+      if (p.createdAt != null) ('Enregistrée le', _date(p.createdAt!)),
+      if (p.updatedAt != null) ('Modifiée le', _date(p.updatedAt!)),
     ];
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
@@ -633,46 +869,14 @@ class _InfoTab extends StatelessWidget {
         FadeSlideIn(
           delay: Motion.stagger(3, base: 60, step: 50),
           offset: const Offset(20, 0),
-          child: updated
-              ? TweenAnimationBuilder<double>(
-                  tween: Tween(begin: 0, end: 1),
-                  duration: const Duration(milliseconds: 1200),
-                  curve: Curves.easeOut,
-                  builder: (_, t, child) => Container(
-                    margin: const EdgeInsets.symmetric(vertical: 4),
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color:
-                          Color.lerp(AppColors.blueSoft, AppColors.blueBg, t),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: child,
-                  ),
-                  child: Row(children: [
-                    Expanded(
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Village',
-                                style: jakarta(12, color: AppColors.blueInk)),
-                            const SizedBox(height: 2),
-                            Text('avant : ${p.village}',
-                                style: jakarta(10, color: AppColors.blueInk)),
-                          ]),
-                    ),
-                    const PulseDot(color: AppColors.blue, size: 7),
-                    const SizedBox(width: 4),
-                    Text('Diogo',
-                        style: jakarta(12,
-                            weight: FontWeight.w800, color: AppColors.blueInk)),
-                  ]),
-                )
-              : _InfoRow('Village', p.village),
+          child: _InfoRow('Village', p.village.isEmpty ? '—' : p.village),
         ),
         FadeSlideIn(
             delay: Motion.stagger(4, base: 60, step: 50),
             offset: const Offset(20, 0),
-            child: _InfoRow('Organisation', p.org, last: true)),
+            child: _InfoRow(
+                p.scoop != null ? 'SCOOP' : 'Organisation', p.scoop ?? p.org,
+                last: true)),
         // ── Photo CNI
         FadeSlideIn(
           delay: Motion.stagger(5, base: 60, step: 50),
@@ -685,57 +889,72 @@ class _InfoTab extends StatelessWidget {
               margin: const EdgeInsets.only(top: 10),
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                  color: AppColors.sage, borderRadius: BorderRadius.circular(16)),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  const Sym(Symbols.badge_rounded, size: 18, color: AppColors.forest),
-                  const SizedBox(width: 8),
-                  Text('Photos de la CNI',
-                      style: jakarta(12, weight: FontWeight.w800)),
-                  const Spacer(),
-                  if (!hasRemote)
-                    Text('Fiche locale',
-                        style: jakarta(10, color: AppColors.muted)),
-                ]),
-                const SizedBox(height: 8),
-                Row(children: [
-                  Expanded(
-                    child: _CniSlotButton(
-                      label: 'Recto',
-                      enabled: hasRemote && !uploading,
-                      onTap: () => c.uploadCniPhoto(front: true),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _CniSlotButton(
-                      label: 'Verso',
-                      enabled: hasRemote && !uploading,
-                      onTap: () => c.uploadCniPhoto(front: false),
-                    ),
-                  ),
-                ]),
-                if (uploading)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Row(children: [
-                      const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2, color: AppColors.forest)),
+                  color: AppColors.sage,
+                  borderRadius: BorderRadius.circular(16)),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      const Sym(Symbols.badge_rounded,
+                          size: 18, color: AppColors.forest),
                       const SizedBox(width: 8),
-                      Text('Envoi en cours…',
-                          style: jakarta(11, color: AppColors.muted)),
+                      Text('Photos de la CNI',
+                          style: jakarta(12, weight: FontWeight.w800)),
+                      const Spacer(),
+                      if (!hasRemote)
+                        Text('Fiche locale',
+                            style: jakarta(10, color: AppColors.muted)),
                     ]),
-                  ),
-              ]),
+                    const SizedBox(height: 8),
+                    Row(children: [
+                      Expanded(
+                        child: _CniSlotButton(
+                          label: 'Recto',
+                          enabled: hasRemote && !uploading,
+                          onTap: () => c.uploadCniPhoto(front: true),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _CniSlotButton(
+                          label: 'Verso',
+                          enabled: hasRemote && !uploading,
+                          onTap: () => c.uploadCniPhoto(front: false),
+                        ),
+                      ),
+                    ]),
+                    if (uploading)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Row(children: [
+                          const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: AppColors.forest)),
+                          const SizedBox(width: 8),
+                          Text('Envoi en cours…',
+                              style: jakarta(11, color: AppColors.muted)),
+                        ]),
+                      ),
+                  ]),
             );
           }),
         ),
       ]),
     );
   }
+}
+
+String _cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
+
+String _date(DateTime d) {
+  const months = [
+    'janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', //
+    'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'
+  ];
+  final l = d.toLocal();
+  return '${l.day} ${months[l.month - 1]} ${l.year}';
 }
 
 /// Bouton d'envoi d'une face de la CNI.
@@ -756,7 +975,8 @@ class _CniSlotButton extends StatelessWidget {
             color: enabled ? Colors.white : AppColors.white(.5),
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
-                color: enabled ? AppColors.forest : AppColors.faint, width: 1.5),
+                color: enabled ? AppColors.forest : AppColors.faint,
+                width: 1.5),
           ),
           alignment: Alignment.center,
           child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -813,7 +1033,7 @@ class _PlotsTab extends StatelessWidget {
             scale: .9,
             child: Pressable(
               scale: .97,
-              onTap: () => _plotActions(c, plot),
+              onTap: () => c.plotMenu(plot),
               child: Container(
                 margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.all(12),
@@ -856,132 +1076,99 @@ class _PlotsTab extends StatelessWidget {
             height: 48,
             radius: 16,
             size: 13,
-            onTap: () => Get.toNamed(Routes.survey, arguments: c.p.value),
+            onTap: c.surveyPlot,
           ),
         ),
       ]);
-
-  Future<void> _plotActions(ProducerDetailController c, Plot plot) async {
-    final action = await Get.bottomSheet<String>(
-      Container(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
-        decoration: const BoxDecoration(
-          color: AppColors.cream,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Container(
-            width: 40,
-            height: 4,
-            margin: const EdgeInsets.only(bottom: 14),
-            decoration: BoxDecoration(
-                color: AppColors.handle,
-                borderRadius: BorderRadius.circular(99)),
-          ),
-          Text(plot.title, style: jakarta(16, weight: FontWeight.w800)),
-          const SizedBox(height: 12),
-          ListTile(
-            leading: const IconTile(Symbols.potted_plant_rounded, size: 40),
-            title: Text('Cultures', style: jakarta(14, weight: FontWeight.w700)),
-            onTap: () => Get.back(result: 'crops'),
-          ),
-          ListTile(
-            leading: const IconTile(Symbols.verified_rounded, size: 40),
-            title: Text('Valider la géométrie',
-                style: jakarta(14, weight: FontWeight.w700)),
-            onTap: () => Get.back(result: 'validate'),
-          ),
-          ListTile(
-            leading:
-                const IconTile(Symbols.calendar_month_rounded, size: 40),
-            title: Text('Calendrier cultural',
-                style: jakarta(14, weight: FontWeight.w700)),
-            onTap: () => Get.back(result: 'calendar'),
-          ),
-        ]),
-      ),
-    );
-    switch (action) {
-      case 'crops':
-        return c.openCrops(plot);
-      case 'validate':
-        Get.toNamed(Routes.plotValidate,
-            arguments: {'owner': c.p.value, 'plot': plot});
-      case 'calendar':
-        Get.toNamed(Routes.cropCalendar, arguments: {
-          'crop': plot.crops.split(',').first.trim().isEmpty
-              ? 'Culture'
-              : plot.crops.split(',').first.trim(),
-          'plot': plot.code,
-        });
-    }
-  }
 }
 
 class _AlertsTab extends StatelessWidget {
-  const _AlertsTab({required this.p});
-  final Producer p;
+  const _AlertsTab({required this.c});
+  final ProducerDetailController c;
+
+  Widget _note(IconData icon, String text) => FadeSlideIn(
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+              color: Colors.white, borderRadius: BorderRadius.circular(20)),
+          child: Row(children: [
+            IconTile(icon, size: 40, radius: 13),
+            const SizedBox(width: 12),
+            Expanded(
+                child: Text(text, style: jakarta(12, weight: FontWeight.w600))),
+          ]),
+        ),
+      );
 
   @override
-  Widget build(BuildContext context) => p.isNew
-      ? FadeSlideIn(
-          child: Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-                color: Colors.white, borderRadius: BorderRadius.circular(20)),
-            child: Row(children: [
-              const IconTile(Symbols.verified_rounded, size: 40, radius: 13),
-              const SizedBox(width: 12),
-              Expanded(
-                  child: Text(
-                      'Aucune alerte. Le serveur vérifiera la fiche à l\'envoi.',
-                      style: jakarta(12, weight: FontWeight.w600))),
-            ]),
-          ),
-        )
-      : FadeSlideIn(
-          scale: .9,
-          child: Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-                color: Colors.white, borderRadius: BorderRadius.circular(20)),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const IconTile(Symbols.wc_rounded,
-                  size: 36,
-                  radius: 12,
-                  bg: AppColors.redSoft,
-                  fg: AppColors.redInk,
-                  iconSize: 18),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
+  Widget build(BuildContext context) => Obx(() {
+        if (c.p.value.remoteId == null) {
+          return _note(Symbols.verified_rounded,
+              "Aucune alerte. Le serveur vérifiera la fiche à l'envoi.");
+        }
+        if (c.loadingAlerts.value && c.alerts.isEmpty) {
+          return _note(
+              Symbols.hourglass_top_rounded, 'Chargement des alertes…');
+        }
+        final error = c.alertsError.value;
+        if (error != null) {
+          return Pressable(
+              onTap: c.loadAlerts,
+              child: _note(Symbols.cloud_off_rounded,
+                  '$error\nTouchez pour réessayer.'));
+        }
+        if (c.alerts.isEmpty) {
+          return _note(Symbols.verified_rounded, 'Aucune alerte qualité.');
+        }
+        return Column(children: [
+          for (final (i, a) in c.alerts.indexed)
+            FadeSlideIn(
+              delay: Motion.stagger(i, base: 60),
+              scale: .9,
+              child: Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(20)),
+                child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Sexe incohérent avec le numéro de CNI',
-                          style: jakarta(13, weight: FontWeight.w800)),
-                      const SizedBox(height: 3),
-                      Text(
-                          'Le 1er chiffre de la CNI indique un homme ; la fiche dit « ${p.sex} ».',
-                          style:
-                              jakarta(11, color: AppColors.muted, height: 1.4)),
+                      IconTile(
+                          a.isOpen
+                              ? Symbols.error_rounded
+                              : Symbols.check_circle_rounded,
+                          size: 36,
+                          radius: 12,
+                          bg: a.isOpen ? AppColors.redSoft : AppColors.sage,
+                          fg: a.isOpen ? AppColors.redInk : AppColors.forest,
+                          iconSize: 18),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(a.title,
+                                  style: jakarta(13, weight: FontWeight.w800)),
+                              if (a.detail != null) ...[
+                                const SizedBox(height: 3),
+                                Text(a.detail!,
+                                    style: jakarta(11,
+                                        color: AppColors.muted, height: 1.4)),
+                              ],
+                              if (a.status != null || a.severity != null) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                    [a.severity, a.status]
+                                        .whereType<String>()
+                                        .join(' · '),
+                                    style: mono(10, color: AppColors.muted)),
+                              ],
+                            ]),
+                      ),
                     ]),
               ),
-              const SizedBox(width: 6),
-              Pressable(
-                onTap: () => Get.toNamed(Routes.fix,
-                    arguments: MockData.syncIssues.first),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-                  decoration: BoxDecoration(
-                      color: AppColors.forest,
-                      borderRadius: BorderRadius.circular(10)),
-                  child: Text('Corriger',
-                      style: jakarta(11,
-                          weight: FontWeight.w800, color: AppColors.lime)),
-                ),
-              ),
-            ]),
-          ),
-        );
+            ),
+        ]);
+      });
 }
