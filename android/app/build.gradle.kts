@@ -8,6 +8,28 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Numéro de build automatique pour les stores.
+// À chaque génération d'AAB (tâche `bundleRelease`, lancée par `flutter build appbundle`
+// ou par le bouton « Build App Bundle » de l'IDE), on lit `version: x.y.z+N` dans
+// pubspec.yaml, on passe à N+1, on réécrit pubspec.yaml et on signe l'AAB avec N+1.
+// Un `--build-number` plus grand passé à Flutter reste prioritaire.
+// Les autres builds (debug, flutter run, APK) ne touchent pas au numéro.
+fun storeVersionCode(flutterVersionCode: Int): Int {
+    val isStoreBuild = gradle.startParameter.taskNames.any {
+        it.substringAfterLast(':').startsWith("bundleRelease")
+    }
+    if (!isStoreBuild) return flutterVersionCode
+    val pubspec = rootProject.file("../pubspec.yaml")
+    val text = pubspec.readText()
+    val line = Regex("""(?m)^version:\s*(\d+\.\d+\.\d+)\+(\d+)[ \t]*\r?$""").find(text)
+        ?: throw GradleException("pubspec.yaml : ligne « version: x.y.z+N » introuvable.")
+    val current = line.groupValues[2].toInt()
+    val next = maxOf(current + 1, flutterVersionCode)
+    pubspec.writeText(text.replaceRange(line.range, "version: ${line.groupValues[1]}+$next"))
+    logger.lifecycle("Mbay Diaay : code de version $current → $next (pubspec.yaml mis à jour)")
+    return next
+}
+
 android {
     namespace = "com.cradesc.mbaydiaay"
     compileSdk = flutter.compileSdkVersion
@@ -29,7 +51,7 @@ android {
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
         // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
         // flag during build.
-        versionCode = flutter.versionCode
+        versionCode = storeVersionCode(flutter.versionCode)
         versionName = flutter.versionName
     }
 
