@@ -1,0 +1,29 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mbay_diaay/app/core/app_colors.dart';
+import 'package:mbay_diaay/app/widgets/parcel_map.dart';
+
+void main() {
+  test('une parcelle avec contour est dessinée, avec sa culture', () {
+    final parcel = MapParcel.fromApi({
+      'producerId': 'p1',
+      'landmark': 'Près du puits',
+      'areaHa': 0.5,
+      'contour': [
+        [15.1, -16.9],
+        [15.2, -16.9],
+        [15.2, -16.8],
+      ],
+      'crops': [
+        {'crop': 'Oignon'}
+      ],
+    })!;
+    expect(parcel.contour, hasLength(3));
+    expect(parcel.center.latitude, closeTo(15.1667, .001));
+    expect(parcel.area, '0,50 ha');
+    expect(cropStyle(parcel.crop), (color: AppColors.purple, emoji: '🧅'));
+  });
+
+  test('sans point ni contour, rien à dessiner', () {
+    expect(MapParcel.fromApi({'producerId': 'p1', 'contour': []}), isNull);
+  });
+}

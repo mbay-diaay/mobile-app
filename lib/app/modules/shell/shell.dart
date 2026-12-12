@@ -48,6 +48,10 @@ class ShellController extends GetxController {
     tab.value = i;
     // Retour à l'accueil : les compteurs du jour sont relus.
     if (i == 0) Get.find<SessionService>().loadTodayActivity();
+    // La carte relit les parcelles : un relevé vient peut-être d'être fait.
+    if (i == 2 && Get.isRegistered<MapController>()) {
+      Get.find<MapController>().loadAll();
+    }
   }
 }
 

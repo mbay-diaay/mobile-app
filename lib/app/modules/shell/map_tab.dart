@@ -7,25 +7,28 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
-import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
+import '../../services/api_client.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
 import '../../widgets/app_map.dart';
+import '../../widgets/parcel_map.dart';
 import 'home.dart' show pickProducerForSurvey;
 import 'shell.dart';
 
-/// 13 · Carte des parcelles. L'API ne garde qu'un point par parcelle (`lat`, `lng`) :
-/// chaque parcelle est un repère sur la carte satellite.
+/// 13 · Carte des parcelles : contour et culture de chaque parcelle, comme le module SIG du site.
+/// Toucher une parcelle ouvre sa fiche.
 class MapController extends GetxController {
   final session = Get.find<SessionService>();
   final loading = false.obs;
   final loaded = 0.obs;
   final toLoad = 0.obs;
+  final parcels = <MapParcel>[].obs;
   final map = fm.MapController();
   bool mapReady = false;
+  String? _tenant;
 
   @override
   void onReady() {
@@ -33,48 +36,69 @@ class MapController extends GetxController {
     loadAll();
   }
 
-  /// Lit les parcelles des fiches pas encore ouvertes (4 à la fois).
+  /// Parcelles du périmètre (`GET /plots`, 100 par page). Hors ligne, la dernière liste lue reste affichée.
   Future<void> loadAll() async {
     if (loading.value) return;
-    final todo = [
-      for (final p in session.activeProducers)
-        if (p.remoteId != null && !session.plots.containsKey(p.code)) p
-    ];
-    if (todo.isEmpty) return;
+    if (session.isDemoSeed) {
+      parcels.assignAll([
+        for (final p in session.activeProducers)
+          for (final plot in session.plotsOf(p))
+            if (plot.lat != null && plot.lng != null)
+              MapParcel(
+                  producerId: p.code,
+                  producer: p,
+                  center: LatLng(plot.lat!, plot.lng!),
+                  area: plot.area,
+                  name: plot.title,
+                  crop: plot.crops),
+      ]);
+      recenter();
+      return;
+    }
+    final api = Get.find<ApiClient>();
+    final tenant = api.tenantId;
+    if (tenant != _tenant) parcels.clear();
+    _tenant = tenant;
+    final first = parcels.isEmpty;
     loading.value = true;
     loaded.value = 0;
-    toLoad.value = todo.length;
+    toLoad.value = 0;
     try {
-      for (var i = 0; i < todo.length; i += 4) {
-        await Future.wait([
-          for (final p in todo.skip(i).take(4))
-            session.loadPlots(p).catchError((Object e) {
-              debugPrint('[ERROR][MapController.loadAll] ${p.code} $e');
-            }).whenComplete(() => loaded.value++),
-        ]);
+      final found = <MapParcel>[];
+      var pages = 1;
+      for (var page = 1; page <= pages && page <= 20; page++) {
+        final data =
+            await api.get('/plots', query: {'limit': 100, 'page': page})
+                as Map<String, dynamic>;
+        pages = (data['pages'] as num?)?.toInt() ?? 1;
+        toLoad.value = (data['total'] as num?)?.toInt() ?? 0;
+        for (final row in data['items'] as List? ?? const []) {
+          loaded.value++;
+          final parcel = MapParcel.fromApi(row as Map<String, dynamic>);
+          if (parcel != null) found.add(parcel);
+        }
       }
+      if (tenant != api.tenantId) return;
+      parcels.assignAll(found);
+      // Au premier chargement seulement : ensuite la vue choisie est gardée.
+      if (first) recenter();
+    } on ApiException catch (e) {
+      debugPrint('[ERROR][MapController.loadAll] $e');
+      showToast('Parcelles non actualisées : ${e.userMessage}',
+          icon: Symbols.cloud_off_rounded);
     } finally {
       loading.value = false;
-      recenter();
     }
   }
 
-  /// Parcelles géolocalisées, avec leur producteur.
-  List<(Producer, Plot)> get located => [
-        for (final p in session.activeProducers)
-          for (final pl in session.plotsOf(p))
-            if (pl.lat != null && pl.lng != null) (p, pl)
-      ];
-
-  List<LatLng> get positions =>
-      [for (final (_, plot) in located) LatLng(plot.lat!, plot.lng!)];
-
   /// Cadre la carte sur toutes les parcelles.
   void recenter() {
-    final points = positions;
+    final points = [
+      for (final parcel in parcels) ...[...parcel.contour, parcel.center]
+    ];
     if (!mapReady || points.isEmpty) return;
-    if (points.length == 1) {
-      map.move(points.first, 16);
+    if (parcels.length == 1) {
+      map.move(parcels.first.center, 17);
       return;
     }
     map.fitCamera(fm.CameraFit.coordinates(
@@ -102,40 +126,20 @@ class MapTab extends GetView<MapController> {
       child: Stack(children: [
         Positioned.fill(
           child: Obx(() {
-            final items = controller.located;
+            final items = controller.parcels.toList();
             return AppMap(
               controller: controller.map,
               onReady: () {
                 controller.mapReady = true;
                 controller.recenter();
               },
-              layers: [
-                fm.MarkerLayer(markers: [
-                  for (final (producer, plot) in items)
-                    fm.Marker(
-                      point: LatLng(plot.lat!, plot.lng!),
-                      width: 44,
-                      height: 44,
-                      alignment: Alignment.topCenter,
-                      child: Pressable(
-                        onTap: () =>
-                            Get.toNamed(Routes.producer, arguments: producer),
-                        child: Tooltip(
-                          message:
-                              '${plot.title} · ${plot.area}\n${producer.name}',
-                          child: const Sym(Symbols.location_on_rounded,
-                              size: 44, color: AppColors.lime, fill: true),
-                        ),
-                      ),
-                    ),
-                ]),
-              ],
+              layers: [ParcelLayer(items), ParcelMarkers(items)],
             );
           }),
         ),
         Obx(() {
-          final empty = controller.located.isEmpty;
-          if (!empty && !controller.loading.value) {
+          final empty = controller.parcels.isEmpty;
+          if (!empty) {
             return const SizedBox.shrink();
           }
           return Center(
@@ -149,7 +153,7 @@ class MapTab extends GetView<MapController> {
                 child: Text(
                   controller.loading.value
                       ? 'Chargement des parcelles… ${controller.loaded.value}/${controller.toLoad.value}'
-                      : 'Aucune parcelle géolocalisée pour le moment.',
+                      : 'Aucune parcelle relevée pour le moment.',
                   textAlign: TextAlign.center,
                   style: jakarta(13, weight: FontWeight.w700),
                 ),
@@ -200,7 +204,9 @@ class MapTab extends GetView<MapController> {
                   scale: .6,
                   offset: const Offset(0, -10),
                   child: Obx(() => Chip2(
-                      label: '${controller.located.length} parcelles',
+                      label: controller.loading.value
+                          ? 'Actualisation…'
+                          : '${controller.parcels.length} parcelles',
                       dot: const _Swatch(AppColors.forest),
                       bg: Colors.white,
                       fg: AppColors.ink,
