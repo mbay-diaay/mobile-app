@@ -150,21 +150,160 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
           for (final (i, d) in shown.indexed)
             FadeSlideIn(
               delay: Motion.stagger(i.clamp(0, 8), base: 60, step: 40),
-              child: _Card(
+              child: Pressable(
+                scale: .97,
                 onTap: () => _openDetail(d),
-                child: _Row(
-                  icon: Symbols.folder_shared_rounded,
-                  title: _dossierName(d),
-                  sub: [
-                    _s((d['draft'] as Map? ?? const {})['village']),
-                    'modifié le ${_date(d['updatedAt'])}',
-                    if (d['possibleDuplicateOf'] != null) 'doublon possible',
-                  ].where((e) => e.isNotEmpty).join(' · '),
-                  trailing: _Pill.status(_s(d['status'])),
-                ),
+                child: _DossierCard(d),
               ),
             ),
       ],
+    );
+  }
+}
+
+/// Carte d'un dossier : la personne, l'étape où il en est, et ce qu'il faut savoir.
+class _DossierCard extends StatelessWidget {
+  const _DossierCard(this.dossier);
+  final Map<String, dynamic> dossier;
+
+  static const _steps = ['Brouillon', 'Soumis', 'En examen', 'Approuvé'];
+
+  @override
+  Widget build(BuildContext context) {
+    final draft = dossier['draft'] is Map ? dossier['draft'] as Map : const {};
+    final status = _s(dossier['status']);
+    final name = _dossierName(dossier);
+    final initials = name
+        .split(' ')
+        .where((w) => w.isNotEmpty)
+        .take(2)
+        .map((w) => w[0].toUpperCase())
+        .join();
+    final reached = switch (status) {
+      'soumis' || 'complément demandé' => 1,
+      'en examen' => 2,
+      'approuvé' || 'refusé' => 3,
+      _ => 0,
+    };
+    final refused = status == 'refusé';
+    final waiting = status == 'complément demandé';
+    final pieces = (dossier['documentIds'] as List? ?? const []).length;
+    final village = _s(draft['village']);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [
+          BoxShadow(
+              color: AppColors.forest.withValues(alpha: .06),
+              blurRadius: 18,
+              offset: const Offset(0, 6))
+        ],
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Container(
+            width: 48,
+            height: 48,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+                color: AppColors.sage, borderRadius: BorderRadius.circular(16)),
+            child: initials.isEmpty
+                ? const Sym(Symbols.folder_shared_rounded,
+                    size: 22, color: AppColors.forest)
+                : Text(initials,
+                    style: jakarta(15,
+                        weight: FontWeight.w800, color: AppColors.forest)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: jakarta(16, weight: FontWeight.w800, tracking: -.01)),
+              Text(village.isEmpty ? 'Village non renseigné' : village,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: jakarta(12, color: AppColors.muted)),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          _Pill.status(_cap(status)),
+        ]),
+        const SizedBox(height: 14),
+        // Parcours du dossier jusqu'à la décision de la coopérative.
+        Row(children: [
+          for (var i = 0; i < _steps.length; i++)
+            Expanded(
+              child: Container(
+                height: 6,
+                margin: EdgeInsets.only(right: i < _steps.length - 1 ? 4 : 0),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(99),
+                  color: i > reached
+                      ? AppColors.divider
+                      : refused && i == reached
+                          ? AppColors.red
+                          : waiting && i == reached
+                              ? AppColors.orange
+                              : AppColors.forest,
+                ),
+              ),
+            ),
+        ]),
+        const SizedBox(height: 6),
+        Text(
+            refused
+                ? 'Refusé par la coopérative'
+                : waiting
+                    ? 'La coopérative demande un complément'
+                    : 'Étape ${reached + 1} sur 4 · ${_steps[reached]}',
+            style: jakarta(11.5,
+                weight: FontWeight.w700,
+                color: refused
+                    ? AppColors.redInk
+                    : waiting
+                        ? AppColors.amberInk
+                        : AppColors.inkSoft)),
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 10),
+          child: Divider(height: 1, color: AppColors.divider),
+        ),
+        Row(children: [
+          const Sym(Symbols.schedule_rounded, size: 15, color: AppColors.muted),
+          const SizedBox(width: 4),
+          Text('Modifié le ${_date(dossier['updatedAt'])}',
+              style: jakarta(11.5, color: AppColors.muted)),
+          const SizedBox(width: 12),
+          const Sym(Symbols.attach_file_rounded,
+              size: 15, color: AppColors.muted),
+          const SizedBox(width: 2),
+          Text(pieces > 1 ? '$pieces pièces' : '$pieces pièce',
+              style: jakarta(11.5, color: AppColors.muted)),
+          const Spacer(),
+          if (dossier['possibleDuplicateOf'] != null) ...[
+            const _Pill('Doublon ?',
+                bg: AppColors.amberSoft,
+                fg: AppColors.amberInk,
+                icon: Symbols.content_copy_rounded),
+            const SizedBox(width: 6),
+          ],
+          Container(
+            width: 30,
+            height: 30,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+                color: AppColors.forest,
+                borderRadius: BorderRadius.circular(10)),
+            child: const Sym(Symbols.chevron_right_rounded,
+                size: 20, color: AppColors.lime),
+          ),
+        ]),
+      ]),
     );
   }
 }
