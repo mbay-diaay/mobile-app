@@ -23,7 +23,6 @@ import '../../widgets/animations.dart';
 import '../../widgets/app_map.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
-import '../../widgets/retry.dart';
 
 /// Repère local du relevé : 3 unités = 1 m.
 /// Les mesures affichées (distances, surface) sont, elles, calculées sur la sphère
@@ -374,33 +373,6 @@ class SurveyController extends GetxController {
     if (mode == 'size') return _manualSize();
   }
 
-  /// Envoie la parcelle au serveur (raison de l'erreur + « Réessayer » si ça échoue),
-  /// puis l'ajoute à la fiche. Renvoie false si l'utilisateur abandonne.
-  Future<bool> _commitPlot(Plot plot, double ha,
-      {List<geo.LatLng>? contour}) async {
-    final session = Get.find<SessionService>();
-    String? id;
-    saving.value = true;
-    try {
-      final ok = await runWithRetry(() async {
-        id = await session.sendPlot(owner, plot,
-            contour: contour == null
-                ? null
-                : [
-                    for (final p in contour) [p.latitude, p.longitude]
-                  ]);
-      }, title: 'Parcelle non enregistrée');
-      if (!ok) return false;
-    } finally {
-      saving.value = false;
-    }
-    session.addPlot(owner, id == null ? plot : plot.withRemoteId(id!), ha);
-    return true;
-  }
-
-  /// Envoi en cours : bloque un second appui.
-  final saving = false.obs;
-
   /// Saisie de points : latitude et longitude de chaque angle (« Me localiser » remplit
   /// avec le GPS). La surface est calculée sur la sphère à partir de ces points.
   Future<void> _manualPoints() async {
@@ -411,7 +383,7 @@ class SurveyController extends GetxController {
       barrierColor: const Color(0x8C0A140F),
       enterBottomSheetDuration: const Duration(milliseconds: 420),
     );
-    if (entry == null || entry.points.length < 3 || saving.value) return;
+    if (entry == null || entry.points.length < 3) return;
     final pts = entry.points;
     final ha = geo.SphericalUtil.computeArea(pts) / 10000;
     final lat = pts.fold(0.0, (a, p) => a + p.latitude) / pts.length;
@@ -426,16 +398,12 @@ class SurveyController extends GetxController {
         areaHa: ha,
         lat: lat,
         lng: lng);
-    // Points générés : ce n'est pas un contour relevé, seuls la surface et le centre partent.
-    if (!await _commitPlot(plot, ha, contour: entry.estimated ? null : pts)) {
-      return;
-    }
+    // Points générés : ce n'est pas un contour relevé, seuls la surface et le centre partiront.
     _showDone(plot, contour: pts, estimated: entry.estimated);
   }
 
   /// Saisie de la longueur et de la largeur (champ rectangulaire).
   Future<void> _manualSize() async {
-    if (saving.value) return;
     final size = await Get.bottomSheet<Size>(
       const _ManualSheet(),
       isScrollControlled: true,
@@ -453,19 +421,15 @@ class SurveyController extends GetxController {
         AppColors.amberSoft,
         AppColors.amberInk,
         areaHa: ha);
-    if (!await _commitPlot(plot, ha)) return;
     _showDone(plot);
   }
 
-  /// Ouvre l'écran « Parcelle enregistrée » avec la parcelle telle que gardée sur la fiche.
+  /// Ouvre l'écran de vérification. Rien n'est enregistré avant la validation.
   void _showDone(Plot plot,
       {List<geo.LatLng> contour = const [], bool estimated = false}) {
-    final saved = Get.find<SessionService>()
-        .plotsOf(owner)
-        .firstWhere((other) => other.code == plot.code, orElse: () => plot);
     Get.offNamed(Routes.surveyDone, arguments: {
       'owner': owner,
-      'plot': saved,
+      'plot': plot,
       'contour': [
         for (final point in contour) LatLng(point.latitude, point.longitude)
       ],
@@ -474,7 +438,7 @@ class SurveyController extends GetxController {
   }
 
   Future<void> finish() async {
-    if (!canFinish || saving.value) return;
+    if (!canFinish) return;
     if (!closed.value) {
       final hit = _crossing(points.last, points.first, closing: true);
       if (hit != null) return _markCrossed(points.length, hit);
@@ -490,9 +454,7 @@ class SurveyController extends GetxController {
         areaHa: ha,
         lat: _center?.latitude,
         lng: _center?.longitude);
-    final contour = points.map(_geo).toList();
-    if (!await _commitPlot(plot, ha, contour: contour)) return;
-    _showDone(plot, contour: contour);
+    _showDone(plot, contour: points.map(_geo).toList());
   }
 
   /// Consigne affichée en haut, comme « Déplacez l'iPhone… » dans Mesures.

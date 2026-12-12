@@ -320,7 +320,9 @@ class CropsView extends GetView<CropsController> {
                             size: 13,
                             onTap: controller.add,
                           ),
-                          if (list.length >= 2 && controller.total > 0 && controller.total != 100) ...[
+                          if (list.length >= 2 &&
+                              controller.total > 0 &&
+                              controller.total != 100) ...[
                             const SizedBox(height: 8),
                             FlatButton(
                               label: 'Répartir à parts égales',

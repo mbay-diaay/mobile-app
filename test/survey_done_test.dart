@@ -30,10 +30,9 @@ void main() {
     });
     await tester.pump();
     await tester.pump(const Duration(seconds: 3));
-    FlutterError.onError = report;
   }
 
-  testWidgets('Contour relevé : carte et une seule action, valider',
+  testWidgets('Contour relevé : valider ou reprendre, avec confirmation',
       (tester) async {
     await open(tester, const [
       LatLng(15.148, -16.961),
@@ -42,15 +41,25 @@ void main() {
     ]);
     expect(tester.takeException(), isNull);
     expect(find.byType(SwipeCta), findsOneWidget);
-    expect(find.text('Glissez pour valider la géométrie'), findsOneWidget);
+    expect(find.text('Glissez pour valider'), findsOneWidget);
     expect(find.text('Plus tard'), findsNothing);
+    await tester.tap(find.text('Reprendre le relevé'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Reprendre le relevé ?'), findsOneWidget);
+    await tester.tap(find.text('Non'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Reprendre le relevé ?'), findsNothing);
+    expect(find.text('Glissez pour valider'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Sans contour : on passe aux cultures', (tester) async {
+  testWidgets('Sans contour : on valide aussi avant les cultures',
+      (tester) async {
     await open(tester, const []);
     expect(tester.takeException(), isNull);
-    expect(find.text('Glissez pour ajouter les cultures'), findsOneWidget);
+    expect(find.text('Glissez pour valider'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 }

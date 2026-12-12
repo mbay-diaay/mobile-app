@@ -11,13 +11,13 @@ import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/app_map.dart';
 import '../../widgets/buttons.dart';
+import '../../widgets/confirm_sheet.dart';
 import '../../widgets/layout.dart';
 import '../../widgets/retry.dart';
 import '../producer_space/my_plots.dart';
 
-/// 17 · Relevé terminé : la carte, la surface et une seule action.
-/// Technicien : glisser valide la géométrie, puis ouvre les cultures.
-/// Producteur (ou parcelle sans contour) : glisser ouvre les cultures.
+/// 17 · Relevé terminé : la carte, la surface, « valider » ou « reprendre ».
+/// La parcelle n'est enregistrée qu'à la validation, chaque action est confirmée.
 class SurveyDoneView extends StatefulWidget {
   const SurveyDoneView({super.key});
 
@@ -35,117 +35,190 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
   late final List<LatLng> contour =
       (args['contour'] as List<LatLng>?) ?? const [];
 
-  /// Points générés à partir de la surface : rien à valider.
+  /// Points générés à partir de la surface : ce n'est pas un contour relevé.
   late final bool estimated = args['estimated'] == true;
 
-  bool get canValidate =>
-      owner.code != MyPlots.ownerCode && contour.length >= 3 && !estimated;
+  bool get hasContour => contour.length >= 3 && !estimated;
 
-  void _close() => Get.until((route) =>
+  /// Le producteur ne valide pas sa géométrie sur le serveur : la coopérative le fait.
+  bool get isProducer => owner.code == MyPlots.ownerCode;
+
+  /// Parcelle déjà envoyée (la validation a échoué ensuite) : ne pas la recréer.
+  Plot? _saved;
+
+  void _leave() => Get.until((route) =>
       route.settings.name == Routes.shell ||
       route.settings.name == Routes.producerHome ||
       route.settings.name == Routes.producerPlanForm ||
       route.isFirst);
 
-  Future<void> _next() async {
-    if (canValidate) {
-      final ok = await runWithRetry(
-          () => Get.find<SessionService>().validatePlot(owner, plot),
-          title: 'Géométrie non validée');
-      if (!ok) return;
+  Future<void> _close() async {
+    if (_saved == null &&
+        !await confirmSheet(
+          title: 'Quitter sans enregistrer ?',
+          message:
+              'Cette parcelle n’est pas encore validée : elle sera perdue.',
+          confirmLabel: 'Oui, quitter',
+          cancelLabel: 'Non',
+          destructive: true,
+        )) {
+      return;
     }
-    Get.offNamed(Routes.crops, arguments: {
-      'code': plot.code,
-      'owner': owner,
-      'area': plot.areaHa,
+    _leave();
+  }
+
+  Future<void> _redo() async {
+    final confirmed = await confirmSheet(
+      title: 'Reprendre le relevé ?',
+      message: 'Ce relevé sera effacé et vous recommencez.',
+      confirmLabel: 'Oui, reprendre',
+      cancelLabel: 'Non',
+      icon: Symbols.replay_rounded,
+      destructive: true,
+    );
+    if (!confirmed) return;
+    final saved = _saved;
+    if (saved != null) {
+      final deleted = await runWithRetry(
+          () => Get.find<SessionService>().deletePlot(owner, saved),
+          title: 'Parcelle non effacée');
+      if (!deleted) return;
+    }
+    Get.offNamed(Routes.survey, arguments: owner);
+  }
+
+  Future<void> _validate() async {
+    final area = plot.areaHa.toStringAsFixed(2).replaceAll('.', ',');
+    final confirmed = await confirmSheet(
+      title: 'Valider cette parcelle ?',
+      message: '≈ $area ha sur la fiche de ${owner.name}.',
+      confirmLabel: 'Oui, valider',
+      cancelLabel: 'Non',
+      icon: Symbols.verified_rounded,
+    );
+    if (!confirmed) return;
+    final session = Get.find<SessionService>();
+    if (_saved == null) {
+      final sent = await runWithRetry(() async {
+        final id = await session.sendPlot(owner, plot,
+            contour: hasContour
+                ? [
+                    for (final point in contour)
+                      [point.latitude, point.longitude]
+                  ]
+                : null);
+        final stored = id == null ? plot : plot.withRemoteId(id);
+        session.addPlot(owner, stored, stored.areaHa);
+        _saved = stored;
+      }, title: 'Parcelle non enregistrée');
+      if (!sent) return;
+    }
+    if (hasContour && !isProducer) {
+      final validated = await runWithRetry(
+          () => session.validatePlot(owner, _saved!),
+          title: 'Géométrie non validée');
+      if (!validated) return;
+    }
+    Get.offNamed(Routes.success, arguments: {
+      'title': isProducer ? 'Parcelle enregistrée' : 'Parcelle validée',
+      'sub': 'Continuez en ajoutant une culture.',
+      'cta': 'Ajouter une culture',
+      'route': Routes.crops,
+      'args': {'code': plot.code, 'owner': owner, 'area': plot.areaHa},
+      'showHome': false,
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    return StatusBarStyle(
-      dark: true,
-      child: Scaffold(
-        backgroundColor: AppColors.cream,
-        body: Column(children: [
-          Expanded(
-            child: Stack(children: [
-              Positioned.fill(
-                child: contour.isEmpty
-                    ? const ColoredBox(
-                        color: AppColors.forest,
-                        child: Center(
-                            child: Sym(Symbols.square_foot_rounded,
-                                size: 72, color: AppColors.lime)),
-                      )
-                    : AppMap(fit: contour, layers: plotContourLayers(contour)),
+    return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _close();
+        },
+        child: StatusBarStyle(
+          dark: true,
+          child: Scaffold(
+            backgroundColor: AppColors.cream,
+            body: Column(children: [
+              Expanded(
+                child: Stack(children: [
+                  Positioned.fill(
+                    child: contour.isEmpty
+                        ? const ColoredBox(
+                            color: AppColors.forest,
+                            child: Center(
+                                child: Sym(Symbols.square_foot_rounded,
+                                    size: 72, color: AppColors.lime)),
+                          )
+                        : AppMap(
+                            fit: contour, layers: plotContourLayers(contour)),
+                  ),
+                  SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+                      child: Row(children: [
+                        SquareIconButton(
+                            size: 38,
+                            icon: Symbols.close_rounded,
+                            onTap: _close),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Chip2(
+                            label: '${owner.name} · ${plot.code}',
+                            bg: Colors.white,
+                            fg: AppColors.ink,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 8),
+                          ),
+                        ),
+                      ]),
+                    ),
+                  ),
+                ]),
               ),
               SafeArea(
+                top: false,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
-                  child: Row(children: [
-                    SquareIconButton(
-                        size: 38,
-                        icon: Symbols.close_rounded,
-                        onTap: _close),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Chip2(
-                        label: '${owner.name} · ${plot.code}',
-                        bg: Colors.white,
-                        fg: AppColors.ink,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 8),
-                      ),
-                    ),
-                  ]),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text('Vérifiez la parcelle', style: display(22)),
+                        const SizedBox(height: 4),
+                        FadeSlideIn(
+                          child: CountUp(
+                            value: plot.areaHa,
+                            decimals: 2,
+                            prefix: '≈ ',
+                            suffix: ' ha',
+                            style: display(40,
+                                color: AppColors.forest, height: 1.1),
+                            suffixStyle: jakarta(18,
+                                weight: FontWeight.w800,
+                                color: AppColors.forest),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        SwipeCta(
+                          label: 'Glissez pour valider',
+                          busyLabel: 'Validation…',
+                          icon: Symbols.verified_rounded,
+                          onConfirm: _validate,
+                        ),
+                        const SizedBox(height: 10),
+                        FlatButton(
+                          label: 'Reprendre le relevé',
+                          icon: Symbols.replay_rounded,
+                          height: 50,
+                          radius: 16,
+                          onTap: _redo,
+                        ),
+                      ]),
                 ),
               ),
             ]),
           ),
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text('Parcelle enregistrée', style: display(22)),
-                    const SizedBox(height: 4),
-                    FadeSlideIn(
-                      child: CountUp(
-                        value: plot.areaHa,
-                        decimals: 2,
-                        prefix: '≈ ',
-                        suffix: ' ha',
-                        style: display(40, color: AppColors.forest, height: 1.1),
-                        suffixStyle: jakarta(18,
-                            weight: FontWeight.w800, color: AppColors.forest),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      canValidate
-                          ? 'Vérifiez le contour sur la carte, puis validez.'
-                          : 'Ajoutez maintenant les cultures de la parcelle.',
-                      style: jakarta(13, color: AppColors.muted),
-                    ),
-                    const SizedBox(height: 14),
-                    SwipeCta(
-                      label: canValidate
-                          ? 'Glissez pour valider la géométrie'
-                          : 'Glissez pour ajouter les cultures',
-                      busyLabel: 'Validation…',
-                      icon: canValidate
-                          ? Symbols.verified_rounded
-                          : Symbols.potted_plant_rounded,
-                      onConfirm: _next,
-                    ),
-                  ]),
-            ),
-          ),
-        ]),
-      ),
-    );
+        ));
   }
 }
