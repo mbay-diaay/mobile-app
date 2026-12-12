@@ -11,6 +11,7 @@ import '../../core/app_theme.dart';
 import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
+import '../../services/api_config.dart';
 import '../../services/producers_service.dart';
 import '../../services/quality_service.dart';
 import '../../services/session_service.dart';
@@ -361,7 +362,7 @@ class ProducerDetailView extends GetView<ProducerDetailController> {
           final p = controller.p.value;
           return Column(children: [
             DarkHeader(
-              padding: const EdgeInsets.fromLTRB(20, 6, 20, 18),
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 18),
               child: Column(children: [
                 Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -378,7 +379,10 @@ class ProducerDetailView extends GetView<ProducerDetailController> {
                 Row(children: [
                   Hero(
                       tag: 'avatar-${p.code}',
-                      child: _PhotoPlaceholder(initials: p.initials)),
+                      child: _Portrait(
+                          producer: p,
+                          photoUrl:
+                              controller.record.value?['photoUrl'] as String?)),
                   const SizedBox(width: 14),
                   Expanded(
                     child: FadeSlideIn(
@@ -388,15 +392,17 @@ class ProducerDetailView extends GetView<ProducerDetailController> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(p.name,
-                                style: jakarta(22,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: jakarta(21,
                                     weight: FontWeight.w800,
                                     color: Colors.white,
                                     tracking: -.02,
                                     height: 1.1)),
                             const SizedBox(height: 4),
-                            Text('${p.code} · ${p.village}',
+                            Text(p.code,
                                 style: mono(11, color: AppColors.white(.6))),
-                            const SizedBox(height: 6),
+                            const SizedBox(height: 8),
                             Chip2(
                               label: p.archived
                                   ? 'Archivée'
@@ -405,7 +411,7 @@ class ProducerDetailView extends GetView<ProducerDetailController> {
                                       : (p.isNew ? 'Recensé' : 'Membre'),
                               icon: p.archived
                                   ? Symbols.inventory_2_rounded
-                                  : null,
+                                  : Symbols.verified_rounded,
                               bg: p.archived
                                   ? AppColors.white(.2)
                                   : (p.isNew
@@ -419,6 +425,30 @@ class ProducerDetailView extends GetView<ProducerDetailController> {
                           ]),
                     ),
                   ),
+                ]),
+                const SizedBox(height: 14),
+                // Rattachement : la coopérative et le GIE du producteur.
+                Row(children: [
+                  Expanded(
+                      child: _Belonging(Symbols.apartment_rounded,
+                          'Coopérative', p.scoop ?? controller.session.scoop)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                      child: _Belonging(Symbols.groups_rounded, 'GIE',
+                          controller.orgName.value ?? _orgOf(p))),
+                ]),
+                const SizedBox(height: 8),
+                Row(children: [
+                  _Figure('${controller.plots.length}',
+                      controller.plots.length > 1 ? 'parcelles' : 'parcelle'),
+                  _Figure(
+                      controller.plots
+                          .fold<double>(0, (sum, plot) => sum + plot.areaHa)
+                          .toStringAsFixed(2)
+                          .replaceAll('.', ','),
+                      'hectares'),
+                  _Figure(p.missing.isEmpty ? 'Complet' : '${p.missing.length}',
+                      p.missing.isEmpty ? 'dossier' : 'à compléter'),
                 ]),
               ]),
             ),
@@ -463,48 +493,66 @@ class ProducerDetailView extends GetView<ProducerDetailController> {
                     const SizedBox(height: 10),
                   ],
                   if (!p.archived) ...[
-                    for (final (i, a) in [
-                      if (controller.canEdit)
-                        (
-                          Symbols.edit_rounded,
-                          'Modifier ses informations',
-                          'Nom, téléphone, CNI, village…',
-                          controller.edit
-                        ),
-                      (
-                        Symbols.location_on_rounded,
-                        'Mesurer une parcelle',
-                        'Faites le tour du champ avec le GPS',
-                        controller.surveyPlot
-                      ),
-                      (
-                        Symbols.potted_plant_rounded,
-                        'Déclarer les cultures',
-                        'Ce qui est semé sur ses parcelles',
-                        controller.openCrops
-                      ),
-                      (
-                        Symbols.call_rounded,
-                        'Appeler le producteur',
-                        'Ouvre le téléphone avec son numéro',
-                        controller.call
-                      ),
-                    ].indexed) ...[
+                    if (p.missing.isNotEmpty) ...[
                       FadeSlideIn(
-                        delay: Motion.stagger(i, base: 180, step: 60),
-                        offset: const Offset(0, 14),
-                        child: _MenuTile(
-                          icon: a.$1,
-                          bg: i == 0 ? AppColors.lime : AppColors.sage,
-                          fg: AppColors.forest,
-                          title: a.$2,
-                          sub: a.$3,
-                          onTap: a.$4,
+                        delay: const Duration(milliseconds: 200),
+                        child: Pressable(
+                          onTap: controller.canEdit ? controller.edit : null,
+                          child: Container(
+                            padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+                            decoration: BoxDecoration(
+                                color: AppColors.amberSoft,
+                                borderRadius: BorderRadius.circular(18)),
+                            child: Row(children: [
+                              const Sym(Symbols.error_rounded,
+                                  size: 22, color: AppColors.amberInk),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                    'Manque au dossier : ${p.missing.join(', ')}',
+                                    style: jakarta(12.5,
+                                        weight: FontWeight.w700,
+                                        color: AppColors.amberInk)),
+                              ),
+                              if (controller.canEdit)
+                                const Sym(Symbols.chevron_right_rounded,
+                                    size: 22, color: AppColors.amberInk),
+                            ]),
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 10),
                     ],
-                    const SizedBox(height: 4),
+                    FadeSlideIn(
+                      delay: const Duration(milliseconds: 240),
+                      offset: const Offset(0, 14),
+                      child: Row(children: [
+                        for (final (i, action) in [
+                          if (controller.canEdit)
+                            (Symbols.edit_rounded, 'Modifier', controller.edit),
+                          (
+                            Symbols.add_location_alt_rounded,
+                            'Parcelle',
+                            controller.surveyPlot
+                          ),
+                          (
+                            Symbols.potted_plant_rounded,
+                            'Cultures',
+                            controller.openCrops
+                          ),
+                          (Symbols.call_rounded, 'Appeler', controller.call),
+                        ].indexed) ...[
+                          if (i > 0) const SizedBox(width: 8),
+                          Expanded(
+                              child: _Action(
+                                  icon: action.$1,
+                                  label: action.$2,
+                                  onTap: action.$3,
+                                  primary: i == 0)),
+                        ],
+                      ]),
+                    ),
+                    const SizedBox(height: 14),
                   ],
                   Obx(() => SegmentedPill(
                         labels: [
@@ -828,40 +876,141 @@ class _MenuTile extends StatelessWidget {
       );
 }
 
-class _PhotoPlaceholder extends StatelessWidget {
-  const _PhotoPlaceholder({required this.initials});
-  final String initials;
+/// GIE gardé sur la fiche (liste), tant que la fiche complète n'est pas lue.
+String _orgOf(Producer producer) => producer.org.isEmpty || producer.org == '—'
+    ? 'Non renseigné'
+    : producer.org;
+
+/// Photo du producteur, à défaut ses initiales, dans un cadre citron.
+class _Portrait extends StatelessWidget {
+  const _Portrait({required this.producer, this.photoUrl});
+  final Producer producer;
+  final String? photoUrl;
 
   @override
-  Widget build(BuildContext context) => ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: CustomPaint(
-          painter: _StripePainter(),
-          child: SizedBox(
-            width: 68,
-            height: 68,
-            child: Center(
-                child:
-                    Text('photo', style: mono(9, color: AppColors.white(.6)))),
-          ),
+  Widget build(BuildContext context) {
+    final initials = Center(
+        child: Text(producer.initials,
+            style:
+                jakarta(24, weight: FontWeight.w800, color: AppColors.forest)));
+    final url = photoUrl;
+    return Container(
+      width: 84,
+      height: 84,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+          color: AppColors.lime, borderRadius: BorderRadius.circular(28)),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(25),
+        child: ColoredBox(
+          color: producer.tint,
+          child: url == null || url.isEmpty
+              ? initials
+              : Image.network(ApiConfig.absolute(url),
+                  fit: BoxFit.cover,
+                  width: 78,
+                  height: 78,
+                  errorBuilder: (_, __, ___) => initials),
         ),
+      ),
+    );
+  }
+}
+
+/// Coopérative ou GIE, dans l'en-tête.
+class _Belonging extends StatelessWidget {
+  const _Belonging(this.icon, this.label, this.value);
+  final IconData icon;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+        decoration: BoxDecoration(
+            color: AppColors.white(.08),
+            borderRadius: BorderRadius.circular(16)),
+        child: Row(children: [
+          Sym(icon, size: 18, color: AppColors.lime),
+          const SizedBox(width: 8),
+          Expanded(
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(label,
+                  style: jakarta(10,
+                      weight: FontWeight.w700, color: AppColors.white(.6))),
+              Text(value.isEmpty ? 'Non renseignée' : value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: jakarta(12.5,
+                      weight: FontWeight.w800, color: Colors.white)),
+            ]),
+          ),
+        ]),
       );
 }
 
-class _StripePainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = AppColors.white(.04));
-    final p = Paint()
-      ..color = AppColors.white(.12)
-      ..strokeWidth = 6;
-    for (double d = -size.height; d < size.width + size.height; d += 17) {
-      canvas.drawLine(Offset(d, size.height), Offset(d + size.height, 0), p);
-    }
-  }
+/// Chiffre clé de l'en-tête.
+class _Figure extends StatelessWidget {
+  const _Figure(this.value, this.label);
+  final String value;
+  final String label;
 
   @override
-  bool shouldRepaint(_StripePainter old) => false;
+  Widget build(BuildContext context) => Expanded(
+        child: Column(children: [
+          Text(value,
+              style: jakarta(18,
+                  weight: FontWeight.w800,
+                  color: AppColors.lime,
+                  tracking: -.02)),
+          Text(label,
+              style: jakarta(10.5,
+                  weight: FontWeight.w600, color: AppColors.white(.6))),
+        ]),
+      );
+}
+
+/// Action rapide de la fiche (la première en citron).
+class _Action extends StatelessWidget {
+  const _Action(
+      {required this.icon,
+      required this.label,
+      required this.onTap,
+      this.primary = false});
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool primary;
+
+  @override
+  Widget build(BuildContext context) => Pressable(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          decoration: BoxDecoration(
+              color: primary ? AppColors.lime : Colors.white,
+              borderRadius: BorderRadius.circular(20)),
+          child: Column(children: [
+            Container(
+              width: 38,
+              height: 38,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                  color: primary ? AppColors.forest : AppColors.sage,
+                  borderRadius: BorderRadius.circular(13)),
+              child: Sym(icon,
+                  size: 20, color: primary ? AppColors.lime : AppColors.forest),
+            ),
+            const SizedBox(height: 6),
+            Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: jakarta(11.5,
+                    weight: FontWeight.w800, color: AppColors.forest)),
+          ]),
+        ),
+      );
 }
 
 class _InfoTab extends StatelessWidget {
@@ -885,19 +1034,64 @@ class _InfoTab extends StatelessWidget {
           _ => p.sex,
         };
         final years = value('age', p.age > 0 ? '${p.age}' : '');
-        final rows = [
-          ('Prénom', value('firstName', names.first)),
-          ('Nom', value('lastName', names.skip(1).join(' '))),
-          ('Sexe', sex.isEmpty ? '—' : sex),
-          ('Âge', years.isEmpty ? '—' : '$years ans'),
-          ('Né(e) le', born == null ? '—' : _date(born)),
-          ('Téléphone', c.phoneNumber),
-          ('N° de CNI', value('cni', value('cniMasked', '—'))),
-          ('GIE', c.orgName.value ?? '—'),
-          ('Village', value('village', p.village.isEmpty ? '—' : p.village)),
-          if (p.scoop != null) ('Coopérative', p.scoop!),
-          if (p.status != null) ('Statut', _cap(p.status!)),
-          if (p.createdAt != null) ('Enregistrée le', _date(p.createdAt!)),
+        final sections = [
+          (
+            'Identité',
+            [
+              (
+                Symbols.person_rounded,
+                'Prénom',
+                value('firstName', names.first)
+              ),
+              (
+                Symbols.badge_rounded,
+                'Nom',
+                value('lastName', names.skip(1).join(' '))
+              ),
+              (Symbols.wc_rounded, 'Sexe', sex.isEmpty ? '—' : sex),
+              (Symbols.cake_rounded, 'Âge', years.isEmpty ? '—' : '$years ans'),
+              (
+                Symbols.calendar_month_rounded,
+                'Né(e) le',
+                born == null ? '—' : _date(born)
+              ),
+            ]
+          ),
+          (
+            'Contact et pièce',
+            [
+              (Symbols.call_rounded, 'Téléphone', c.phoneNumber),
+              (
+                Symbols.id_card_rounded,
+                'N° de CNI',
+                value('cni', value('cniMasked', '—'))
+              ),
+            ]
+          ),
+          (
+            'Rattachement',
+            [
+              (
+                Symbols.apartment_rounded,
+                'Coopérative',
+                p.scoop ?? c.session.scoop
+              ),
+              (Symbols.groups_rounded, 'GIE', c.orgName.value ?? _orgOf(p)),
+              (
+                Symbols.location_on_rounded,
+                'Village',
+                value('village', p.village.isEmpty ? '—' : p.village)
+              ),
+              if (p.status != null)
+                (Symbols.verified_rounded, 'Statut', _cap(p.status!)),
+              if (p.createdAt != null)
+                (
+                  Symbols.event_available_rounded,
+                  'Enregistrée le',
+                  _date(p.createdAt!)
+                ),
+            ]
+          ),
         ];
         final waiting = p.remoteId == null;
         return Column(children: [
@@ -913,20 +1107,31 @@ class _InfoTab extends StatelessWidget {
             ),
             const SizedBox(height: 8),
           ],
+          for (final (title, rows) in sections) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
+              child: Text(title.toUpperCase(),
+                  style: jakarta(10.5,
+                      weight: FontWeight.w800,
+                      color: AppColors.muted,
+                      tracking: .06)),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+              decoration: BoxDecoration(
+                  color: Colors.white, borderRadius: BorderRadius.circular(22)),
+              child: Column(children: [
+                for (final (i, row) in rows.indexed)
+                  _InfoRow(row.$2, row.$3,
+                      icon: row.$1, last: i == rows.length - 1),
+              ]),
+            ),
+            const SizedBox(height: 12),
+          ],
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
                 color: Colors.white, borderRadius: BorderRadius.circular(22)),
-            child: Column(children: [
-              for (final (i, r) in rows.indexed)
-                _InfoRow(r.$1, r.$2, last: i == rows.length - 1),
-            ]),
-          ),
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-                color: AppColors.sage, borderRadius: BorderRadius.circular(18)),
             child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -1043,9 +1248,10 @@ class _CniSlotButton extends StatelessWidget {
 }
 
 class _InfoRow extends StatelessWidget {
-  const _InfoRow(this.label, this.value, {this.last = false});
+  const _InfoRow(this.label, this.value, {this.icon, this.last = false});
   final String label;
   final String value;
+  final IconData? icon;
   final bool last;
 
   @override
@@ -1056,6 +1262,10 @@ class _InfoRow extends StatelessWidget {
                 ? null
                 : const Border(bottom: BorderSide(color: AppColors.divider))),
         child: Row(children: [
+          if (icon != null) ...[
+            Sym(icon!, size: 17, color: AppColors.forest),
+            const SizedBox(width: 10),
+          ],
           Text(label, style: jakarta(12, color: AppColors.muted)),
           const SizedBox(width: 12),
           Expanded(
