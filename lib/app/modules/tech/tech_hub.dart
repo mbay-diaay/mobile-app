@@ -1,8 +1,9 @@
 part of 'tech_field_pages.dart';
 
 // ───────────────────────────── Accueil technicien : « Mes outils de terrain »
-// Raccourcis vers chaque outil, avec des pastilles chiffrées (opérations en
-// retard, alertes, dossiers à compléter) chargées en arrière-plan.
+// Raccourcis vers chaque outil : une pastille rouge pour ce qui presse
+// (opérations en retard, dossiers à compléter, alertes) et, sous le titre, le
+// même chiffre que l'en-tête de la page. Tout est chargé en arrière-plan.
 
 class _Tool {
   const _Tool(this.icon, this.title, this.sub, this.route, this.bg, this.fg,
@@ -50,6 +51,9 @@ class TechToolsSection extends StatefulWidget {
 class _TechToolsSectionState extends State<TechToolsSection> {
   final _badges = <String, int>{};
 
+  /// Ligne chiffrée sous le titre de chaque outil (clé : route).
+  final _subs = <String, String>{};
+
   @override
   void initState() {
     super.initState();
@@ -60,23 +64,49 @@ class _TechToolsSectionState extends State<TechToolsSection> {
   /// hors ligne) n'empêche pas les autres.
   Future<void> _loadBadges() async {
     if (Get.find<SessionService>().isDemoSeed) return;
-    Future<void> one(String key, Future<int> Function() f) async {
+    Future<void> one(String route, Future<void> Function() load) async {
       try {
-        final v = await f();
-        if (mounted) setState(() => _badges[key] = v);
+        await load();
+        if (mounted) setState(() {});
       } catch (e) {
-        debugPrint('[TechTools] $key : $e');
+        debugPrint('[TechTools] $route : $e');
       }
     }
 
+    String plural(int count, String one, String many) =>
+        '$count ${count > 1 ? many : one}';
+
     await Future.wait([
-      one('late',
-          () async => _n((await _tech.upcomingPage(limit: 1))['late']).toInt()),
-      one('alerts',
-          () async => _n((await _tech.alertsPage())['total']).toInt()),
-      one('dossiers', () async {
-        final l = await _tech.dossiers(limit: 100);
-        return l.where((d) => _editable(_s(d['status']))).length;
+      one(Routes.techOperations, () async {
+        final page = await _tech.upcomingPage(limit: 1);
+        final late = _n(page['late']).toInt();
+        _badges['late'] = late;
+        _subs[Routes.techOperations] =
+            '${_n(page['due']).toInt()} à faire · $late en retard';
+      }),
+      one(Routes.techDossiers, () async {
+        // Même chiffre que « à compléter » dans la page : fiches + dossiers modifiables.
+        final records = await Get.find<ProducerRepository>().incompleteCount();
+        final list = await _tech.dossiers(limit: 100);
+        final count =
+            records + list.where((d) => _editable(_s(d['status']))).length;
+        _badges['dossiers'] = count;
+        _subs[Routes.techDossiers] = '$count à compléter';
+      }),
+      one(Routes.techPrices, () async {
+        final total = _n((await _tech.pricesPage(limit: 1))['total']).toInt();
+        _subs[Routes.techPrices] = plural(total, 'relevé', 'relevés');
+      }),
+      one(Routes.techAlerts, () async {
+        final page = await _tech.alertsPage();
+        final total = _n(page['total']).toInt();
+        _badges['alerts'] = total;
+        _subs[Routes.techAlerts] = plural(total, 'alerte', 'alertes');
+      }),
+      one(Routes.techAgro, () async {
+        final total = await _tech.plansTotal();
+        _subs[Routes.techAgro] =
+            plural(total, 'plan de culture', 'plans de culture');
       }),
     ]);
   }
@@ -155,7 +185,7 @@ class _TechToolsSectionState extends State<TechToolsSection> {
                             overflow: TextOverflow.ellipsis,
                             style: jakarta(16,
                                 weight: FontWeight.w800, color: AppColors.ink)),
-                        Text(t.sub,
+                        Text(_subs[t.route] ?? t.sub,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: jakarta(13, color: AppColors.muted)),

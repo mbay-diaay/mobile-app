@@ -297,6 +297,14 @@ class TechnicianApiService extends GetxService {
   }
 
   /// Relevés de prix (historique, annulés inclus) avec total.
+  /// Nombre de plans de culture du périmètre (`total` de `GET /agronomy/plans`).
+  Future<int> plansTotal() async {
+    final data = _map(
+        await _client.get('/agronomy/plans', query: {'page': 1, 'limit': 1}));
+    return (data['total'] as num?)?.toInt() ??
+        (data['items'] as List? ?? const []).length;
+  }
+
   Future<Map<String, dynamic>> pricesPage(
       {int page = 1, int limit = 50}) async {
     return _map(await _client
