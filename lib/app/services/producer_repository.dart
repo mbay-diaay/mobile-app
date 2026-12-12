@@ -71,12 +71,13 @@ class ProducerRepository extends GetxService {
 
   Future<List<Producer>> cached() async {
     try {
+      if (_orgs.isEmpty) await _readOrgs(Get.find<ApiClient>().tenantId);
       final raw = (await SharedPreferences.getInstance())
           .getString(_cacheKey(Get.find<ApiClient>().tenantId));
       if (raw == null) return const [];
       return [
         for (final j in jsonDecode(raw) as List)
-          fromApiJson(j as Map<String, dynamic>, scoops: _scoops)
+          fromApiJson(j as Map<String, dynamic>, scoops: _scoops, orgs: _orgs)
       ];
     } catch (e) {
       debugPrint('[ERROR][ProducerRepository.cached] $e');
@@ -107,7 +108,7 @@ class ProducerRepository extends GetxService {
     final batch = data['items'] as List? ?? const [];
     final items = [
       for (final j in batch)
-        fromApiJson(j as Map<String, dynamic>, scoops: _scoops)
+        fromApiJson(j as Map<String, dynamic>, scoops: _scoops, orgs: _orgs)
     ];
     final pagesRaw = data['pages'];
     final pages = (pagesRaw as num?)?.toInt();
@@ -138,6 +139,7 @@ class ProducerRepository extends GetxService {
     lastError.value = null;
     try {
       await _loadScoops(client);
+      await _loadOrgs(client);
       final items = <Map<String, dynamic>>[];
       var page = 1;
       var pages = 1;
@@ -151,7 +153,9 @@ class ProducerRepository extends GetxService {
         page++;
         guard++;
       } while (page <= pages && guard < 500);
-      final list = [for (final j in items) fromApiJson(j, scoops: _scoops)];
+      final list = [
+        for (final j in items) fromApiJson(j, scoops: _scoops, orgs: _orgs)
+      ];
       (await SharedPreferences.getInstance())
           .setString(_cacheKey(client.tenantId), jsonEncode(items));
       syncedAt.value = DateTime.now();
@@ -181,6 +185,49 @@ class ProducerRepository extends GetxService {
     }
   }
 
+  /// Noms des GIE de la coopérative active (id → nom), gardés pour l'usage hors ligne.
+  final _orgs = <String, String>{};
+
+  String _orgsKey(String? tenantId) => 'organisations_cache_${tenantId ?? ''}';
+
+  Future<void> _loadOrgs(ApiClient client) async {
+    final items = <Map<String, dynamic>>[];
+    try {
+      var pages = 1;
+      for (var page = 1; page <= pages && page <= 20; page++) {
+        final data = await client.get('/organisations',
+            query: {'page': page, 'limit': 100}) as Map<String, dynamic>;
+        pages = (data['pages'] as num?)?.toInt() ?? 1;
+        items.addAll(
+            (data['items'] as List? ?? const []).whereType<Map>().map((o) => {
+                  'id': '${o['id'] ?? ''}',
+                  'name': '${o['name'] ?? ''}',
+                  'village': '${o['village'] ?? ''}',
+                }));
+      }
+      (await SharedPreferences.getInstance())
+          .setString(_orgsKey(client.tenantId), jsonEncode(items));
+      _orgs
+        ..clear()
+        ..addAll({for (final o in items) '${o['id']}': '${o['name']}'});
+    } on ApiException catch (e) {
+      debugPrint('[ERROR][ProducerRepository._loadOrgs] $e');
+      await _readOrgs(client.tenantId);
+    }
+  }
+
+  Future<void> _readOrgs(String? tenantId) async {
+    final raw =
+        (await SharedPreferences.getInstance()).getString(_orgsKey(tenantId));
+    if (raw == null) return;
+    _orgs
+      ..clear()
+      ..addAll({
+        for (final o in (jsonDecode(raw) as List).whereType<Map>())
+          '${o['id']}': '${o['name']}'
+      });
+  }
+
   Future<void> clearCache() async {
     syncedAt.value = null;
     (await SharedPreferences.getInstance()).remove(_kCache);
@@ -190,6 +237,7 @@ class ProducerRepository extends GetxService {
   static Producer fromApiJson(
     Map<String, dynamic> j, {
     Map<String, String> scoops = const {},
+    Map<String, String> orgs = const {},
   }) {
     final first = (j['firstName'] ?? '').toString().trim();
     final last = (j['lastName'] ?? '').toString().trim();
@@ -200,13 +248,8 @@ class ProducerRepository extends GetxService {
     final phoneRaw = (j['phone'] ?? j['phoneMasked'] ?? '').toString().trim();
     final scoopName = scoops[j['scoopId']?.toString()] ?? '';
     final village = (j['village'] ?? '').toString().trim();
-    final status = (j['status'] ?? '').toString();
-    final quality = (j['quality'] ?? '').toString();
-    final org = [
-      if (scoopName.isNotEmpty) scoopName,
-      if (status.isNotEmpty) status,
-      if (quality.isNotEmpty) quality,
-    ].join(' · ');
+    // Le GIE du producteur (son organisation de base).
+    final org = orgs[j['orgId']?.toString()] ?? '';
 
     return Producer(
       initials: initials.isEmpty ? '?' : initials,

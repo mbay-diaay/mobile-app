@@ -7,6 +7,7 @@ import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
+import '../../services/tenant_service.dart';
 import '../../services/api_client.dart';
 import '../../services/producer_repository.dart';
 import '../../services/session_service.dart';
@@ -286,67 +287,160 @@ class ProducerRow extends StatelessWidget {
   final Widget? trailing;
 
   @override
-  Widget build(BuildContext context) => Pressable(
-        scale: .97,
-        onTap: () => Get.toNamed(Routes.producer, arguments: p),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(14, 14, 10, 14),
-          decoration: BoxDecoration(
-              color: Colors.white, borderRadius: BorderRadius.circular(24)),
-          child: Row(children: [
+  Widget build(BuildContext context) {
+    final facts = [
+      if (p.village.isNotEmpty && p.village != '—')
+        (Symbols.location_on_rounded, p.village),
+      if (p.age > 0) (Symbols.cake_rounded, '${p.age} ans'),
+      if (p.sex == 'Femme' || p.sex == 'Homme')
+        (
+          p.sex == 'Femme' ? Symbols.female_rounded : Symbols.male_rounded,
+          p.sex
+        ),
+    ];
+    return Pressable(
+      scale: .97,
+      onTap: () => Get.toNamed(Routes.producer, arguments: p),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(24),
+          boxShadow: [
+            BoxShadow(
+                color: AppColors.forest.withValues(alpha: .06),
+                blurRadius: 18,
+                offset: const Offset(0, 6))
+          ],
+        ),
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
             Hero(
               tag: 'avatar-${p.code}',
               child: Container(
-                width: 48,
-                height: 48,
+                width: 52,
+                height: 52,
                 decoration: BoxDecoration(
-                    color: p.tint, borderRadius: BorderRadius.circular(16)),
+                    color: p.tint, borderRadius: BorderRadius.circular(18)),
                 alignment: Alignment.center,
                 child: Text(p.initials,
-                    style: jakarta(15,
+                    style: jakarta(16,
                         weight: FontWeight.w800, color: AppColors.forest)),
               ),
             ),
-            const SizedBox(width: 14),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(p.name,
-                        style: jakarta(15,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: jakarta(16,
                             weight: FontWeight.w800, tracking: -.01)),
                     const SizedBox(height: 2),
-                    Text(p.subtitle,
-                        style: jakarta(12.5, color: AppColors.muted)),
+                    Text(p.code,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: jakarta(11.5,
+                            weight: FontWeight.w600, color: AppColors.muted)),
                   ]),
             ),
             if (p.archived)
-              const Padding(
-                padding: EdgeInsets.only(right: 4),
-                child: Chip2(
-                    label: 'Archivée',
-                    icon: Symbols.inventory_2_rounded,
-                    bg: AppColors.sand,
-                    fg: AppColors.muted,
-                    size: 10,
-                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 3)),
-              )
+              const _Tag(Symbols.inventory_2_rounded, 'Archivée',
+                  bg: AppColors.sand, fg: AppColors.muted)
             else if (p.isNew)
-              const Padding(
-                padding: EdgeInsets.only(right: 4),
-                child: Chip2(
-                    label: 'Nouveau',
-                    bg: AppColors.lime,
-                    fg: AppColors.forest,
-                    size: 10,
-                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 3)),
-              ),
+              const _Tag(Symbols.fiber_new_rounded, 'Nouveau',
+                  bg: AppColors.lime, fg: AppColors.forest),
             if (trailing != null)
-              Padding(
-                  padding: const EdgeInsets.only(right: 4), child: trailing),
-            const Sym(Symbols.chevron_right_rounded,
-                size: 24, color: AppColors.faint),
+              Padding(padding: const EdgeInsets.only(left: 6), child: trailing),
+            const SizedBox(width: 8),
+            Container(
+              width: 34,
+              height: 34,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                  color: AppColors.forest,
+                  borderRadius: BorderRadius.circular(12)),
+              child: const Sym(Symbols.chevron_right_rounded,
+                  size: 22, color: AppColors.lime),
+            ),
           ]),
-        ),
-      );
+          if (facts.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(spacing: 12, runSpacing: 4, children: [
+              for (final (icon, label) in facts)
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  Sym(icon, size: 15, color: AppColors.muted),
+                  const SizedBox(width: 3),
+                  Text(label,
+                      style: jakarta(12.5,
+                          weight: FontWeight.w600, color: AppColors.inkSoft)),
+                ]),
+            ]),
+          ],
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 10),
+            child: Divider(height: 1, color: AppColors.divider),
+          ),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            _Tag(Symbols.apartment_rounded, _cooperative(p),
+                bg: AppColors.forest, fg: AppColors.lime),
+            _Tag(Symbols.groups_rounded,
+                p.org.isNotEmpty && p.org != '—' ? p.org : 'GIE non renseigné',
+                bg: AppColors.sage, fg: AppColors.forest),
+            if (p.missing.isNotEmpty)
+              _Tag(Symbols.error_rounded, 'Manque : ${p.missing.join(', ')}',
+                  bg: AppColors.amberSoft, fg: AppColors.amberInk),
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Coopérative du producteur : celle de sa fiche, à défaut la coopérative active.
+String _cooperative(Producer producer) {
+  if (producer.scoop != null) return producer.scoop!;
+  final tenantId =
+      Get.isRegistered<ApiClient>() ? Get.find<ApiClient>().tenantId : null;
+  final tenant = Get.isRegistered<TenantService>()
+      ? Get.find<TenantService>()
+          .tenants
+          .firstWhereOrNull((t) => t.id == tenantId)
+      : null;
+  return tenant?.name ??
+      (Get.isRegistered<SessionService>()
+          ? Get.find<SessionService>().scoop
+          : '');
+}
+
+/// Petite étiquette (coopérative, GIE) sous le nom du producteur.
+class _Tag extends StatelessWidget {
+  const _Tag(this.icon, this.label, {required this.bg, required this.fg});
+  final IconData icon;
+  final String label;
+  final Color bg;
+  final Color fg;
+
+  @override
+  Widget build(BuildContext context) => label.isEmpty
+      ? const SizedBox.shrink()
+      : Container(
+          constraints: const BoxConstraints(maxWidth: 200),
+          padding: const EdgeInsets.fromLTRB(8, 4, 10, 4),
+          decoration: BoxDecoration(
+              color: bg, borderRadius: BorderRadius.circular(999)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Sym(icon, size: 13, color: fg),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: jakarta(11, weight: FontWeight.w800, color: fg)),
+            ),
+          ]),
+        );
 }
