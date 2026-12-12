@@ -1,5 +1,5 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mbay_diaay/app/core/app_colors.dart';
 import 'package:mbay_diaay/app/widgets/parcel_map.dart';
 
 void main() {
@@ -20,7 +20,8 @@ void main() {
     expect(parcel.contour, hasLength(3));
     expect(parcel.center.latitude, closeTo(15.1667, .001));
     expect(parcel.area, '0,50 ha');
-    expect(cropStyle(parcel.crop), (color: AppColors.purple, emoji: '🧅'));
+    expect(
+        cropStyle(parcel.crop), (color: const Color(0xFF8E5AA8), emoji: '🧅'));
   });
 
   test('sans point ni contour, rien à dessiner', () {

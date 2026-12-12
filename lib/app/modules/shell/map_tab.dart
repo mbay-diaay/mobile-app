@@ -28,6 +28,7 @@ class MapController extends GetxController {
   final toLoad = 0.obs;
   final parcels = <MapParcel>[].obs;
   final map = fm.MapController();
+  final satellite = false.obs;
   bool mapReady = false;
   String? _tenant;
 
@@ -140,6 +141,7 @@ class MapTab extends GetView<MapController> {
             final items = controller.parcels.toList();
             return AppMap(
               controller: controller.map,
+              satellite: controller.satellite.value,
               onReady: () {
                 controller.mapReady = true;
                 controller.recenter();
@@ -255,6 +257,13 @@ class MapTab extends GetView<MapController> {
                 size: 42,
                 icon: Symbols.center_focus_strong_rounded,
                 onTap: controller.recenter),
+            const SizedBox(height: 8),
+            Obx(() => SquareIconButton(
+                size: 42,
+                icon: controller.satellite.value
+                    ? Symbols.map_rounded
+                    : Symbols.satellite_alt_rounded,
+                onTap: controller.satellite.toggle)),
           ]),
         ),
         Positioned(

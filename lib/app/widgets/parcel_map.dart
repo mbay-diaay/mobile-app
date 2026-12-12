@@ -107,19 +107,20 @@ class MapParcel {
 ({Color color, String emoji}) cropStyle(String crop) {
   final name = crop.toLowerCase();
   bool has(String pattern) => RegExp(pattern).hasMatch(name);
+  // Les mêmes teintes que la carte du site.
   final color = has(r'oignon|[ée]chalote|ail\b')
-      ? AppColors.purple
+      ? const Color(0xFF8E5AA8) // bulbes
       : has(r'chou|laitue|salade|[ée]pinard|persil|menthe|c[ée]leri')
-          ? AppColors.green
+          ? const Color(0xFF3A7D2C) // feuilles
           : has(r'tomate|piment|poivron|aubergine|jaxatu|gombo|concombre|courgette|past[èe]que|melon|haricot vert')
-              ? AppColors.coral
+              ? const Color(0xFFC4453C) // fruits-légumes
               : has(r'carotte|navet|betterave|patate|manioc|radis|pomme de terre')
-                  ? AppColors.orange
+                  ? const Color(0xFFA06A2C) // racines
                   : has(r'mangue|agrume|citron|orange|banane|papaye|goyave|anacarde|datte')
-                      ? AppColors.blue
+                      ? const Color(0xFF20704F) // arbres fruitiers
                       : has(r'mil\b|ma[ïi]s|riz|sorgho|arachide|ni[ée]b[ée]|haricot')
-                          ? AppColors.amberSoft
-                          : AppColors.lime;
+                          ? const Color(0xFFB8912A) // céréales et légumineuses
+                          : const Color(0xFF6B7A72);
   const drawings = [
     (r'oignon|[ée]chalote', '🧅'),
     (r'\bail\b', '🧄'),

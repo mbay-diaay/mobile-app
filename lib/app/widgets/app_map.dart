@@ -16,6 +16,15 @@ TileLayer appTileLayer() => TileLayer(
       maxNativeZoom: 19,
     );
 
+/// Vue satellite (Esri, comme sur le site). Au-delà du niveau 17, l'image est agrandie : la zone
+/// n'a pas de photo plus proche.
+TileLayer appSatelliteLayer() => TileLayer(
+      urlTemplate:
+          'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      userAgentPackageName: 'sn.mbaydiaay.mobile',
+      maxNativeZoom: 17,
+    );
+
 /// Contour d'une parcelle (rempli dès 3 angles, simple trait avant).
 List<Widget> plotContourLayers(List<LatLng> contour,
         {Color color = AppColors.forest, bool filled = true}) =>
@@ -45,6 +54,7 @@ class AppMap extends StatelessWidget {
     this.layers = const [],
     this.interactive = true,
     this.onReady,
+    this.satellite = false,
   });
 
   final MapController? controller;
@@ -54,6 +64,7 @@ class AppMap extends StatelessWidget {
   final List<Widget> layers;
   final bool interactive;
   final VoidCallback? onReady;
+  final bool satellite;
 
   @override
   Widget build(BuildContext context) => FlutterMap(
@@ -75,14 +86,15 @@ class AppMap extends StatelessWidget {
                   : InteractiveFlag.none),
         ),
         children: [
-          appTileLayer(),
+          satellite ? appSatelliteLayer() : appTileLayer(),
           ...layers,
           Align(
             alignment: Alignment.bottomLeft,
             child: Padding(
               padding: const EdgeInsets.all(4),
-              child: Text('© OpenStreetMap',
-                  style: jakarta(9, color: AppColors.inkSoft)),
+              child: Text(satellite ? '© Esri' : '© OpenStreetMap',
+                  style: jakarta(9,
+                      color: satellite ? Colors.white : AppColors.inkSoft)),
             ),
           ),
         ],
