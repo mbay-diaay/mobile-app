@@ -1822,6 +1822,10 @@ class _PointRow {
   }
 }
 
+/// Ouvre la feuille de saisie des points dans les tests de mise en page.
+@visibleForTesting
+Widget pointsSheetForTest() => const _PointsSheet();
+
 /// Saisie des angles de la parcelle par latitude/longitude. Au moins 3 points, dans l'ordre
 /// du tour du champ. « Me localiser » remplit le point avec la position GPS actuelle ; la
 /// surface se calcule au fil de la saisie.
@@ -1996,15 +2000,19 @@ class _PointsSheetState extends State<_PointsSheet> {
               ),
             ),
             const SizedBox(width: 8),
-            FlatButton(
-              label: _generating ? 'Recherche…' : 'Générer',
-              icon: Symbols.auto_fix_high_rounded,
-              bg: AppColors.lime,
-              fg: AppColors.forest,
-              height: 44,
-              radius: 14,
-              weight: FontWeight.w800,
-              onTap: _generating ? null : _generate,
+            // FlatButton remplit sa largeur : il en faut une fixe dans une ligne.
+            SizedBox(
+              width: 140,
+              child: FlatButton(
+                label: _generating ? 'Recherche…' : 'Générer',
+                icon: Symbols.auto_fix_high_rounded,
+                bg: AppColors.lime,
+                fg: AppColors.forest,
+                height: 44,
+                radius: 14,
+                weight: FontWeight.w800,
+                onTap: _generating ? null : _generate,
+              ),
             ),
           ]),
         ]),
