@@ -10,10 +10,12 @@ import '../../routes/app_routes.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
+import '../../widgets/filter_chips.dart';
 import '../../widgets/layout.dart';
+import 'producers.dart' show InfoTag, producerCooperative;
 import 'shell.dart';
 
-/// 22 · À compléter, avec filtres Tout / Fiches / Parcelles.
+/// 22 · À compléter, avec filtres Tout / Dossiers / Parcelles / Cultures.
 class TodoController extends GetxController {
   final session = Get.find<SessionService>();
   final filter = 0.obs;
@@ -21,18 +23,19 @@ class TodoController extends GetxController {
   /// Tâches groupées par personne, selon le filtre choisi.
   List<List<TodoItem>> get items {
     final groups = _grouped(session.todos);
-    return switch (filter.value) {
-      1 => [
-          for (final g in groups)
-            if (g.any((t) => !t.isPlot)) g
-        ],
-      2 => [
-          for (final g in groups)
-            if (g.any((t) => t.isPlot)) g
-        ],
-      _ => groups,
-    };
+    return [
+      for (final g in groups)
+        if (matches(filter.value, g)) g
+    ];
   }
+
+  /// 0 tout, 1 dossiers, 2 parcelles à relever, 3 cultures à déclarer.
+  static bool matches(int filter, List<TodoItem> tasks) => switch (filter) {
+        1 => tasks.any((t) => !t.isPlot),
+        2 => tasks.any((t) => t.isPlot && t.plot == null),
+        3 => tasks.any((t) => t.plot != null),
+        _ => true,
+      };
 
   static List<List<TodoItem>> _grouped(List<TodoItem> todos) {
     final groups = <String, List<TodoItem>>{};
@@ -179,17 +182,6 @@ class TodoTab extends GetView<TodoController> {
   @override
   Widget build(BuildContext context) {
     final s = Get.find<SessionService>();
-    List<String> tabLabels() {
-      final groups = TodoController._grouped(s.todos);
-      final records = groups.where((g) => g.any((t) => !t.isPlot)).length;
-      final plots = groups.where((g) => g.any((t) => t.isPlot)).length;
-      return [
-        'Tout · ${groups.length}',
-        'Dossiers · $records',
-        'Parcelles · $plots'
-      ];
-    }
-
     return Column(children: [
       DarkHeader(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -209,22 +201,20 @@ class TodoTab extends GetView<TodoController> {
               style: jakarta(12, color: AppColors.white(.7))),
           const SizedBox(height: 12),
           Obx(() {
-            final labels = tabLabels();
-            return Wrap(spacing: 6, runSpacing: 6, children: [
-              for (var i = 0; i < labels.length; i++)
-                Chip2(
-                  label: labels[i],
-                  bg: controller.filter.value == i
-                      ? AppColors.lime
-                      : AppColors.white(.1),
-                  fg: controller.filter.value == i
-                      ? AppColors.forest
-                      : Colors.white,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  onTap: () => controller.filter.value = i,
-                ),
-            ]);
+            final groups = TodoController._grouped(s.todos);
+            int count(int filter) =>
+                groups.where((g) => TodoController.matches(filter, g)).length;
+            return FilterChips(
+              onDark: true,
+              items: [
+                ('Tout', count(0)),
+                ('Dossiers', count(1)),
+                ('Parcelles', count(2)),
+                ('Cultures', count(3)),
+              ],
+              index: controller.filter.value,
+              onChanged: (i) => controller.filter.value = i,
+            );
           }),
         ]),
       ),
@@ -257,56 +247,209 @@ class TodoTab extends GetView<TodoController> {
             separatorBuilder: (_, __) => const SizedBox(height: 10),
             itemBuilder: (_, i) {
               final tasks = list[i];
-              final name = tasks.first.producer?.name ?? tasks.first.title;
               return FadeSlideIn(
                 delay: Motion.stagger(i.clamp(0, 8), step: 55, base: 100),
                 offset: const Offset(0, 30),
                 child: Pressable(
                   scale: .97,
                   onTap: () => controller.open(tasks),
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
-                    decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(24)),
-                    child: Row(children: [
-                      Expanded(
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(name,
-                                  style: jakarta(16,
-                                      weight: FontWeight.w800, tracking: -.01)),
-                              const SizedBox(height: 8),
-                              Wrap(spacing: 6, runSpacing: 6, children: [
-                                for (final task in tasks)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 10, vertical: 4),
-                                    decoration: BoxDecoration(
-                                        color: task.bg,
-                                        borderRadius:
-                                            BorderRadius.circular(99)),
-                                    child: Text(
-                                        tasks.first.producer == null
-                                            ? task.subtitle
-                                            : task.title,
-                                        style: jakarta(11.5,
-                                            weight: FontWeight.w800,
-                                            color: task.ink)),
-                                  ),
-                              ]),
-                            ]),
-                      ),
-                      const SizedBox(width: 8),
-                      const _GoChevron(),
-                    ]),
-                  ),
+                  child: _TodoCard(tasks),
                 ),
               );
             },
           );
         }),
+      ),
+    ]);
+  }
+}
+
+/// Une personne et ce qui reste à faire : dossier, parcelle, cultures.
+class _TodoCard extends StatelessWidget {
+  const _TodoCard(this.tasks);
+  final List<TodoItem> tasks;
+
+  @override
+  Widget build(BuildContext context) {
+    final producer = tasks.first.producer;
+    final record = tasks.where((t) => !t.isPlot && t.plot == null).firstOrNull;
+    final survey = tasks.where((t) => t.isPlot && t.plot == null).firstOrNull;
+    final crops = tasks.where((t) => t.plot != null).toList();
+    final steps = [
+      (
+        Symbols.folder_shared_rounded,
+        'Dossier',
+        record == null ? _Step.done : _Step.todo
+      ),
+      (
+        Symbols.pentagon_rounded,
+        'Parcelle',
+        survey == null ? _Step.done : _Step.todo
+      ),
+      (
+        Symbols.potted_plant_rounded,
+        'Cultures',
+        survey != null
+            ? _Step.waiting
+            : crops.isEmpty
+                ? _Step.done
+                : _Step.todo
+      ),
+    ];
+    final details = [
+      if (record != null) record.subtitle,
+      if (survey != null) 'Aucune parcelle relevée',
+      if (crops.isNotEmpty)
+        crops.length == 1
+            ? 'Cultures à déclarer sur ${crops.first.plot!.title}'
+            : 'Cultures à déclarer sur ${crops.length} parcelles',
+    ];
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [
+          BoxShadow(
+              color: AppColors.forest.withValues(alpha: .06),
+              blurRadius: 18,
+              offset: const Offset(0, 6))
+        ],
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Container(
+            width: 48,
+            height: 48,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+                color: producer?.tint ?? AppColors.sage,
+                borderRadius: BorderRadius.circular(16)),
+            child: Text(producer?.initials ?? '?',
+                style: jakarta(15,
+                    weight: FontWeight.w800, color: AppColors.forest)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(producer?.name ?? tasks.first.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: jakarta(16, weight: FontWeight.w800, tracking: -.01)),
+              Text(
+                  producer == null
+                      ? tasks.first.subtitle
+                      : [
+                          if (producer.village.isNotEmpty &&
+                              producer.village != '—')
+                            producer.village,
+                          producer.code,
+                        ].join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: jakarta(12, color: AppColors.muted)),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            decoration: BoxDecoration(
+                color: AppColors.amberSoft,
+                borderRadius: BorderRadius.circular(99)),
+            child: Text(
+                details.length > 1 ? '${details.length} à faire' : '1 à faire',
+                style: jakarta(11,
+                    weight: FontWeight.w800, color: AppColors.amberInk)),
+          ),
+          const SizedBox(width: 8),
+          const _GoChevron(),
+        ]),
+        if (producer != null) ...[
+          const SizedBox(height: 12),
+          Row(children: [
+            for (final (i, step) in steps.indexed) ...[
+              if (i > 0)
+                Container(
+                    width: 10,
+                    height: 2,
+                    margin: const EdgeInsets.symmetric(horizontal: 3),
+                    color: steps[i - 1].$3 == _Step.done
+                        ? AppColors.forest
+                        : AppColors.divider),
+              Expanded(
+                  child: _StepBadge(
+                      icon: step.$1, label: step.$2, state: step.$3)),
+            ],
+          ]),
+          const SizedBox(height: 10),
+          for (final line in details)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Row(children: [
+                const Sym(Symbols.arrow_right_rounded,
+                    size: 18, color: AppColors.amberInk),
+                Expanded(
+                  child: Text(line,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: jakarta(12.5,
+                          weight: FontWeight.w600, color: AppColors.inkSoft)),
+                ),
+              ]),
+            ),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 10),
+            child: Divider(height: 1, color: AppColors.divider),
+          ),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            InfoTag(Symbols.apartment_rounded, producerCooperative(producer),
+                bg: AppColors.forest, fg: AppColors.lime),
+            if (producer.org.isNotEmpty && producer.org != '—')
+              InfoTag(Symbols.groups_rounded, producer.org,
+                  bg: AppColors.sage, fg: AppColors.forest),
+          ]),
+        ],
+      ]),
+    );
+  }
+}
+
+enum _Step { done, todo, waiting }
+
+/// Étape du parcours d'un producteur : faite (forêt), à faire (orange), en attente (grise).
+class _StepBadge extends StatelessWidget {
+  const _StepBadge(
+      {required this.icon, required this.label, required this.state});
+  final IconData icon;
+  final String label;
+  final _Step state;
+
+  @override
+  Widget build(BuildContext context) {
+    final (bg, fg) = switch (state) {
+      _Step.done => (AppColors.forest, AppColors.lime),
+      _Step.todo => (AppColors.amberSoft, AppColors.amberInk),
+      _Step.waiting => (AppColors.sand, AppColors.muted),
+    };
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Container(
+        width: 26,
+        height: 26,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
+        child: Sym(state == _Step.done ? Symbols.check_rounded : icon,
+            size: 15, color: fg),
+      ),
+      const SizedBox(width: 5),
+      Flexible(
+        child: Text(label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: jakarta(11.5,
+                weight: FontWeight.w800,
+                color:
+                    state == _Step.waiting ? AppColors.muted : AppColors.ink)),
       ),
     ]);
   }

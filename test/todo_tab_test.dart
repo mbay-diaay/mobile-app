@@ -36,7 +36,8 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('Que voulez-vous compléter ?'), findsOneWidget);
-    expect(find.text('Manque : CNI'), findsOneWidget);
+    // Sur la carte et dans la feuille de choix.
+    expect(find.text('Manque : CNI'), findsNWidgets(2));
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 3));
   });

@@ -461,36 +461,16 @@ class _Tabs extends StatelessWidget {
   final ValueChanged<int> onChanged;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: 42,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          physics: const BouncingScrollPhysics(),
-          itemCount: labels.length,
-          separatorBuilder: (_, __) => const SizedBox(width: 8),
-          itemBuilder: (_, i) {
-            final on = i == index;
-            return Pressable(
-              onTap: () {
-                HapticFeedback.selectionClick();
-                onChanged(i);
-              },
-              child: AnimatedContainer(
-                duration: Motion.fast,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: on ? AppColors.forest : Colors.white,
-                  borderRadius: BorderRadius.circular(99),
-                ),
-                child: Text(labels[i],
-                    style: jakarta(14,
-                        weight: FontWeight.w800,
-                        color: on ? Colors.white : AppColors.ink)),
-              ),
-            );
-          },
-        ),
+  Widget build(BuildContext context) => FilterChips(
+        items: [
+          for (final label in labels)
+            switch (RegExp(r'^(.*) · (\d+)$').firstMatch(label)) {
+              final match? => (match[1]!, int.parse(match[2]!)),
+              null => (label, null),
+            }
+        ],
+        index: index,
+        onChanged: onChanged,
       );
 }
 

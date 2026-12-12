@@ -348,10 +348,10 @@ class ProducerRow extends StatelessWidget {
                   ]),
             ),
             if (p.archived)
-              const _Tag(Symbols.inventory_2_rounded, 'Archivée',
+              const InfoTag(Symbols.inventory_2_rounded, 'Archivée',
                   bg: AppColors.sand, fg: AppColors.muted)
             else if (p.isNew)
-              const _Tag(Symbols.fiber_new_rounded, 'Nouveau',
+              const InfoTag(Symbols.fiber_new_rounded, 'Nouveau',
                   bg: AppColors.lime, fg: AppColors.forest),
             if (trailing != null)
               Padding(padding: const EdgeInsets.only(left: 6), child: trailing),
@@ -385,13 +385,13 @@ class ProducerRow extends StatelessWidget {
             child: Divider(height: 1, color: AppColors.divider),
           ),
           Wrap(spacing: 6, runSpacing: 6, children: [
-            _Tag(Symbols.apartment_rounded, _cooperative(p),
+            InfoTag(Symbols.apartment_rounded, producerCooperative(p),
                 bg: AppColors.forest, fg: AppColors.lime),
-            _Tag(Symbols.groups_rounded,
+            InfoTag(Symbols.groups_rounded,
                 p.org.isNotEmpty && p.org != '—' ? p.org : 'GIE non renseigné',
                 bg: AppColors.sage, fg: AppColors.forest),
             if (p.missing.isNotEmpty)
-              _Tag(Symbols.error_rounded, 'Manque : ${p.missing.join(', ')}',
+              InfoTag(Symbols.error_rounded, 'Manque : ${p.missing.join(', ')}',
                   bg: AppColors.amberSoft, fg: AppColors.amberInk),
           ]),
         ]),
@@ -401,7 +401,7 @@ class ProducerRow extends StatelessWidget {
 }
 
 /// Coopérative du producteur : celle de sa fiche, à défaut la coopérative active.
-String _cooperative(Producer producer) {
+String producerCooperative(Producer producer) {
   if (producer.scoop != null) return producer.scoop!;
   final tenantId =
       Get.isRegistered<ApiClient>() ? Get.find<ApiClient>().tenantId : null;
@@ -417,8 +417,9 @@ String _cooperative(Producer producer) {
 }
 
 /// Petite étiquette (coopérative, GIE) sous le nom du producteur.
-class _Tag extends StatelessWidget {
-  const _Tag(this.icon, this.label, {required this.bg, required this.fg});
+class InfoTag extends StatelessWidget {
+  const InfoTag(this.icon, this.label,
+      {super.key, required this.bg, required this.fg});
   final IconData icon;
   final String label;
   final Color bg;
