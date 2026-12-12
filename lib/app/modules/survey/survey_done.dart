@@ -175,17 +175,20 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
                             icon: Symbols.close_rounded,
                             onTap: _close),
                         const SizedBox(width: 8),
-                        Flexible(
-                          child: Chip2(
-                            label: '${owner.name} · ${plot.code}',
-                            bg: Colors.white,
-                            fg: AppColors.ink,
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 8),
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Chip2(
+                              label: '${owner.name} · ${plot.code}',
+                              bg: Colors.white,
+                              fg: AppColors.ink,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 8),
+                            ),
                           ),
                         ),
                         if (contour.isNotEmpty) ...[
-                          const Spacer(),
+                          const SizedBox(width: 8),
                           SquareIconButton(
                               size: 38,
                               icon: satellite
