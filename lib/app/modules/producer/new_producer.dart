@@ -75,9 +75,9 @@ class NewProducerController extends GetxController {
       last.text = parts.skip(1).join(' ');
       sex.value = e.sex == 'Homme' ? 1 : 0;
       age.text = e.age > 0 ? '${e.age}' : '';
-      phone.text = e.phone
+      phone.text = PhoneSn.format(e.phone
           .replaceAll(RegExp(r'\D'), '')
-          .replaceFirst(RegExp(r'^221'), '');
+          .replaceFirst(RegExp(r'^221'), ''));
       village.value = e.village;
       org.value = e.org;
       _formOk.value = true;
@@ -519,7 +519,7 @@ class NewProducerView extends GetView<NewProducerController> {
                                 : 'Nouveau producteur',
                             style: display(22))),
                   ])),
-                  const SizedBox(height: 11),
+                  const SizedBox(height: 18),
                   item(Align(
                     alignment: Alignment.centerLeft,
                     child: controller.isEdit
@@ -544,29 +544,32 @@ class NewProducerView extends GetView<NewProducerController> {
                                   horizontal: 12, vertical: 6),
                             )),
                   )),
-                  const SizedBox(height: 11),
+                  const SizedBox(height: 18),
                   item(Row(children: [
                     Expanded(
                         child: _Field(
                             label: 'Prénom *',
                             controller: controller.first,
                             caps: true)),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 12),
                     Expanded(
                         child: _Field(
                             label: 'Nom *',
                             controller: controller.last,
                             caps: true)),
                   ])),
-                  const SizedBox(height: 11),
+                  const SizedBox(height: 18),
                   if (!controller.isEdit) ...[
                     item(Obx(() => Row(children: [
                           for (final (index, label)
                               in const ['Femme', 'Homme'].indexed) ...[
-                            if (index > 0) const SizedBox(width: 8),
+                            if (index > 0) const SizedBox(width: 12),
                             Expanded(
                               child: FormChoice(
                                 label: label,
+                                icon: index == 0
+                                    ? Symbols.female_rounded
+                                    : Symbols.male_rounded,
                                 expand: true,
                                 on: controller.sex.value == index,
                                 onTap: () => controller.sex.value = index,
@@ -574,7 +577,7 @@ class NewProducerView extends GetView<NewProducerController> {
                             ),
                           ],
                         ]))),
-                    const SizedBox(height: 11),
+                    const SizedBox(height: 18),
                     item(Row(children: [
                       Expanded(
                           flex: 3,
@@ -585,7 +588,7 @@ class NewProducerView extends GetView<NewProducerController> {
                             formatter: const SlashDateFormatter(),
                             hint: 'JJ/MM/AAAA',
                           )),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 12),
                       Expanded(
                           flex: 2,
                           child: _Field(
@@ -594,18 +597,18 @@ class NewProducerView extends GetView<NewProducerController> {
                               number: true,
                               max: 3)),
                     ])),
-                    const SizedBox(height: 11),
+                    const SizedBox(height: 18),
                   ],
                   item(_Field(
                     label: 'Téléphone *',
                     controller: controller.phone,
                     number: true,
-                    max: 9,
+                    formatter: const _PhoneFormatter(),
                     prefix: '+221',
                     hint: '77 123 45 67',
                     leading: const SenegalFlag(size: Size(18, 12)),
                   )),
-                  const SizedBox(height: 11),
+                  const SizedBox(height: 18),
                   if (!controller.isEdit) ...[
                     item(Obx(() => _Select(
                           label: 'GIE *',
@@ -620,7 +623,7 @@ class NewProducerView extends GetView<NewProducerController> {
                           onPick: controller.pickOrg,
                         ))),
                   ],
-                  const SizedBox(height: 11),
+                  const SizedBox(height: 18),
                   item(Obx(() {
                     final session = Get.find<SessionService>();
                     return _Select(
@@ -637,7 +640,7 @@ class NewProducerView extends GetView<NewProducerController> {
                       addLabel: 'Ajouter un village',
                     );
                   })),
-                  const SizedBox(height: 11),
+                  const SizedBox(height: 18),
                   if (!controller.isEdit) ...[
                     item(Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -657,7 +660,7 @@ class NewProducerView extends GetView<NewProducerController> {
                                 style: jakarta(10, color: AppColors.muted)),
                           ),
                         ])),
-                    const SizedBox(height: 11),
+                    const SizedBox(height: 18),
                     item(const _CniPhotos()),
                   ],
                   const Spacer(),
@@ -742,8 +745,8 @@ class _FieldState extends State<_Field> {
         onTap: _focus.requestFocus,
         child: AnimatedContainer(
           duration: Motion.fast,
-          height: 52,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          height: 62,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(16),
@@ -851,10 +854,10 @@ class _Select extends StatelessWidget {
           if (v != null) onPick(v);
         },
         child: Container(
-          height: 52,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          height: 62,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           decoration: BoxDecoration(
-              color: Colors.white, borderRadius: BorderRadius.circular(16)),
+              color: Colors.white, borderRadius: BorderRadius.circular(18)),
           child: Row(children: [
             Expanded(
               child: Column(
@@ -1340,4 +1343,19 @@ class SourceTile extends StatelessWidget {
           ]),
         ),
       );
+}
+
+/// Numéro sénégalais espacé à la saisie (« 77 123 45 67 »).
+class _PhoneFormatter extends TextInputFormatter {
+  const _PhoneFormatter();
+
+  @override
+  TextEditingValue formatEditUpdate(
+      TextEditingValue oldValue, TextEditingValue newValue) {
+    var digits = PhoneSn.digits(newValue.text);
+    if (digits.length > 9) digits = digits.substring(0, 9);
+    final text = PhoneSn.format(digits);
+    return TextEditingValue(
+        text: text, selection: TextSelection.collapsed(offset: text.length));
+  }
 }

@@ -58,6 +58,10 @@ class SurveyController extends GetxController {
   final crossPoint = Rxn<Offset>();
   final measuring = 0.obs; // 0 = inactif, 1..5 = mesure en cours
 
+  /// Relevé automatique : les points se posent seuls en marchant le long du champ.
+  final autoTrack = false.obs;
+  static const _autoStepUnits = 8.0 * _unitsPerMeter; // un point tous les 8 m
+
   /// Localisation impossible (service coupé, accès refusé…) : message à l'écran.
   final gpsProblem = RxnString();
   bool _serviceOff = false;
@@ -227,6 +231,7 @@ class SurveyController extends GetxController {
     accuracy.value = p.accuracy;
     locating.value = false;
     gpsProblem.value = null;
+    if (autoTrack.value) _trackStep();
     if (measuring.value > 0) {
       _samples.add(w);
       if (_samples.length >= 5) {
@@ -244,6 +249,32 @@ class SurveyController extends GetxController {
   }
 
   // ───────── Actions
+
+  void toggleAutoTrack() {
+    if (closed.value || crossed.value) return;
+    autoTrack.value = !autoTrack.value;
+    HapticFeedback.selectionClick();
+    showToast(
+        autoTrack.value
+            ? 'Faites le tour du champ : les points se posent seuls.'
+            : 'Relevé automatique arrêté.',
+        icon: Symbols.directions_walk_rounded);
+    if (autoTrack.value) _trackStep();
+  }
+
+  /// Un point tous les 8 m parcourus ; de retour au départ, le contour se ferme.
+  void _trackStep() {
+    if (weak || closed.value || crossed.value) return;
+    if (points.isEmpty) return _place(cursor.value);
+    final walkedBack = points.length >= 4 &&
+        (cursor.value - points.first).distance < _snapUnits;
+    if (walkedBack) {
+      _close();
+    } else if ((cursor.value - points.last).distance >= _autoStepUnits) {
+      _place(cursor.value);
+    }
+    if (closed.value || crossed.value) autoTrack.value = false;
+  }
 
   void addPoint() {
     if (!canAdd) return;
@@ -1037,7 +1068,25 @@ class _Controls extends StatelessWidget {
               style: jakarta(12,
                   weight: FontWeight.w600, color: AppColors.white(.65)),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
+            if (!c.closed.value && !c.crossed.value) ...[
+              FlatButton(
+                label: c.autoTrack.value
+                    ? 'Arrêter le relevé automatique'
+                    : 'Relevé automatique en marchant',
+                icon: c.autoTrack.value
+                    ? Symbols.pause_rounded
+                    : Symbols.directions_walk_rounded,
+                bg: c.autoTrack.value ? AppColors.lime : AppColors.white(.12),
+                fg: c.autoTrack.value ? AppColors.forest : Colors.white,
+                height: 46,
+                radius: 23,
+                size: 13,
+                weight: FontWeight.w800,
+                onTap: c.toggleAutoTrack,
+              ),
+              const SizedBox(height: 14),
+            ],
             Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
               AnimatedOpacity(
                 duration: Motion.fast,

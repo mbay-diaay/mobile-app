@@ -1146,6 +1146,11 @@ class SessionService extends GetxService {
   /// Modifie le nom ou la surface d'une parcelle (local, sans API).
   Future<void> updatePlot(Producer owner, Plot plot,
       {required String name, required double areaHa}) async {
+    if (owner.remoteId != null && plot.remoteId != null) {
+      await Get.find<ApiClient>().patch(
+          '/producers/${owner.remoteId}/plots/${plot.remoteId}',
+          body: {'name': name, 'areaHa': areaHa});
+    }
     final list = plots[owner.code] ?? const <Plot>[];
     plots[owner.code] = [
       for (final pl in list)
@@ -1153,8 +1158,12 @@ class SessionService extends GetxService {
     ];
   }
 
-  /// Supprime une parcelle et ses cultures (local, sans API).
+  /// Supprime une parcelle et ses cultures.
   Future<void> deletePlot(Producer owner, Plot plot) async {
+    if (owner.remoteId != null && plot.remoteId != null) {
+      await Get.find<ApiClient>().request(
+          'DELETE', '/producers/${owner.remoteId}/plots/${plot.remoteId}');
+    }
     plots[owner.code] = [
       for (final pl in plots[owner.code] ?? const <Plot>[])
         if (pl.code != plot.code) pl
@@ -1212,7 +1221,7 @@ class SessionService extends GetxService {
     final api = Get.find<ApiClient>();
     final data = await api.get('/plots', query: {
       'producerId': id,
-      'limit': 500,
+      'limit': 100,
       'page': 1,
     }) as Map<String, dynamic>;
     final items = data['items'] as List? ?? const [];
@@ -1325,6 +1334,7 @@ class SessionService extends GetxService {
       if (owner.village.isNotEmpty) 'village': owner.village,
       if (plot.lat != null) 'lat': plot.lat,
       if (plot.lng != null) 'lng': plot.lng,
+      if (contour != null && contour.length >= 3) 'contour': contour,
     };
     try {
       final data = await Get.find<ApiClient>()
@@ -1535,7 +1545,8 @@ class SessionService extends GetxService {
   Future<void> sendCrops(Producer owner, String plotCode) =>
       _pushCrops(owner, plotCode, removed: _removedCrops);
 
-  static const _seasonLabels = ['Horticole 2026', 'Contre-saison 2026'];
+  /// Saisons attendues par le serveur : campagne horticole, contre-saison.
+  static const _seasonLabels = ['chn', 'cs'];
 
   /// Tente sync cultures (routes write absentes en prod). Sur NOT_FOUND → outbox.
   Future<void> _pushCrops(Producer owner, String plotCode,
@@ -1582,26 +1593,25 @@ class SessionService extends GetxService {
       if (Get.isRegistered<OutboxService>() &&
           (e.code == 'NOT_FOUND' || e.code == 'NETWORK')) {
         final plan = cropPlans[plotCode] ?? const <int, List<Crop>>{};
-        await Get.find<OutboxService>().enqueueGeneric(
-          entity: 'crops',
-          operation: 'sync',
-          payload: {
-            'path': '/producers/$pid/crops',
-            'body': {
-              'plotId': plotId,
-              'crops': [
-                for (final e in plan.entries)
-                  for (final c in e.value)
-                    {
-                      'name': c.name,
-                      'variety': c.variety,
-                      'season': _seasonLabels[e.key],
-                      'sharePct': c.share,
-                    },
-              ],
-            },
-          },
-        );
+        // Une entrée par culture pas encore connue du serveur.
+        for (final season in plan.entries) {
+          for (final c in season.value.where((c) => c.remoteId == null)) {
+            await Get.find<OutboxService>().enqueueGeneric(
+              entity: 'crops',
+              operation: 'create',
+              payload: {
+                'path': '/producers/$pid/crops',
+                'body': {
+                  'plotId': plotId,
+                  'name': c.name,
+                  if (c.variety.isNotEmpty) 'variety': c.variety,
+                  'season': _seasonLabels[season.key],
+                  'sharePct': c.share,
+                },
+              },
+            );
+          }
+        }
       } else if (e.code != 'NOT_FOUND' && e.code != 'NETWORK') {
         rethrow;
       }

@@ -75,13 +75,13 @@ class ProducerDetailController extends GetxController {
   }
 
   void surveyPlot() {
-    if (_guardArchived() || _guardEdit()) return;
+    if (_guardArchived() || _guardSurvey()) return;
     Get.toNamed(Routes.survey, arguments: p.value);
   }
 
   /// Ouvre les cultures de la parcelle la plus récente du producteur.
   void openCrops([Plot? plot]) {
-    if (_guardArchived() || _guardEdit()) return;
+    if (_guardArchived() || _guardSurvey()) return;
     final target = plot ?? plots.firstOrNull;
     if (target == null) {
       showToast("Relevez d'abord une parcelle.",
@@ -97,7 +97,7 @@ class ProducerDetailController extends GetxController {
   // ───────── Parcelle · modifier · supprimer
 
   Future<void> plotMenu(Plot plot) async {
-    if (_guardArchived() || _guardEdit()) return;
+    if (_guardArchived() || _guardSurvey()) return;
     final action = await Get.bottomSheet<String>(
       _PlotMenuSheet(plot: plot),
       barrierColor: const Color(0x8C0A140F),
@@ -150,6 +150,14 @@ class ProducerDetailController extends GetxController {
   bool _guardEdit() {
     if (canEdit) return false;
     showToast("Votre compte ne permet pas de modifier cette fiche.",
+        icon: Symbols.lock_rounded);
+    return true;
+  }
+
+  /// Parcelles et cultures : droit de terrain, distinct de la modification de la fiche.
+  bool _guardSurvey() {
+    if (session.permissions.isEmpty || session.can('plot.survey')) return false;
+    showToast("Votre compte ne permet pas de relever les parcelles.",
         icon: Symbols.lock_rounded);
     return true;
   }
