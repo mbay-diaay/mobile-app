@@ -885,7 +885,8 @@ class _FieldState extends State<_Field> {
         onTap: _focus.requestFocus,
         child: AnimatedContainer(
           duration: Motion.fast,
-          height: 62,
+          // Hauteur minimale, pas fixe : le champ grandit avec la police du téléphone.
+          constraints: const BoxConstraints(minHeight: 62),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           decoration: BoxDecoration(
             color: Colors.white,
@@ -897,54 +898,53 @@ class _FieldState extends State<_Field> {
           child: Row(children: [
             Expanded(
               child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(widget.label,
                         style: jakarta(10,
                             weight: FontWeight.w700, color: AppColors.muted)),
                     const SizedBox(height: 2),
-                    Expanded(
-                      child: Row(children: [
-                        if (widget.leading != null) ...[
-                          widget.leading!,
-                          const SizedBox(width: 6)
-                        ],
-                        // Indicatif fixe : toujours affiché, jamais doublé par l'indication.
-                        if (widget.prefix != null) ...[
-                          Text(widget.prefix!,
-                              style: jakarta(14, weight: FontWeight.w700)),
-                          const SizedBox(width: 6)
-                        ],
-                        Expanded(
-                          child: TextField(
-                            controller: widget.controller,
-                            focusNode: _focus,
-                            obscureText: _hidden,
-                            textCapitalization: widget.caps
-                                ? TextCapitalization.words
-                                : TextCapitalization.none,
-                            keyboardType: widget.number
-                                ? TextInputType.number
-                                : TextInputType.name,
-                            inputFormatters: [
-                              if (widget.formatter != null)
-                                widget.formatter!
-                              else if (widget.number)
-                                FilteringTextInputFormatter.digitsOnly,
-                              if (widget.max != null)
-                                LengthLimitingTextInputFormatter(widget.max),
-                            ],
-                            style: jakarta(14, weight: FontWeight.w700),
-                            decoration: InputDecoration(
-                              border: InputBorder.none,
-                              isCollapsed: true,
-                              hintText: widget.hint,
-                              hintStyle: jakarta(14, color: AppColors.faint),
-                            ),
+                    Row(children: [
+                      if (widget.leading != null) ...[
+                        widget.leading!,
+                        const SizedBox(width: 6)
+                      ],
+                      // Indicatif fixe : toujours affiché, jamais doublé par l'indication.
+                      if (widget.prefix != null) ...[
+                        Text(widget.prefix!,
+                            style: jakarta(14, weight: FontWeight.w700)),
+                        const SizedBox(width: 6)
+                      ],
+                      Expanded(
+                        child: TextField(
+                          controller: widget.controller,
+                          focusNode: _focus,
+                          obscureText: _hidden,
+                          textCapitalization: widget.caps
+                              ? TextCapitalization.words
+                              : TextCapitalization.none,
+                          keyboardType: widget.number
+                              ? TextInputType.number
+                              : TextInputType.name,
+                          inputFormatters: [
+                            if (widget.formatter != null)
+                              widget.formatter!
+                            else if (widget.number)
+                              FilteringTextInputFormatter.digitsOnly,
+                            if (widget.max != null)
+                              LengthLimitingTextInputFormatter(widget.max),
+                          ],
+                          style: jakarta(14, weight: FontWeight.w700),
+                          decoration: InputDecoration(
+                            border: InputBorder.none,
+                            isCollapsed: true,
+                            hintText: widget.hint,
+                            hintStyle: jakarta(14, color: AppColors.faint),
                           ),
                         ),
-                      ]),
-                    ),
+                      ),
+                    ]),
                   ]),
             ),
             if (widget.obscure)
@@ -994,13 +994,14 @@ class _Select extends StatelessWidget {
           if (v != null) onPick(v);
         },
         child: Container(
-          height: 62,
+          constraints: const BoxConstraints(minHeight: 62),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           decoration: BoxDecoration(
               color: Colors.white, borderRadius: BorderRadius.circular(18)),
           child: Row(children: [
             Expanded(
               child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(label,
