@@ -403,13 +403,15 @@ class SurveyController extends GetxController {
   /// Saisie de points : latitude et longitude de chaque angle (« Me localiser » remplit
   /// avec le GPS). La surface est calculée sur la sphère à partir de ces points.
   Future<void> _manualPoints() async {
-    final pts = await Get.bottomSheet<List<geo.LatLng>>(
+    final entry =
+        await Get.bottomSheet<({List<geo.LatLng> points, bool estimated})>(
       const _PointsSheet(),
       isScrollControlled: true,
       barrierColor: const Color(0x8C0A140F),
       enterBottomSheetDuration: const Duration(milliseconds: 420),
     );
-    if (pts == null || pts.length < 3 || saving.value) return;
+    if (entry == null || entry.points.length < 3 || saving.value) return;
+    final pts = entry.points;
     final lat0 = pts.first.latitude, lng0 = pts.first.longitude;
     final local = [
       for (final p in pts)
@@ -427,13 +429,16 @@ class SurveyController extends GetxController {
         plotCode,
         '${ha.toStringAsFixed(2).replaceAll('.', ',')} ha',
         'Cultures à déclarer',
-        'Points saisis',
-        AppColors.blueSoft,
-        AppColors.blueInk,
+        entry.estimated ? 'Surface estimée' : 'Points saisis',
+        entry.estimated ? AppColors.amberSoft : AppColors.blueSoft,
+        entry.estimated ? AppColors.amberInk : AppColors.blueInk,
         areaHa: ha,
         lat: lat,
         lng: lng);
-    if (!await _commitPlot(plot, ha, contour: pts)) return;
+    // Points générés : ce n'est pas un contour relevé, seuls la surface et le centre partent.
+    if (!await _commitPlot(plot, ha, contour: entry.estimated ? null : pts)) {
+      return;
+    }
     Get.offNamed(Routes.surveyDone, arguments: {
       'points': _fitToViewBox(local),
       'owner': owner,
@@ -1828,19 +1833,33 @@ class _PointsSheet extends StatefulWidget {
 }
 
 class _PointsSheetState extends State<_PointsSheet> {
-  final _rows = [_PointRow(), _PointRow(), _PointRow(), _PointRow()];
+  final _rows = [_PointRow(), _PointRow(), _PointRow()];
+  final _size = TextEditingController();
+  bool _generating = false;
+
+  /// Vrai tant que les points viennent de « Générer » sans retouche.
+  bool _estimated = false;
 
   @override
   void dispose() {
     for (final r in _rows) {
       r.dispose();
     }
+    _size.dispose();
     super.dispose();
   }
 
+  /// Un point commencé mais illisible bloque ; une ligne vide est ignorée.
+  bool get _partial => _rows.any((r) =>
+      r.point == null &&
+      (r.lat.text.trim().isNotEmpty || r.lng.text.trim().isNotEmpty));
+
   List<geo.LatLng>? get _points {
-    final pts = [for (final r in _rows) r.point];
-    return pts.contains(null) ? null : [for (final p in pts) p!];
+    final pts = [
+      for (final r in _rows)
+        if (r.point != null) r.point!
+    ];
+    return _partial || pts.length < 3 ? null : pts;
   }
 
   double get _ha {
@@ -1852,13 +1871,12 @@ class _PointsSheetState extends State<_PointsSheet> {
 
   bool get _ok => _points != null && _ha > 0;
 
-  Future<void> _locate(_PointRow r) async {
-    setState(() => r.locating = true);
+  Future<Position?> _position() async {
     try {
       if (!await Geolocator.isLocationServiceEnabled()) {
         showToast('Activez la localisation du téléphone.',
             icon: Symbols.location_off_rounded);
-        return;
+        return null;
       }
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) {
@@ -1868,30 +1886,129 @@ class _PointsSheetState extends State<_PointsSheet> {
           perm == LocationPermission.deniedForever) {
         showToast("Accès à la position refusé. Autorisez-le dans les réglages.",
             icon: Symbols.block_rounded);
-        return;
+        return null;
       }
       final p = await Geolocator.getCurrentPosition(
           locationSettings: const LocationSettings(
               accuracy: LocationAccuracy.best,
               timeLimit: Duration(seconds: 20)));
-      r.lat.text = p.latitude.toStringAsFixed(6);
-      r.lng.text = p.longitude.toStringAsFixed(6);
       if (p.accuracy > SurveyController.weakAbove) {
         showToast(
             'Signal faible (±${p.accuracy.round()} m) · réessayez à découvert.',
             icon: Symbols.signal_cellular_alt_1_bar_rounded);
       }
+      return p;
     } on TimeoutException {
       showToast('Position introuvable. Réessayez à découvert.',
           icon: Symbols.location_searching_rounded);
     } catch (e) {
-      debugPrint("[ERROR][Survey._locate] $e");
+      debugPrint("[ERROR][Survey._position] $e");
       showToast('Position indisponible sur ce téléphone.',
           icon: Symbols.location_off_rounded);
-    } finally {
-      if (mounted) setState(() => r.locating = false);
     }
+    return null;
   }
+
+  Future<void> _locate(_PointRow r) async {
+    setState(() => r.locating = true);
+    final p = await _position();
+    if (!mounted) return;
+    setState(() {
+      r.locating = false;
+      if (p == null) return;
+      r.lat.text = p.latitude.toStringAsFixed(6);
+      r.lng.text = p.longitude.toStringAsFixed(6);
+      _estimated = false;
+    });
+  }
+
+  /// Quatre angles d'un carré de la surface annoncée, centré sur la position actuelle.
+  Future<void> _generate() async {
+    final ha = double.tryParse(_size.text.trim().replaceAll(',', '.'));
+    if (ha == null || ha <= 0 || ha > 1000) {
+      showToast('Indiquez d’abord la surface en hectares.',
+          icon: Symbols.straighten_rounded);
+      return;
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _generating = true);
+    final p = await _position();
+    if (!mounted) return;
+    setState(() {
+      _generating = false;
+      if (p == null) return;
+      final half = math.sqrt(ha * 10000) / 2;
+      final dLat = half / 110540;
+      final dLng = half / (111320 * math.cos(p.latitude * math.pi / 180));
+      while (_rows.length > 4) {
+        _rows.removeLast().dispose();
+      }
+      while (_rows.length < 4) {
+        _rows.add(_PointRow());
+      }
+      // Dans l'ordre du tour : les côtés ne se croisent pas.
+      for (final (i, corner)
+          in const [(1, -1), (1, 1), (-1, 1), (-1, -1)].indexed) {
+        _rows[i].lat.text = (p.latitude + corner.$1 * dLat).toStringAsFixed(6);
+        _rows[i].lng.text = (p.longitude + corner.$2 * dLng).toStringAsFixed(6);
+      }
+      _estimated = true;
+    });
+  }
+
+  Widget _generator() => Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+            color: Colors.white, borderRadius: BorderRadius.circular(20)),
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('Générer les points',
+              style: jakarta(13, weight: FontWeight.w800)),
+          Text('Autour de votre position, à partir de la surface. Estimation.',
+              style: jakarta(11.5, color: AppColors.muted)),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                    color: AppColors.sage,
+                    borderRadius: BorderRadius.circular(14)),
+                child: TextField(
+                  controller: _size,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+                    LengthLimitingTextInputFormatter(7)
+                  ],
+                  style: jakarta(15, weight: FontWeight.w800),
+                  decoration: InputDecoration(
+                      border: InputBorder.none,
+                      isCollapsed: true,
+                      hintText: 'Surface',
+                      suffixText: 'ha',
+                      hintStyle: jakarta(15,
+                          weight: FontWeight.w700, color: AppColors.muted)),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FlatButton(
+              label: _generating ? 'Recherche…' : 'Générer',
+              icon: Symbols.auto_fix_high_rounded,
+              bg: AppColors.lime,
+              fg: AppColors.forest,
+              height: 44,
+              radius: 14,
+              weight: FontWeight.w800,
+              onTap: _generating ? null : _generate,
+            ),
+          ]),
+        ]),
+      );
 
   Widget _coord(String label, TextEditingController c) => Expanded(
         child: Container(
@@ -1905,7 +2022,7 @@ class _PointsSheetState extends State<_PointsSheet> {
                     weight: FontWeight.w700, color: AppColors.muted)),
             TextField(
               controller: c,
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) => setState(() => _estimated = false),
               keyboardType: const TextInputType.numberWithOptions(
                   decimal: true, signed: true),
               inputFormatters: [
@@ -2019,6 +2136,7 @@ class _PointsSheetState extends State<_PointsSheet> {
             child: ListView(
               shrinkWrap: true,
               children: [
+                _generator(),
                 for (var i = 0; i < _rows.length; i++) _row(i),
                 if (_rows.length < 12)
                   Pressable(
@@ -2056,10 +2174,12 @@ class _PointsSheetState extends State<_PointsSheet> {
               Expanded(
                 child: Text(
                   _ok
-                      ? 'Surface calculée · périmètre ${_fmtM(perimeter)}'
-                      : pts == null
-                          ? 'Remplissez tous les points'
-                          : 'Les points ne forment pas une surface',
+                      ? '${_estimated ? 'Surface estimée' : 'Surface calculée'} · périmètre ${_fmtM(perimeter)}'
+                      : _partial
+                          ? 'Un point est incomplet'
+                          : pts == null
+                              ? 'Remplissez au moins 3 points'
+                              : 'Les points ne forment pas une surface',
                   style: jakarta(12.5,
                       weight: FontWeight.w600, color: AppColors.forest),
                 ),
@@ -2081,7 +2201,9 @@ class _PointsSheetState extends State<_PointsSheet> {
           SwipeCta.dark(
             label: 'Glissez pour enregistrer',
             busyLabel: 'Enregistrement…',
-            onConfirm: _ok ? () => Get.back(result: pts) : null,
+            onConfirm: _ok
+                ? () => Get.back(result: (points: pts!, estimated: _estimated))
+                : null,
           ),
         ]),
       ),
