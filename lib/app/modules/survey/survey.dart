@@ -550,7 +550,7 @@ class SurveyView extends GetView<SurveyController> {
             left: 14,
             right: 14,
             child: FadeSlideIn(
-              offset: const Offset(0, -30),
+              offset: Offset.zero,
               child: Column(children: [
                 Row(children: [
                   _Glass(
@@ -1989,7 +1989,7 @@ class _ModePicker extends StatelessWidget {
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               FadeSlideIn(
-                offset: const Offset(0, -20),
+                offset: Offset.zero,
                 child: _Glass(
                     onTap: Get.back,
                     child:

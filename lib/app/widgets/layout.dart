@@ -36,19 +36,15 @@ class DarkHeader extends StatelessWidget {
   final EdgeInsets padding;
 
   @override
-  Widget build(BuildContext context) => FadeSlideIn(
-        offset: const Offset(0, -40),
-        duration: Motion.slow,
-        curve: Motion.smooth,
-        child: Container(
-          width: double.infinity,
-          decoration: const BoxDecoration(
-            color: AppColors.forest,
-            borderRadius: BorderRadius.vertical(bottom: Radius.circular(32)),
-          ),
-          child: SafeArea(
-              bottom: false, child: Padding(padding: padding, child: child)),
+  // Pas d'animation propre : l'en-tête arrive avec sa page, qui glisse depuis la droite.
+  Widget build(BuildContext context) => Container(
+        width: double.infinity,
+        decoration: const BoxDecoration(
+          color: AppColors.forest,
+          borderRadius: BorderRadius.vertical(bottom: Radius.circular(32)),
         ),
+        child: SafeArea(
+            bottom: false, child: Padding(padding: padding, child: child)),
       );
 }
 

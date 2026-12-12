@@ -185,7 +185,7 @@ class MapTab extends GetView<MapController> {
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               FadeSlideIn(
-                offset: const Offset(0, -40),
+                offset: Offset.zero,
                 child: Container(
                   height: 62,
                   padding: const EdgeInsets.only(left: 10, right: 8),
