@@ -760,6 +760,10 @@ class SessionService extends GetxService {
     pending.assignAll(_pendingByTenant[tenant.id] ?? const []);
     todoCount.value = 0;
     _saveTodoCount(0);
+    // Activité du jour : celle de la coopérative choisie, relue à l'accueil.
+    createdToday.value = 0;
+    surveyedToday.value = 0;
+    cropsToday.value = 0;
     final me = profile.value;
     if (me != null) {
       await saveProfile(AuthUser(
