@@ -4,9 +4,9 @@ import 'package:latlong2/latlong.dart';
 
 import '../core/app_colors.dart';
 import '../core/app_text.dart';
+import '../core/niayes.dart';
 
-/// Centre des Niayes (Mboro), affiché tant qu'aucune position n'est connue.
-const niayesCenter = LatLng(15.1482, -16.9614);
+export '../core/niayes.dart' show niayesCenter;
 
 /// Fond de carte Leaflet par défaut (OpenStreetMap). Il demande du réseau : sans
 /// connexion, les tracés restent visibles sur fond clair.

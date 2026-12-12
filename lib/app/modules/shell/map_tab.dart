@@ -7,6 +7,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
+import '../../core/niayes.dart';
 import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
 import '../../services/session_service.dart';
@@ -91,20 +92,25 @@ class MapController extends GetxController {
     }
   }
 
-  /// Cadre la carte sur toutes les parcelles.
+  /// Parcelles dont le point est ailleurs que dans les Niayes (relevé fait loin du champ).
+  int get outside => parcels.where((p) => !inNiayes(p.center)).length;
+
+  /// Cadre la carte sur les parcelles des Niayes ; sans elles, sur la zone.
   void recenter() {
-    final points = [
-      for (final parcel in parcels) ...[...parcel.contour, parcel.center]
+    if (!mapReady) return;
+    final here = [
+      for (final parcel in parcels)
+        if (inNiayes(parcel.center)) parcel
     ];
-    if (!mapReady || points.isEmpty) return;
-    if (parcels.length == 1) {
-      map.move(parcels.first.center, 15);
-      return;
+    if (here.isEmpty) {
+      map.move(niayesCenter, 11);
+    } else if (here.length == 1) {
+      map.move(here.first.center, 15);
+    } else {
+      map.fitCamera(fm.CameraFit.coordinates(coordinates: [
+        for (final parcel in here) ...[...parcel.shape, parcel.center]
+      ], padding: const EdgeInsets.fromLTRB(40, 150, 40, 180), maxZoom: 15));
     }
-    map.fitCamera(fm.CameraFit.coordinates(
-        coordinates: points,
-        padding: const EdgeInsets.fromLTRB(40, 150, 40, 180),
-        maxZoom: 15));
   }
 
   void zoom(double step) {
@@ -220,6 +226,13 @@ class MapTab extends GetView<MapController> {
                       fg: AppColors.ink,
                       size: 10)),
                 ),
+                Obx(() => controller.outside == 0
+                    ? const SizedBox.shrink()
+                    : Chip2(
+                        label: '${controller.outside} hors des Niayes',
+                        bg: AppColors.amberSoft,
+                        fg: AppColors.amberInk,
+                        size: 10)),
               ]),
             ]),
           ),

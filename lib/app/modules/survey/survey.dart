@@ -15,6 +15,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
+import '../../core/niayes.dart';
 import '../../core/app_theme.dart';
 import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
@@ -1611,7 +1612,7 @@ class _PointsSheetState extends State<_PointsSheet> {
     });
   }
 
-  /// Quatre angles d'un carré de la surface annoncée, centré sur la position actuelle.
+  /// Quatre angles d'une parcelle type des Niayes, de la surface annoncée, autour de la position.
   Future<void> _generate() async {
     final ha = double.tryParse(_size.text.trim().replaceAll(',', '.'));
     if (ha == null || ha <= 0 || ha > 1000) {
@@ -1626,20 +1627,23 @@ class _PointsSheetState extends State<_PointsSheet> {
     setState(() {
       _generating = false;
       if (p == null) return;
-      final half = math.sqrt(ha * 10000) / 2;
-      final dLat = half / 110540;
-      final dLng = half / (111320 * math.cos(p.latitude * math.pi / 180));
+      final here = LatLng(p.latitude, p.longitude);
+      final away = !inNiayes(here);
+      if (away) {
+        showToast(
+            'Vous n’êtes pas dans les Niayes : parcelle placée près de Mboro.',
+            icon: Symbols.wrong_location_rounded);
+      }
+      final corners = niayesParcel(away ? niayesCenter : here, ha);
       while (_rows.length > 4) {
         _rows.removeLast().dispose();
       }
       while (_rows.length < 4) {
         _rows.add(_PointRow());
       }
-      // Dans l'ordre du tour : les côtés ne se croisent pas.
-      for (final (i, corner)
-          in const [(1, -1), (1, 1), (-1, 1), (-1, -1)].indexed) {
-        _rows[i].lat.text = (p.latitude + corner.$1 * dLat).toStringAsFixed(6);
-        _rows[i].lng.text = (p.longitude + corner.$2 * dLng).toStringAsFixed(6);
+      for (final (i, corner) in corners.indexed) {
+        _rows[i].lat.text = corner.latitude.toStringAsFixed(6);
+        _rows[i].lng.text = corner.longitude.toStringAsFixed(6);
       }
       _estimated = true;
     });
@@ -1654,7 +1658,7 @@ class _PointsSheetState extends State<_PointsSheet> {
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text('Générer les points',
               style: jakarta(13, weight: FontWeight.w800)),
-          Text('Autour de votre position, à partir de la surface. Estimation.',
+          Text('Forme courante des Niayes, à partir de la surface. Estimation.',
               style: jakarta(11.5, color: AppColors.muted)),
           const SizedBox(height: 8),
           Row(children: [

@@ -1,5 +1,3 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:get/get.dart';
@@ -8,6 +6,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../core/app_colors.dart';
 import '../core/app_text.dart';
+import '../core/niayes.dart';
 import '../data/mock_data.dart';
 import '../routes/app_routes.dart';
 import '../services/api_client.dart';
@@ -49,20 +48,13 @@ class MapParcel {
   final String status;
   final List<String> photos;
 
-  /// Sans contour relevé, la carte dessine un carré de cette surface.
+  /// Sans contour relevé, la carte dessine une parcelle type de cette surface.
   final double areaHa;
 
-  /// Forme dessinée : le contour relevé, sinon un carré de même surface autour du point.
-  List<LatLng> get shape {
-    if (contour.isNotEmpty || areaHa <= 0) return contour;
-    final half = sqrt(areaHa * 10000) / 2;
-    final dLat = half / 110540;
-    final dLng = half / (111320 * cos(center.latitude * pi / 180));
-    return [
-      for (final (north, east) in const [(1, -1), (1, 1), (-1, 1), (-1, -1)])
-        LatLng(center.latitude + north * dLat, center.longitude + east * dLng)
-    ];
-  }
+  /// Forme dessinée : le contour relevé, sinon une parcelle type des Niayes de même surface.
+  List<LatLng> get shape => contour.isNotEmpty || areaHa <= 0
+      ? contour
+      : niayesParcel(center, areaHa);
 
   /// `null` si la parcelle n'a ni point ni contour.
   static MapParcel? fromApi(Map<String, dynamic> row) {
