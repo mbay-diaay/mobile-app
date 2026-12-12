@@ -22,6 +22,7 @@ class Producer {
     this.status,
     this.scoop,
     this.updatedAt,
+    this.missing = const [],
   });
 
   final String initials;
@@ -55,6 +56,9 @@ class Producer {
   final String? scoop;
   final DateTime? updatedAt;
 
+  /// Informations du dossier non renseignées (« CNI », « téléphone »…).
+  final List<String> missing;
+
   Producer copyWith({
     String? initials,
     String? name,
@@ -71,6 +75,7 @@ class Producer {
     String? status,
     String? scoop,
     DateTime? updatedAt,
+    List<String>? missing,
   }) =>
       Producer(
         initials: initials ?? this.initials,
@@ -90,6 +95,7 @@ class Producer {
         status: status ?? this.status,
         scoop: scoop ?? this.scoop,
         updatedAt: updatedAt ?? this.updatedAt,
+        missing: missing ?? this.missing,
       );
 
   /// Date d'enregistrement de la fiche.
@@ -114,6 +120,9 @@ class TodoItem {
 
   /// Parcelle sans culture : la tâche ouvre directement ses cultures.
   final Plot? plot;
+
+  /// Clé de regroupement : la personne, ou la tâche seule (démo sans fiche).
+  String get groupKey => producer?.code ?? '$title·$subtitle';
 }
 
 class SyncIssue {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:convert';
 
 import 'package:drift/drift.dart' as drift;
@@ -98,6 +99,9 @@ class SessionService extends GetxService {
   /// Relit l'activation enregistrée ; le PIN est dans le trousseau, jamais en clair.
   Future<SessionService> init() async {
     _prefs = await SharedPreferences.getInstance();
+    // Dernier nombre de personnes à compléter : affiché tout de suite au lancement.
+    _savedTodoCount = _prefs.getInt(_kTodoCount) ?? 0;
+    todoCount.value = _savedTodoCount;
     activated.value = _prefs.getBool(_kActivated) ?? false;
     appRole.value = _parseAppRole(_prefs.getString(_kAppRole));
     await restoreProfile();
@@ -275,6 +279,7 @@ class SessionService extends GetxService {
     cropPlans.clear();
     commerceLedger.clear();
     todoCount.value = 0;
+    _saveTodoCount(0);
     await clearPinLock();
     if (Get.isRegistered<TenantService>()) {
       await Get.find<TenantService>().clear();
@@ -468,79 +473,104 @@ class SessionService extends GetxService {
   /// Recalcule « À compléter » hors seed : fiches nouvelles + parcelles sans cultures.
   void refreshTodoCount() {
     if (usingDemoCatalog.value) return;
-    var n = 0;
-    for (final p in activeProducers) {
-      if (p.isNew) n++;
-      if (_plotsUnknown(p)) continue;
-      final pls = plotsOf(p);
-      if (pls.isEmpty) {
-        n++;
-      } else {
-        for (final pl in pls) {
-          final plan = cropPlans[pl.code];
-          if (plan == null || plan.values.every((l) => l.isEmpty)) n++;
-        }
-      }
+    // Le badge compte les personnes à compléter, pas les tâches.
+    final count = {for (final todo in buildTodos()) todo.groupKey}.length;
+    // Tant que tout n'est pas lu, on ne fait pas redescendre le chiffre connu.
+    if (producers.isEmpty || activeProducers.any(_plotsUnknown)) {
+      todoCount.value = math.max(count, _savedTodoCount);
+      return;
     }
-    todoCount.value = n;
+    todoCount.value = count;
+    _saveTodoCount(count);
+  }
+
+  static const _kTodoCount = 'todo_count';
+  int _savedTodoCount = 0;
+
+  void _saveTodoCount(int count) {
+    _savedTodoCount = count;
+    unawaited(SharedPreferences.getInstance()
+        .then((prefs) => prefs.setInt(_kTodoCount, count)));
   }
 
   /// Parcelles pas encore lues sur le serveur : on ne sait pas ce qui manque.
   bool _plotsUnknown(Producer p) =>
       p.remoteId != null && !plots.containsKey(p.code);
 
-  bool _loadingMissingPlots = false;
-
-  /// Lit les parcelles des fiches pas encore ouvertes (4 à la fois), pour que
-  /// « À compléter » ne demande que ce qui manque vraiment.
+  /// Lit les parcelles de toute la coopérative par pages de 100 (quelques requêtes,
+  /// au lieu d'une par producteur), pour que « À compléter » soit juste dès le lancement.
   Future<void> loadMissingPlots() async {
-    if (_loadingMissingPlots) return;
+    if (_loadingMissingPlots || !producers.any(_plotsUnknown)) return;
     _loadingMissingPlots = true;
-    final missing = [
-      for (final p in activeProducers)
-        if (_plotsUnknown(p)) p
-    ];
+    final tenant = _activeTenantId;
     try {
-      for (var i = 0; i < missing.length; i += 4) {
-        await Future.wait([
-          for (final p in missing.skip(i).take(4))
-            loadPlots(p).catchError((Object e) {
-              debugPrint('[ERROR][SessionService.loadMissingPlots] $e');
-            }),
-        ]);
+      final api = Get.find<ApiClient>();
+      final byProducer = <String, List<Map<String, dynamic>>>{};
+      var complete = false;
+      for (var page = 1; page <= 20 && !complete; page++) {
+        final data =
+            await api.get('/plots', query: {'limit': 100, 'page': page})
+                as Map<String, dynamic>;
+        for (final item in data['items'] as List? ?? const []) {
+          final row = item as Map<String, dynamic>;
+          (byProducer['${row['producerId']}'] ??= []).add(row);
+        }
+        complete = page >= ((data['pages'] as num?)?.toInt() ?? 1);
       }
+      if (tenant != _activeTenantId) return;
+      final loaded = <String, List<Plot>>{};
+      for (final p in activeProducers.where(_plotsUnknown)) {
+        final rows = byProducer[p.remoteId];
+        if (rows == null && !complete) continue;
+        loaded[p.code] = [
+          for (final row in rows ?? const <Map<String, dynamic>>[])
+            _withHydratedCrops(row)
+        ];
+      }
+      plots.addAll(loaded);
+      refreshTodoCount();
+    } on ApiException catch (e) {
+      debugPrint('[ERROR][SessionService.loadMissingPlots] $e');
     } finally {
       _loadingMissingPlots = false;
     }
   }
 
-  /// Todos dérivés de la session (hors seed MockData) : une personne, une action par ligne.
-  /// Les fiches d'abord, puis les cultures manquantes, puis les parcelles à relever.
+  Plot _withHydratedCrops(Map<String, dynamic> row) {
+    final plot = _plotFromApi(row);
+    _hydrateCropsFromPlot(row, plot.code);
+    return _withCrops(plot);
+  }
+
+  bool _loadingMissingPlots = false;
+
+  /// Todos dérivés de la session (hors seed MockData) : une tâche par chose à faire,
+  /// regroupées par personne à l'écran « À compléter ».
   List<TodoItem> buildTodos() {
     if (usingDemoCatalog.value) return MockData.todos;
-    final records = <TodoItem>[];
-    final crops = <TodoItem>[];
-    final surveys = <TodoItem>[];
+    final out = <TodoItem>[];
     for (final p in activeProducers) {
-      if (p.isNew) {
-        records.add(TodoItem(
-          Symbols.person_rounded,
+      if (p.isNew || p.missing.isNotEmpty) {
+        out.add(TodoItem(
+          Symbols.folder_shared_rounded,
           AppColors.amberSoft,
           AppColors.amberInk,
-          p.name,
-          'Compléter la fiche',
+          'Remplir le dossier',
+          p.missing.isEmpty
+              ? 'Fiche à compléter'
+              : 'Manque : ${p.missing.join(', ')}',
           producer: p,
         ));
       }
       if (_plotsUnknown(p)) continue;
       final pls = plotsOf(p);
       if (pls.isEmpty) {
-        surveys.add(TodoItem(
+        out.add(TodoItem(
           Symbols.pentagon_rounded,
           AppColors.blueSoft,
           AppColors.blueInk,
-          p.name,
           'Relever une parcelle',
+          'Aucune parcelle pour le moment',
           isPlot: true,
           producer: p,
         ));
@@ -548,12 +578,12 @@ class SessionService extends GetxService {
       for (final pl in pls) {
         final plan = cropPlans[pl.code];
         if (plan == null || plan.values.every((l) => l.isEmpty)) {
-          crops.add(TodoItem(
+          out.add(TodoItem(
             Symbols.eco_rounded,
             AppColors.sage,
             AppColors.forest,
-            p.name,
-            'Ajouter les cultures · ${pl.code}',
+            'Ajouter les cultures',
+            'Parcelle ${pl.code} · ${pl.area}',
             isPlot: true,
             producer: p,
             plot: pl,
@@ -561,7 +591,7 @@ class SessionService extends GetxService {
         }
       }
     }
-    return [...records, ...crops, ...surveys];
+    return out;
   }
 
   int _nextProducer = 20;
@@ -714,6 +744,7 @@ class SessionService extends GetxService {
     toFix.clear();
     pending.assignAll(_pendingByTenant[tenant.id] ?? const []);
     todoCount.value = 0;
+    _saveTodoCount(0);
     final me = profile.value;
     if (me != null) {
       await saveProfile(AuthUser(
@@ -1062,9 +1093,11 @@ class SessionService extends GetxService {
     required String sex,
     int? age,
     String? phone,
+    List<String>? missing,
     bool push = true,
   }) {
     final updated = old.copyWith(
+      missing: missing,
       initials: '${first[0]}${last.isEmpty ? '' : last[0]}'.toUpperCase(),
       name: last.isEmpty ? first : '$first $last',
       village: village,

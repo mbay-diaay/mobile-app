@@ -37,14 +37,27 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
   bool _loading = true;
   String? _filter;
 
+  /// Producteurs dont le dossier n'est pas rempli (null : pas encore compté).
+  int? _records;
+
   @override
   void initState() {
     super.initState();
     _load();
   }
 
+  Future<void> _countRecords() async {
+    try {
+      final count = await Get.find<ProducerRepository>().incompleteCount();
+      if (mounted) setState(() => _records = count);
+    } on ApiException catch (e) {
+      debugPrint('[ERROR][TechDossiers.countRecords] $e');
+    }
+  }
+
   Future<void> _load() async {
     setState(() => _error = null);
+    unawaited(_countRecords());
     try {
       _items = await _tech.dossiers(limit: 100);
     } on ApiException catch (e) {
@@ -73,7 +86,9 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
       sub: 'Les dossiers des producteurs et leur état de validation.',
       onRefresh: _load,
       stats: [
-        _HeadStat(_loading ? null : _count(_editable), 'à compléter',
+        _HeadStat(
+            _loading || _records == null ? null : _records! + _count(_editable),
+            'à compléter',
             accent: true),
         _HeadStat(
             _loading ? null : _count((s) => s == 'soumis' || s == 'en examen'),

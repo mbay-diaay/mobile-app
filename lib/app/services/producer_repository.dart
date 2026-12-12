@@ -7,6 +7,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/mock_data.dart';
 import 'api_client.dart';
 
+/// Ce qui manque à une fiche, d'après la liste des producteurs (CNI et téléphone masqués).
+List<String> missingRecordFields(Map<String, dynamic> row) {
+  bool empty(String key) => (row[key] ?? '').toString().trim().isEmpty;
+  return [
+    if (empty('cniMasked')) 'CNI',
+    if (empty('phoneMasked')) 'téléphone',
+    if (empty('village')) 'village',
+    if (row['age'] == null && empty('birthDate')) 'âge',
+  ];
+}
+
 /// Annuaire des producteurs : `GET /producers`.
 ///
 /// **Contrat actuel**
@@ -28,6 +39,26 @@ class ProducerRepository extends GetxService {
 
   /// Nombre total de fiches annoncé par l'API (null s'il n'est pas fourni).
   final total = RxnInt();
+
+  /// Nombre de fiches à remplir, compté par le serveur.
+  Future<int> incompleteCount() async {
+    try {
+      final data = await Get.find<ApiClient>().get('/producers', query: {
+        'page': '1',
+        'limit': '1',
+        'incomplete': 'true',
+        'hideMerged': 'true',
+      }) as Map<String, dynamic>;
+      return (data['total'] as num?)?.toInt() ?? 0;
+    } on ApiException catch (e) {
+      if (e.status != 400) rethrow;
+      // Serveur sans ce filtre : compté ici sur la première page seulement.
+      final first = await fetchPage();
+      return first.rawItems
+          .where((row) => missingRecordFields(row).isNotEmpty)
+          .length;
+    }
+  }
 
   /// Recherche (nom, village, téléphone ou code) via `GET /producers?q=`.
   Future<List<Producer>> search(String q) async =>
@@ -194,6 +225,7 @@ class ProducerRepository extends GetxService {
       scoop: scoopName.isEmpty ? null : scoopName,
       updatedAt: DateTime.tryParse((j['updatedAt'] ?? '').toString()),
       isNew: false,
+      missing: missingRecordFields(j),
     );
   }
 

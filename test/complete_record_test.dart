@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mbay_diaay/app/modules/tech/complete_record_sheet.dart';
+import 'package:mbay_diaay/app/services/producer_repository.dart';
 
 void main() {
   test('Une fiche non remplie dit ce qui manque', () {

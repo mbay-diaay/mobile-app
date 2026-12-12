@@ -18,13 +18,28 @@ class TodoController extends GetxController {
   final session = Get.find<SessionService>();
   final filter = 0.obs;
 
-  List<TodoItem> get items {
-    final all = session.todos;
+  /// Tâches groupées par personne, selon le filtre choisi.
+  List<List<TodoItem>> get items {
+    final groups = _grouped(session.todos);
     return switch (filter.value) {
-      1 => all.where((t) => !t.isPlot).toList(),
-      2 => all.where((t) => t.isPlot).toList(),
-      _ => all,
+      1 => [
+          for (final g in groups)
+            if (g.any((t) => !t.isPlot)) g
+        ],
+      2 => [
+          for (final g in groups)
+            if (g.any((t) => t.isPlot)) g
+        ],
+      _ => groups,
     };
+  }
+
+  static List<List<TodoItem>> _grouped(List<TodoItem> todos) {
+    final groups = <String, List<TodoItem>>{};
+    for (final todo in todos) {
+      (groups[todo.groupKey] ??= []).add(todo);
+    }
+    return groups.values.toList();
   }
 
   @override
@@ -33,20 +48,129 @@ class TodoController extends GetxController {
     if (!session.isDemoSeed) session.loadMissingPlots();
   }
 
-  /// Ouvre directement l'écran de l'action demandée.
-  void open(TodoItem t) {
-    final p = t.producer;
-    if (p == null) return;
-    final plot = t.plot;
+  /// Fait choisir la tâche à la personne, puis ouvre son écran.
+  Future<void> open(List<TodoItem> tasks) async {
+    if (tasks.first.producer == null) return;
+    final picked = await Get.bottomSheet<TodoItem>(
+      _TaskSheet(tasks: tasks),
+      isScrollControlled: true,
+      barrierColor: const Color(0x8C0A140F),
+      enterBottomSheetDuration: const Duration(milliseconds: 380),
+    );
+    if (picked == null) return;
+    final p = picked.producer!;
+    final plot = picked.plot;
     if (plot != null) {
-      Get.toNamed(Routes.crops,
+      await Get.toNamed(Routes.crops,
           arguments: {'code': plot.code, 'owner': p, 'area': plot.areaHa});
-    } else if (t.isPlot && session.can('plot.survey')) {
-      Get.toNamed(Routes.survey, arguments: p);
+    } else if (picked.isPlot && session.can('plot.survey')) {
+      await Get.toNamed(Routes.survey, arguments: p);
+    } else if (!picked.isPlot && session.can('producer.edit')) {
+      await Get.toNamed(Routes.newProducer, arguments: p);
     } else {
-      Get.toNamed(Routes.producer, arguments: p);
+      await Get.toNamed(Routes.producer, arguments: p);
     }
   }
+}
+
+/// Les tâches d'une personne : on en choisit une.
+class _TaskSheet extends StatelessWidget {
+  const _TaskSheet({required this.tasks});
+  final List<TodoItem> tasks;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        constraints:
+            BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .8),
+        decoration: const BoxDecoration(
+            color: AppColors.cream,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+        padding: EdgeInsets.fromLTRB(
+            16, 20, 16, 12 + MediaQuery.paddingOf(context).bottom),
+        child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: [
+                Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(tasks.first.producer!.name, style: display(20)),
+                        Text('Que voulez-vous compléter ?',
+                            style: jakarta(13, color: AppColors.muted)),
+                      ]),
+                ),
+                SquareIconButton(icon: Symbols.close_rounded, onTap: Get.back),
+              ]),
+              const SizedBox(height: 14),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  padding: EdgeInsets.zero,
+                  children: [
+                    for (final (index, task) in tasks.indexed)
+                      FadeSlideIn(
+                        delay: Motion.stagger(index, step: 60),
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Pressable(
+                            scale: .97,
+                            onTap: () => Get.back(result: task),
+                            child: Container(
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(22)),
+                              child: Row(children: [
+                                IconTile(task.icon,
+                                    size: 48,
+                                    radius: 16,
+                                    bg: task.bg,
+                                    fg: task.ink,
+                                    iconSize: 24),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(task.title,
+                                            style: jakarta(15,
+                                                weight: FontWeight.w800)),
+                                        Text(task.subtitle,
+                                            style: jakarta(12.5,
+                                                color: AppColors.muted)),
+                                      ]),
+                                ),
+                                const SizedBox(width: 8),
+                                const _GoChevron(),
+                              ]),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ]),
+      );
+}
+
+/// Chevron bien visible : carré vert, flèche citron.
+class _GoChevron extends StatelessWidget {
+  const _GoChevron();
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 36,
+        height: 36,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+            color: AppColors.forest, borderRadius: BorderRadius.circular(12)),
+        child: const Sym(Symbols.chevron_right_rounded,
+            size: 24, color: AppColors.lime),
+      );
 }
 
 class TodoTab extends GetView<TodoController> {
@@ -56,10 +180,14 @@ class TodoTab extends GetView<TodoController> {
   Widget build(BuildContext context) {
     final s = Get.find<SessionService>();
     List<String> tabLabels() {
-      final todos = s.todos;
-      final all = todos.length;
-      final plots = todos.where((t) => t.isPlot).length;
-      return ['Tout · $all', 'Fiches · ${all - plots}', 'Parcelles · $plots'];
+      final groups = TodoController._grouped(s.todos);
+      final records = groups.where((g) => g.any((t) => !t.isPlot)).length;
+      final plots = groups.where((g) => g.any((t) => t.isPlot)).length;
+      return [
+        'Tout · ${groups.length}',
+        'Dossiers · $records',
+        'Parcelles · $plots'
+      ];
     }
 
     return Column(children: [
@@ -77,14 +205,13 @@ class TodoTab extends GetView<TodoController> {
                     onTap: () => Get.toNamed(Routes.sync))),
           ]),
           const SizedBox(height: 8),
-          Text('Fiches et parcelles de votre SCOOP à reprendre.',
+          Text('Touchez un producteur pour choisir quoi compléter.',
               style: jakarta(12, color: AppColors.white(.7))),
           const SizedBox(height: 12),
           Obx(() {
             final labels = tabLabels();
-            return Row(children: [
-              for (var i = 0; i < labels.length; i++) ...[
-                if (i > 0) const SizedBox(width: 6),
+            return Wrap(spacing: 6, runSpacing: 6, children: [
+              for (var i = 0; i < labels.length; i++)
                 Chip2(
                   label: labels[i],
                   bg: controller.filter.value == i
@@ -97,7 +224,6 @@ class TodoTab extends GetView<TodoController> {
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   onTap: () => controller.filter.value = i,
                 ),
-              ],
             ]);
           }),
         ]),
@@ -130,56 +256,50 @@ class TodoTab extends GetView<TodoController> {
             itemCount: list.length,
             separatorBuilder: (_, __) => const SizedBox(height: 10),
             itemBuilder: (_, i) {
-              final t = list[i];
+              final tasks = list[i];
+              final name = tasks.first.producer?.name ?? tasks.first.title;
               return FadeSlideIn(
-                delay: Motion.stagger(i, step: 55, base: 100),
+                delay: Motion.stagger(i.clamp(0, 8), step: 55, base: 100),
                 offset: const Offset(0, 30),
-                scale: .9,
                 child: Pressable(
                   scale: .97,
-                  onTap: () => controller.open(t),
+                  onTap: () => controller.open(tasks),
                   child: Container(
-                    padding: const EdgeInsets.fromLTRB(14, 16, 10, 16),
+                    padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
                     decoration: BoxDecoration(
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(24)),
                     child: Row(children: [
-                      IconTile(t.icon,
-                          size: 48,
-                          radius: 16,
-                          bg: t.bg,
-                          fg: t.ink,
-                          iconSize: 24),
-                      const SizedBox(width: 14),
                       Expanded(
                         child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(t.title,
-                                  style: jakarta(15,
-                                      weight: FontWeight.w800,
-                                      height: 1.25,
-                                      tracking: -.01)),
-                              const SizedBox(height: 4),
-                              Row(children: [
-                                Sym(
-                                    t.isPlot
-                                        ? Symbols.pentagon_rounded
-                                        : Symbols.person_rounded,
-                                    size: 14,
-                                    color: AppColors.muted),
-                                const SizedBox(width: 4),
-                                Expanded(
-                                    child: Text(t.subtitle,
-                                        style: jakarta(12.5,
-                                            color: AppColors.muted),
-                                        overflow: TextOverflow.ellipsis)),
+                              Text(name,
+                                  style: jakarta(16,
+                                      weight: FontWeight.w800, tracking: -.01)),
+                              const SizedBox(height: 8),
+                              Wrap(spacing: 6, runSpacing: 6, children: [
+                                for (final task in tasks)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 4),
+                                    decoration: BoxDecoration(
+                                        color: task.bg,
+                                        borderRadius:
+                                            BorderRadius.circular(99)),
+                                    child: Text(
+                                        tasks.first.producer == null
+                                            ? task.subtitle
+                                            : task.title,
+                                        style: jakarta(11.5,
+                                            weight: FontWeight.w800,
+                                            color: task.ink)),
+                                  ),
                               ]),
                             ]),
                       ),
-                      const SizedBox(width: 6),
-                      const Sym(Symbols.chevron_right_rounded,
-                          size: 24, color: AppColors.faint),
+                      const SizedBox(width: 8),
+                      const _GoChevron(),
                     ]),
                   ),
                 ),

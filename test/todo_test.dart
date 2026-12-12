@@ -18,4 +18,18 @@ void main() {
 
     expect(session.todos.where((todo) => todo.isPlot), isEmpty);
   });
+
+  test('Une fiche non remplie apparaît dans les tâches', () {
+    final session = Get.find<SessionService>();
+    final sample = MockData.producers.first;
+    session.producers.assignAll([
+      sample.copyWith(remoteId: 'serveur-2', missing: ['CNI'])
+    ]);
+    session.plots.clear();
+    session.refreshTodoCount();
+
+    expect(session.todos.map((todo) => todo.title), ['Remplir le dossier']);
+    expect(session.todos.first.subtitle, 'Manque : CNI');
+    expect(session.todoCount.value, 1);
+  });
 }

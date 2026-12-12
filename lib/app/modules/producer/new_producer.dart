@@ -17,6 +17,7 @@ import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
 import '../../services/network_service.dart';
 import '../../services/outbox_service.dart';
+import '../../services/producer_repository.dart';
 import '../../services/producers_service.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
@@ -366,6 +367,12 @@ class NewProducerController extends GetxController {
       sex: switch (sex.value) { 0 => 'Femme', 1 => 'Homme', _ => e.sex },
       age: ageValue,
       phone: phone.text,
+      missing: missingRecordFields({
+        'cniMasked': cni.text,
+        'phoneMasked': phone.text,
+        'village': village.value,
+        'age': ageValue,
+      }),
       push: id == null,
     );
     saving.value = false;

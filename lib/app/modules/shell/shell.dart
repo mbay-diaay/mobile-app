@@ -32,7 +32,8 @@ class ShellController extends GetxController {
     // Seed local : aucun appel API (sinon 401 → Reconnexion).
     if (session.isDemoSeed) return;
     // Actualise l'annuaire depuis l'API ; hors ligne, le cache local reste affiché.
-    session.refreshProducers();
+    // Parcelles lues dès le lancement : le nombre de tâches est juste dès l'accueil.
+    session.refreshProducers().then((_) => session.loadMissingPlots());
     // Profil et permissions : silencieux si le réseau manque.
     session.loadProfile();
   }

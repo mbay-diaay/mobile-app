@@ -12,17 +12,6 @@ import '../../services/api_client.dart';
 import '../../services/producer_repository.dart';
 import '../../widgets/buttons.dart';
 
-/// Ce qui manque à une fiche, d'après la liste des producteurs (CNI et téléphone masqués).
-List<String> missingRecordFields(Map<String, dynamic> row) {
-  bool empty(String key) => (row[key] ?? '').toString().trim().isEmpty;
-  return [
-    if (empty('cniMasked')) 'CNI',
-    if (empty('phoneMasked')) 'téléphone',
-    if (empty('village')) 'village',
-    if (row['age'] == null && empty('birthDate')) 'âge',
-  ];
-}
-
 /// Choisit un producteur déjà enregistré dont la fiche n'est pas remplie, ouvre le
 /// formulaire de sa fiche, puis la fiche elle-même pour ajouter les photos de la CNI.
 /// Aucun second producteur n'est créé.
