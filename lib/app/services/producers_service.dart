@@ -17,7 +17,7 @@ class ProducersService extends GetxService {
     return online && _client.accessToken != null;
   }
 
-  /// Crée un **brouillon de dossier** puis le soumet.
+  /// Crée un **brouillon de dossier** ; [submit] l'envoie une fois les pièces jointes.
   /// Pas de `POST /producers` (absent prod ; stratégie dossiers seule).
   ///
   /// Retourne `{ id: dossierId, dossierId, status }` — la fiche producteur
@@ -31,6 +31,7 @@ class ProducersService extends GetxService {
     String? org,
     String? sex,
     int? age,
+    String? birthDate,
     String status = 'recensé',
   }) async {
     if (!canReachServer) {
@@ -56,6 +57,7 @@ class ProducersService extends GetxService {
       'village': village ?? '',
       'orgId': org ?? '',
       'createMember': status == 'membre',
+      if (birthDate != null) 'birthDate': birthDate,
     };
     final created = await _client.post('/dossiers', body: {
       'scoopId': scoopId,
@@ -69,18 +71,17 @@ class ProducersService extends GetxService {
       throw const ApiException(
           'BAD_REQUEST', 'Le serveur n’a pas renvoyé l’id du dossier.');
     }
-    try {
-      await _client.post('/dossiers/$dossierId/submit', body: {});
-    } on ApiException {
-      // Brouillon créé : la soumission pourra être relancée depuis l’écran Dossiers.
-    }
     return {
       'id': dossierId,
       'dossierId': dossierId,
       'code': map['code'],
-      'status': map['status'] ?? 'soumis',
+      'status': map['status'] ?? 'brouillon',
     };
   }
+
+  /// Envoie le dossier à la coopérative (champs complets et une pièce au moins).
+  Future<void> submit(String dossierId) =>
+      _client.post('/dossiers/$dossierId/submit', body: {});
 
   Future<String?> _scoopId() async {
     final active = _client.tenantId;

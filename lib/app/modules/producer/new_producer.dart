@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -5,10 +6,12 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
+import '../../core/phone_sn.dart';
 import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
@@ -22,6 +25,7 @@ import '../../widgets/confirm_sheet.dart';
 import '../../widgets/layout.dart';
 import '../../widgets/retry.dart';
 import '../../widgets/senegal_flag.dart';
+import '../producer_space/money_forms.dart' show FormChoice, SlashDateFormatter;
 
 /// 11 · Nouveau producteur, et 12 · suggestion de doublon (panneau qui monte).
 ///
@@ -42,8 +46,17 @@ class NewProducerController extends GetxController {
   final cni = TextEditingController();
 
   final sex = (-1).obs; // 0 Femme, 1 Homme
-  final village = MockData.villages.first.obs;
-  final org = MockData.orgs.first.obs;
+  final birth = TextEditingController();
+  final village = ''.obs;
+
+  /// Nom du GIE affiché ; son identifiant est celui envoyé au serveur.
+  final org = ''.obs;
+
+  /// GIE de la coopérative active (`GET /organisations`).
+  final orgs = <Map<String, String>>[].obs;
+
+  /// Change à chaque frappe : les champs texte ne sont pas observables.
+  final _typed = 0.obs;
 
   /// Photos de la CNI (chemins locaux), toutes deux obligatoires.
   final cniFront = RxnString();
@@ -74,10 +87,101 @@ class NewProducerController extends GetxController {
       }
       ever(village, (_) => _recompute());
     }
+    for (final c in [first, last, age, birth, phone, cni]) {
+      c.addListener(() => _typed.value++);
+    }
     for (final c in [first, last]) {
       c.addListener(() => _formOk.value =
           first.text.trim().isNotEmpty && last.text.trim().isNotEmpty);
     }
+    birth.addListener(() {
+      final born = birthDate;
+      if (born != null) age.text = '${_ageOf(born)}';
+    });
+    if (!isEdit) _loadOrgs();
+  }
+
+  /// Liste gardée par coopérative pour saisir hors connexion.
+  Future<void> _loadOrgs() async {
+    final client = Get.find<ApiClient>();
+    final prefs = await SharedPreferences.getInstance();
+    final key = 'organisations_cache_${client.tenantId ?? ''}';
+    List<dynamic> items = const [];
+    try {
+      final data =
+          await client.get('/organisations', query: {'page': 1, 'limit': 100})
+              as Map<String, dynamic>;
+      items = data['items'] as List? ?? const [];
+      await prefs.setString(key, jsonEncode(items));
+    } on ApiException catch (e) {
+      debugPrint('[ERROR][NewProducer.organisations] $e');
+      items = jsonDecode(prefs.getString(key) ?? '[]') as List;
+    }
+    orgs.assignAll([
+      for (final o in items.whereType<Map>())
+        {
+          'id': '${o['id'] ?? ''}',
+          'name': '${o['name'] ?? ''}',
+          'village': '${o['village'] ?? ''}',
+        }
+    ]);
+  }
+
+  String get orgId =>
+      orgs.firstWhereOrNull((o) => o['name'] == org.value)?['id'] ?? '';
+
+  /// Choisir le GIE propose son village s'il n'est pas encore saisi.
+  void pickOrg(String name) {
+    org.value = name;
+    final proposed =
+        orgs.firstWhereOrNull((o) => o['name'] == name)?['village'] ?? '';
+    if (village.value.isEmpty) village.value = proposed;
+  }
+
+  List<String> villageOptions(List<String> added) => {
+        for (final o in orgs)
+          if (o['village']!.isNotEmpty) o['village']!,
+        ...added,
+      }.toList()
+        ..sort();
+
+  /// Date de naissance facultative, saisie JJ/MM/AAAA.
+  DateTime? get birthDate {
+    final m = RegExp(r'^(\d{2})/(\d{2})/(\d{4})$').firstMatch(birth.text);
+    if (m == null) return null;
+    final day = int.parse(m[1]!);
+    final month = int.parse(m[2]!);
+    final date = DateTime(int.parse(m[3]!), month, day);
+    return date.day == day && date.month == month ? date : null;
+  }
+
+  String? get birthDateIso => birthDate?.toIso8601String().substring(0, 10);
+
+  static int _ageOf(DateTime born) {
+    final today = DateTime.now();
+    final before = today.month < born.month ||
+        (today.month == born.month && today.day < born.day);
+    return today.year - born.year - (before ? 1 : 0);
+  }
+
+  int? get ageValue => int.tryParse(age.text.trim());
+
+  /// Ce que le serveur exige pour soumettre un dossier, et qui manque encore.
+  List<String> get missing {
+    _typed.value;
+    final years = ageValue;
+    return [
+      if (first.text.trim().isEmpty) 'prénom',
+      if (last.text.trim().isEmpty) 'nom',
+      if (sex.value < 0) 'sexe',
+      if (years == null || years < 15 || years > 100) 'âge (15 à 100)',
+      if (birth.text.isNotEmpty && birthDate == null) 'date de naissance',
+      if (!PhoneSn.isValid(phone.text)) 'téléphone',
+      if (org.value.isEmpty) 'GIE',
+      if (village.value.isEmpty) 'village',
+      if (!RegExp(r'^[12]\d{12}$').hasMatch(cni.text.trim())) 'CNI',
+      if (!hasCni) 'photos de la CNI',
+    ];
   }
 
   String _snapshot() => [
@@ -106,7 +210,7 @@ class NewProducerController extends GetxController {
   }
 
   bool get hasCni => cniFront.value != null && cniBack.value != null;
-  bool get canSave => _formOk.value && (isEdit ? dirty.value : hasCni);
+  bool get canSave => isEdit ? _formOk.value && dirty.value : missing.isEmpty;
 
   /// Propose « Prendre une photo » ou « Choisir dans la galerie » pour une face de la CNI.
   /// Sans caméra (simulateur), on se rabat sur la galerie.
@@ -218,14 +322,30 @@ class NewProducerController extends GetxController {
     // Hors ligne → outbox dossier ; erreurs métier → dialogue réessayer.
     final producersApi = Get.find<ProducersService>();
     var photoFailed = false;
+    final sexApi = sex.value == 0 ? 'F' : 'H';
     final createPayload = <String, dynamic>{
       'firstName': firstName,
       'lastName': lastName,
+      'sex': sexApi,
+      'age': ageValue,
+      if (birthDateIso != null) 'birthDate': birthDateIso,
       'village': village.value,
       'phone': phone.text,
-      'org': org.value,
-      if (cni.text.trim().isNotEmpty) 'cni': cni.text.trim(),
+      'org': orgId,
+      'cni': cni.text.trim(),
     };
+    Future<Map<String, dynamic>?> createDraft() => producersApi.create(
+          firstName: firstName,
+          lastName: lastName,
+          sex: sexApi,
+          age: ageValue,
+          birthDate: birthDateIso,
+          village: village.value,
+          phone: phone.text,
+          cni: cni.text.trim(),
+          org: orgId,
+        );
+    String? submitProblem;
     // Persiste les CNI hors cache temporaire (sinon perdues hors ligne).
     String? frontPath;
     String? backPath;
@@ -253,27 +373,13 @@ class NewProducerController extends GetxController {
     if (producersApi.canReachServer) {
       Map<String, dynamic>? remote;
       try {
-        remote = await producersApi.create(
-          firstName: firstName,
-          lastName: lastName,
-          village: village.value,
-          phone: phone.text,
-          cni: cni.text.trim().isEmpty ? null : cni.text.trim(),
-          org: org.value,
-        );
+        remote = await createDraft();
       } on ApiException catch (e) {
         if (e.isNetwork || e.code == 'NETWORK') {
           await enqueueLocal();
         } else {
           final created = await runWithRetry(() async {
-            remote = await producersApi.create(
-              firstName: firstName,
-              lastName: lastName,
-              village: village.value,
-              phone: phone.text,
-              cni: cni.text.trim().isEmpty ? null : cni.text.trim(),
-              org: org.value,
-            );
+            remote = await createDraft();
           }, title: 'Dossier non enregistré');
           if (!created) {
             saving.value = false;
@@ -304,6 +410,14 @@ class NewProducerController extends GetxController {
             }
           }
         }
+        // Le serveur exige au moins une pièce : on soumet après les photos.
+        if (serverId != null) {
+          try {
+            await producersApi.submit(serverId);
+          } on ApiException catch (e) {
+            submitProblem = e.userMessage;
+          }
+        }
       }
     } else {
       await enqueueLocal();
@@ -314,8 +428,8 @@ class NewProducerController extends GetxController {
       last: lastName,
       village: village.value,
       org: org.value,
-      sex: '—',
-      age: null,
+      sex: sex.value == 0 ? 'Femme' : 'Homme',
+      age: ageValue,
       phone: phone.text,
       cniPhotos: hasCni,
       code: serverCode,
@@ -326,9 +440,13 @@ class NewProducerController extends GetxController {
     );
     saving.value = false;
     Get.offNamed(Routes.success, arguments: {
-      'title': synced ? 'Dossier soumis' : 'Fiche enregistrée',
+      'title': !synced
+          ? 'Fiche enregistrée'
+          : submitProblem == null
+              ? 'Dossier soumis'
+              : 'Dossier en brouillon',
       'sub': synced
-          ? '${p.name} · ${p.code}.\nDossier envoyé à la coopérative pour validation.${photoFailed ? '\nUne pièce CNI n\'a pas été jointe.' : ''}'
+          ? '${p.name} · ${p.code}.\n${submitProblem == null ? 'Dossier envoyé à la coopérative pour validation.' : 'Pas encore envoyé : $submitProblem Terminez-le dans « Dossiers ».'}${photoFailed ? '\nUne pièce CNI n\'a pas été jointe.' : ''}'
           : '${p.name} · ${p.code}.\nHors ligne : le dossier partira au prochain envoi.',
       'cta': 'Relever sa parcelle',
       'route': Routes.survey,
@@ -344,7 +462,7 @@ class NewProducerController extends GetxController {
 
   @override
   void onClose() {
-    for (final c in [first, last, age, phone, cni]) {
+    for (final c in [first, last, age, birth, phone, cni]) {
       c.dispose();
     }
     super.onClose();
@@ -438,8 +556,45 @@ class NewProducerView extends GetView<NewProducerController> {
                             caps: true)),
                   ])),
                   const SizedBox(height: 11),
+                  if (!controller.isEdit) ...[
+                    item(Obx(() => Row(children: [
+                          for (final (index, label)
+                              in const ['Femme', 'Homme'].indexed) ...[
+                            if (index > 0) const SizedBox(width: 8),
+                            Expanded(
+                              child: FormChoice(
+                                label: label,
+                                expand: true,
+                                on: controller.sex.value == index,
+                                onTap: () => controller.sex.value = index,
+                              ),
+                            ),
+                          ],
+                        ]))),
+                    const SizedBox(height: 11),
+                    item(Row(children: [
+                      Expanded(
+                          flex: 3,
+                          child: _Field(
+                            label: 'Né(e) le (facultatif)',
+                            controller: controller.birth,
+                            number: true,
+                            formatter: const SlashDateFormatter(),
+                            hint: 'JJ/MM/AAAA',
+                          )),
+                      const SizedBox(width: 8),
+                      Expanded(
+                          flex: 2,
+                          child: _Field(
+                              label: 'Âge *',
+                              controller: controller.age,
+                              number: true,
+                              max: 3)),
+                    ])),
+                    const SizedBox(height: 11),
+                  ],
                   item(_Field(
-                    label: 'Téléphone',
+                    label: 'Téléphone *',
                     controller: controller.phone,
                     number: true,
                     max: 9,
@@ -448,27 +603,29 @@ class NewProducerView extends GetView<NewProducerController> {
                     leading: const SenegalFlag(size: Size(18, 12)),
                   )),
                   const SizedBox(height: 11),
-                  item(Obx(() {
-                    final session = Get.find<SessionService>();
-                    return _Select(
-                      label: 'Coopérative / GIE',
-                      value: controller.org.value,
-                      options: session.cooperatives.toList(),
-                      onPick: controller.org.call,
-                      onAdd: (name) {
-                        session.addCooperative(name);
-                        controller.org.value = name;
-                      },
-                      addLabel: 'Ajouter une coopérative',
-                    );
-                  })),
+                  if (!controller.isEdit) ...[
+                    item(Obx(() => _Select(
+                          label: 'GIE *',
+                          value: controller.org.value.isEmpty
+                              ? (controller.orgs.isEmpty
+                                  ? 'Aucun GIE dans cette coopérative'
+                                  : 'Choisir')
+                              : controller.org.value,
+                          options: [
+                            for (final o in controller.orgs) o['name']!
+                          ],
+                          onPick: controller.pickOrg,
+                        ))),
+                  ],
                   const SizedBox(height: 11),
                   item(Obx(() {
                     final session = Get.find<SessionService>();
                     return _Select(
                       label: 'Village *',
-                      value: controller.village.value,
-                      options: session.villages,
+                      value: controller.village.value.isEmpty
+                          ? 'Choisir'
+                          : controller.village.value,
+                      options: controller.villageOptions(session.extraVillages),
                       onPick: controller.village.call,
                       onAdd: (name) {
                         session.addVillage(name);
@@ -483,7 +640,7 @@ class NewProducerView extends GetView<NewProducerController> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           _Field(
-                            label: 'N° de CNI (facultatif)',
+                            label: 'N° de CNI *',
                             controller: controller.cni,
                             number: true,
                             max: 13,
@@ -509,10 +666,15 @@ class NewProducerView extends GetView<NewProducerController> {
                       ))),
                   if (!controller.isEdit) ...[
                     const SizedBox(height: 8),
-                    Text(
-                        'Astuce prototype : « Aliou Ba » à Mboro déclenche la suggestion de doublon.',
-                        textAlign: TextAlign.center,
-                        style: jakarta(10, color: AppColors.muted)),
+                    Obx(() {
+                      final missing = controller.missing;
+                      return Text(
+                          missing.isEmpty
+                              ? 'Tout est rempli.'
+                              : 'Il manque : ${missing.join(', ')}.',
+                          textAlign: TextAlign.center,
+                          style: jakarta(12, color: AppColors.muted));
+                    }),
                   ],
                 ]),
           ),
@@ -534,6 +696,7 @@ class _Field extends StatefulWidget {
     this.hint,
     this.caps = false,
     this.obscure = false,
+    this.formatter,
   });
 
   final String label;
@@ -547,6 +710,7 @@ class _Field extends StatefulWidget {
   final String? hint;
   final bool caps;
   final bool obscure;
+  final TextInputFormatter? formatter;
 
   @override
   State<_Field> createState() => _FieldState();
@@ -617,7 +781,9 @@ class _FieldState extends State<_Field> {
                                 ? TextInputType.number
                                 : TextInputType.name,
                             inputFormatters: [
-                              if (widget.number)
+                              if (widget.formatter != null)
+                                widget.formatter!
+                              else if (widget.number)
                                 FilteringTextInputFormatter.digitsOnly,
                               if (widget.max != null)
                                 LengthLimitingTextInputFormatter(widget.max),

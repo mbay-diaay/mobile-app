@@ -103,6 +103,12 @@ class _MyFicheViewState extends State<MyFicheView> {
     return m == null ? v.trim() : '${m[3]}-${m[2]}-${m[1]}';
   }
 
+  /// « 1993-04-12 » → « 12/04/1993 », comme à la saisie.
+  static String _day(Object? iso) {
+    final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch('${iso ?? ''}');
+    return m == null ? '' : '${m[3]}/${m[2]}/${m[1]}';
+  }
+
   String _current(String field) {
     final f = _fiche ?? const {};
     return switch (field) {
@@ -110,7 +116,7 @@ class _MyFicheViewState extends State<MyFicheView> {
       'Nom' => '${f['lastName'] ?? ''}',
       'Téléphone' => '${f['phoneMasked'] ?? f['phone'] ?? ''}',
       'Âge' => '${f['age'] ?? ''}',
-      'Date de naissance' => '${f['birthDate'] ?? ''}',
+      'Date de naissance' => _day(f['birthDate']),
       _ => '',
     };
   }
@@ -245,7 +251,7 @@ class _MyFicheViewState extends State<MyFicheView> {
                   [
                     if (f['age'] != null) '${f['age']} ans',
                     if ('${f['birthDate'] ?? ''}'.isNotEmpty)
-                      'né(e) le ${f['birthDate']}',
+                      'né(e) le ${_day(f['birthDate'])}',
                   ].join(' · ')),
               _row(
                   Symbols.home_pin_rounded, 'Village', '${f['village'] ?? ''}'),

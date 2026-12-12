@@ -176,6 +176,9 @@ class OutboxService extends GetxService {
         phone: payload['phone'] as String?,
         cni: payload['cni'] as String?,
         org: payload['org'] as String?,
+        sex: payload['sex'] as String?,
+        age: payload['age'] as int?,
+        birthDate: payload['birthDate'] as String?,
       );
       final dossierId =
           created?['dossierId']?.toString() ?? created?['id']?.toString();
@@ -194,7 +197,22 @@ class OutboxService extends GetxService {
         final path = payload[side] as String?;
         if (path == null || path.isEmpty) continue;
         if (!File(path).existsSync()) continue;
-        await svc.uploadDossierDocument(dossierId, path);
+        try {
+          await svc.uploadDossierDocument(dossierId, path);
+        } catch (e) {
+          // Le dossier existe déjà : seule la pièce est rejouée, pas de doublon.
+          await enqueueGeneric(
+            entity: 'dossier_document',
+            operation: 'upload',
+            payload: {'dossierId': dossierId, 'path': path},
+          );
+        }
+      }
+      try {
+        await svc.submit(dossierId);
+      } catch (e) {
+        // Reste en brouillon : à terminer depuis « Dossiers ».
+        debugPrint('[ERROR][OutboxService.submit] $e');
       }
       return;
     }
