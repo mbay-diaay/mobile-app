@@ -193,8 +193,11 @@ class Chip2 extends StatelessWidget {
               Icon(icon, size: size + 3, color: fg),
               const SizedBox(width: 4)
             ],
-            Text(label,
-                style: jakarta(size, weight: FontWeight.w800, color: fg)),
+            Flexible(
+                child: Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: jakarta(size, weight: FontWeight.w800, color: fg))),
           ]),
         ),
       );
