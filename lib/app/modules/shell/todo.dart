@@ -13,7 +13,7 @@ import '../../widgets/buttons.dart';
 import '../../widgets/filter_chips.dart';
 import '../../widgets/layout.dart';
 import '../../widgets/producer_avatar.dart';
-import 'producers.dart' show InfoTag, producerCooperative;
+import 'producers.dart' show InfoTag;
 import 'shell.dart';
 
 /// 22 · À compléter, avec filtres Tout / Dossiers / Parcelles / Cultures.

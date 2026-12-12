@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
 
 import '../core/app_colors.dart';
 import '../core/app_text.dart';
 import '../data/mock_data.dart';
+import '../services/api_client.dart';
 import '../services/api_config.dart';
+import '../services/session_service.dart';
+import '../services/tenant_service.dart';
 
 /// Photo du producteur si elle existe, à défaut ses initiales sur sa teinte.
 class ProducerAvatar extends StatelessWidget {
@@ -37,4 +41,20 @@ class ProducerAvatar extends StatelessWidget {
               errorBuilder: (_, __, ___) => initials),
     );
   }
+}
+
+/// Coopérative du producteur : celle de sa fiche, à défaut la coopérative active.
+String producerCooperative(Producer producer) {
+  if (producer.scoop != null) return producer.scoop!;
+  final tenantId =
+      Get.isRegistered<ApiClient>() ? Get.find<ApiClient>().tenantId : null;
+  final tenant = Get.isRegistered<TenantService>()
+      ? Get.find<TenantService>()
+          .tenants
+          .firstWhereOrNull((t) => t.id == tenantId)
+      : null;
+  return tenant?.name ??
+      (Get.isRegistered<SessionService>()
+          ? Get.find<SessionService>().scoop
+          : '');
 }

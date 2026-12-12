@@ -16,6 +16,7 @@ import '../services/producers_service.dart';
 import '../services/session_service.dart';
 import 'animations.dart';
 import 'buttons.dart';
+import 'producer_avatar.dart';
 
 /// Une parcelle telle qu'elle est dessinée sur la carte (`PlotDto` de `GET /plots`).
 class MapParcel {
@@ -274,108 +275,213 @@ class _ParcelSheetState extends State<ParcelSheet> {
   Widget build(BuildContext context) {
     final parcel = widget.parcel;
     final style = cropStyle(parcel.crop);
-    final rows = [
-      (
-        'Producteur',
-        producer?.name ?? (searching ? 'Chargement…' : 'Non disponible')
-      ),
-      ('Surface', parcel.area),
-      if (parcel.contour.isEmpty) ('Contour', 'Non relevé (forme indicative)'),
-      (
-        'Cultures',
-        parcel.crops.isNotEmpty
-            ? parcel.crops.join(', ')
-            : (parcel.crop.isEmpty ? 'Aucune déclarée' : parcel.crop)
-      ),
-      if (parcel.village.isNotEmpty) ('Village', parcel.village),
-      if (parcel.status.isNotEmpty) ('État', parcel.status),
-    ];
+    final crops = parcel.crops.isNotEmpty
+        ? parcel.crops
+        : [if (parcel.crop.isNotEmpty) parcel.crop];
     return Container(
       constraints:
-          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .75),
+          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .85),
       decoration: const BoxDecoration(
           color: AppColors.cream,
           borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       padding: EdgeInsets.fromLTRB(
-          16, 16, 16, 16 + MediaQuery.paddingOf(context).bottom),
+          14, 10, 14, 16 + MediaQuery.paddingOf(context).bottom),
       child: SingleChildScrollView(
         child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(children: [
-                Container(
-                  width: 52,
-                  height: 52,
-                  alignment: Alignment.center,
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 12),
                   decoration: BoxDecoration(
-                      color: style.color.withValues(alpha: .25),
-                      borderRadius: BorderRadius.circular(18)),
-                  child:
-                      Text(style.emoji, style: const TextStyle(fontSize: 26)),
+                      color: AppColors.divider,
+                      borderRadius: BorderRadius.circular(99)),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                    child: Text(parcel.name,
-                        style: jakarta(18,
-                            weight: FontWeight.w800, tracking: -.02))),
-                SquareIconButton(
-                    size: 40,
-                    icon: Symbols.close_rounded,
-                    onTap: () => Get.back()),
-              ]),
-              const SizedBox(height: 14),
+              ),
+              _ProducerBand(
+                  producer: producer,
+                  searching: searching,
+                  onClose: () => Get.back()),
+              const SizedBox(height: 12),
+              // La parcelle : culture principale, nom, état, puis ses chiffres.
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
+                padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(20)),
-                child: Column(children: [
-                  for (final (label, value) in rows)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 11),
-                      child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(label,
-                                style: jakarta(12.5, color: AppColors.muted)),
-                            const SizedBox(width: 16),
+                    borderRadius: BorderRadius.circular(24)),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(children: [
+                        Container(
+                          width: 46,
+                          height: 46,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                              color: style.color.withValues(alpha: .16),
+                              borderRadius: BorderRadius.circular(15)),
+                          child: Text(style.emoji,
+                              style: const TextStyle(fontSize: 23)),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('PARCELLE',
+                                    style: mono(10.5,
+                                        weight: FontWeight.w700,
+                                        color: AppColors.muted)),
+                                Text(parcel.name,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: jakarta(16.5,
+                                        weight: FontWeight.w800,
+                                        tracking: -.01)),
+                              ]),
+                        ),
+                        if (parcel.status.isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                                color: AppColors.sage,
+                                borderRadius: BorderRadius.circular(99)),
+                            child: Text(_cap(parcel.status),
+                                style: jakarta(11.5,
+                                    weight: FontWeight.w800,
+                                    color: AppColors.forest)),
+                          ),
+                        ],
+                      ]),
+                      const SizedBox(height: 12),
+                      Row(children: [
+                        Expanded(
+                            child: _Fact(
+                                icon: Symbols.square_foot_rounded,
+                                label: 'Surface',
+                                value: parcel.area)),
+                        const SizedBox(width: 8),
+                        Expanded(
+                            child: _Fact(
+                                icon: Symbols.location_on_rounded,
+                                label: 'Village',
+                                value: parcel.village.isEmpty
+                                    ? '—'
+                                    : parcel.village)),
+                      ]),
+                      if (parcel.contour.isEmpty) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 9),
+                          decoration: BoxDecoration(
+                              color: AppColors.amberIconBg,
+                              borderRadius: BorderRadius.circular(14)),
+                          child: Row(children: [
+                            const Sym(Symbols.polyline_rounded,
+                                size: 18, color: AppColors.amberIcon),
+                            const SizedBox(width: 8),
                             Expanded(
-                                child: Text(value,
-                                    textAlign: TextAlign.right,
-                                    style: jakarta(13.5,
-                                        weight: FontWeight.w800))),
+                              child: Text(
+                                  'Contour non relevé : forme indicative',
+                                  style: jakarta(12,
+                                      weight: FontWeight.w700,
+                                      color: AppColors.amberInk)),
+                            ),
                           ]),
-                    ),
-                ]),
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      Text('Cultures',
+                          style: jakarta(12.5,
+                              weight: FontWeight.w700, color: AppColors.muted)),
+                      const SizedBox(height: 6),
+                      if (crops.isEmpty)
+                        Text('Aucune culture déclarée',
+                            style: jakarta(13, weight: FontWeight.w700))
+                      else
+                        Wrap(spacing: 6, runSpacing: 6, children: [
+                          for (final crop in crops)
+                            Builder(builder: (context) {
+                              final cropLook = cropStyle(crop);
+                              return Container(
+                                padding: const EdgeInsets.fromLTRB(8, 5, 11, 5),
+                                decoration: BoxDecoration(
+                                    color:
+                                        cropLook.color.withValues(alpha: .12),
+                                    borderRadius: BorderRadius.circular(99)),
+                                child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(cropLook.emoji,
+                                          style: const TextStyle(fontSize: 14)),
+                                      const SizedBox(width: 5),
+                                      Text(_cap(crop),
+                                          style: jakarta(12.5,
+                                              weight: FontWeight.w800,
+                                              color: cropLook.color)),
+                                    ]),
+                              );
+                            }),
+                        ]),
+                    ]),
               ),
               if (parcel.photos.isNotEmpty) ...[
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, bottom: 8),
+                  child: Text('PHOTOS DE LA PARCELLE · ${parcel.photos.length}',
+                      style: mono(10.5,
+                          weight: FontWeight.w700, color: AppColors.muted)),
+                ),
                 SizedBox(
-                  height: 92,
+                  height: 104,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
                     itemCount: parcel.photos.length,
                     separatorBuilder: (_, __) => const SizedBox(width: 8),
-                    itemBuilder: (_, index) => ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: Image.network(parcel.photos[index],
-                          width: 120,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) =>
-                              const SizedBox.shrink()),
+                    itemBuilder: (_, index) => Pressable(
+                      onTap: () => Get.dialog(
+                        GestureDetector(
+                          onTap: Get.back,
+                          child: InteractiveViewer(
+                              child: Image.network(parcel.photos[index],
+                                  fit: BoxFit.contain)),
+                        ),
+                        barrierColor: const Color(0xE60A140F),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(18),
+                        child: Image.network(parcel.photos[index],
+                            width: 140,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => Container(
+                                width: 140,
+                                color: AppColors.sage,
+                                child: const Center(
+                                    child: Sym(Symbols.image_rounded,
+                                        color: AppColors.muted)))),
+                      ),
                     ),
                   ),
                 ),
               ],
               if (producer != null) ...[
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 FlatButton(
-                  label: 'Voir le producteur',
-                  icon: Symbols.person_rounded,
+                  label: 'Voir la fiche du producteur',
+                  icon: Symbols.arrow_forward_rounded,
                   bg: AppColors.forest,
                   fg: Colors.white,
                   iconColor: AppColors.lime,
+                  height: 54,
+                  radius: 18,
                   onTap: () {
                     Get.back();
                     Get.toNamed(Routes.producer, arguments: producer);
@@ -386,4 +492,152 @@ class _ParcelSheetState extends State<ParcelSheet> {
       ),
     );
   }
+}
+
+String _cap(String text) =>
+    text.isEmpty ? text : text[0].toUpperCase() + text.substring(1);
+
+/// Bandeau vert du producteur : photo, nom, code, coopérative et GIE.
+class _ProducerBand extends StatelessWidget {
+  const _ProducerBand(
+      {required this.producer, required this.searching, required this.onClose});
+  final Producer? producer;
+  final bool searching;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final person = producer;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+          color: AppColors.forest, borderRadius: BorderRadius.circular(24)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+                color: AppColors.lime, borderRadius: BorderRadius.circular(22)),
+            child: person == null
+                ? Container(
+                    width: 64,
+                    height: 64,
+                    decoration: BoxDecoration(
+                        color: AppColors.forestLight,
+                        borderRadius: BorderRadius.circular(19)),
+                    child: const Center(
+                        child: Sym(Symbols.person_rounded,
+                            size: 30, color: AppColors.lime)),
+                  )
+                : ProducerAvatar(person, size: 64, radius: 19),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const SizedBox(height: 4),
+              Text(
+                  person?.name ??
+                      (searching ? 'Chargement…' : 'Producteur inconnu'),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: jakarta(17,
+                      weight: FontWeight.w800,
+                      tracking: -.01,
+                      color: Colors.white)),
+              if (person != null)
+                Text(
+                    [
+                      person.code,
+                      if (person.village.isNotEmpty && person.village != '—')
+                        person.village,
+                    ].join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: jakarta(12, color: AppColors.white(.7))),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          Pressable(
+            onTap: onClose,
+            child: Container(
+              width: 36,
+              height: 36,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                  color: AppColors.white(.12),
+                  borderRadius: BorderRadius.circular(12)),
+              child: const Sym(Symbols.close_rounded,
+                  size: 20, color: Colors.white),
+            ),
+          ),
+        ]),
+        if (person != null) ...[
+          const SizedBox(height: 12),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            _BandTag(Symbols.apartment_rounded, producerCooperative(person),
+                bg: AppColors.lime, fg: AppColors.forest),
+            if (person.org.isNotEmpty && person.org != '—')
+              _BandTag(Symbols.groups_rounded, person.org,
+                  bg: AppColors.white(.12), fg: Colors.white),
+          ]),
+        ],
+      ]),
+    );
+  }
+}
+
+class _BandTag extends StatelessWidget {
+  const _BandTag(this.icon, this.label, {required this.bg, required this.fg});
+  final IconData icon;
+  final String label;
+  final Color bg;
+  final Color fg;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        constraints: const BoxConstraints(maxWidth: 280),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration:
+            BoxDecoration(color: bg, borderRadius: BorderRadius.circular(99)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Sym(icon, size: 14, color: fg),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: jakarta(11.5, weight: FontWeight.w800, color: fg)),
+          ),
+        ]),
+      );
+}
+
+/// Chiffre de la parcelle dans une tuile sauge.
+class _Fact extends StatelessWidget {
+  const _Fact({required this.icon, required this.label, required this.value});
+  final IconData icon;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+            color: AppColors.sage, borderRadius: BorderRadius.circular(16)),
+        child: Row(children: [
+          Sym(icon, size: 20, color: AppColors.forest),
+          const SizedBox(width: 8),
+          Expanded(
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(label, style: jakarta(11, color: AppColors.muted)),
+              Text(value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: jakarta(14, weight: FontWeight.w800)),
+            ]),
+          ),
+        ]),
+      );
 }

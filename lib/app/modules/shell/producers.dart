@@ -7,7 +7,6 @@ import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
-import '../../services/tenant_service.dart';
 import '../../services/api_client.dart';
 import '../../services/producer_repository.dart';
 import '../../services/session_service.dart';
@@ -390,22 +389,6 @@ class ProducerRow extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Coopérative du producteur : celle de sa fiche, à défaut la coopérative active.
-String producerCooperative(Producer producer) {
-  if (producer.scoop != null) return producer.scoop!;
-  final tenantId =
-      Get.isRegistered<ApiClient>() ? Get.find<ApiClient>().tenantId : null;
-  final tenant = Get.isRegistered<TenantService>()
-      ? Get.find<TenantService>()
-          .tenants
-          .firstWhereOrNull((t) => t.id == tenantId)
-      : null;
-  return tenant?.name ??
-      (Get.isRegistered<SessionService>()
-          ? Get.find<SessionService>().scoop
-          : '');
 }
 
 /// Petite étiquette (coopérative, GIE) sous le nom du producteur.
