@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:mbay_diaay/app/modules/tech/complete_record_sheet.dart';
 import 'package:mbay_diaay/app/services/api_client.dart';
 import 'package:mbay_diaay/app/services/producer_repository.dart';
@@ -41,5 +42,9 @@ void main() {
     expect(find.text('Quel dossier remplir ?'), findsOneWidget);
     expect(find.text('Awa Sow'), findsOneWidget);
     expect(find.textContaining('Manque : CNI'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('Quel dossier remplir ?'), findsNothing);
   });
 }

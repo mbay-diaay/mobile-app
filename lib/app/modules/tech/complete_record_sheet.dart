@@ -133,7 +133,10 @@ class _IncompleteRecordsSheetState extends State<_IncompleteRecordsSheet> {
             16, 20, 16, MediaQuery.viewInsetsOf(context).bottom),
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('Quel dossier remplir ?', style: display(20)),
+          Row(children: [
+            Expanded(child: Text('Quel dossier remplir ?', style: display(20))),
+            SquareIconButton(icon: Symbols.close_rounded, onTap: Get.back),
+          ]),
           Text('Choisissez un producteur pour continuer.',
               style: jakarta(13, color: AppColors.muted)),
           const SizedBox(height: 12),
