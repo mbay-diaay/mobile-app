@@ -34,7 +34,6 @@ import '../modules/shell/shell.dart';
 import '../modules/splash/splash.dart';
 import '../modules/survey/crop_calendar.dart';
 import '../modules/survey/crops.dart';
-import '../modules/survey/plot_validate.dart';
 import '../modules/survey/survey.dart';
 import '../modules/survey/survey_done.dart';
 import '../modules/sync/fix.dart';
@@ -187,12 +186,6 @@ abstract final class AppPages {
         name: Routes.surveyDone,
         page: () => const SurveyDoneView(),
         transition: Transition.zoom),
-    GetPage(
-      name: Routes.plotValidate,
-      page: () => const PlotValidateView(),
-      binding: BindingsBuilder.put(() => PlotValidateController()),
-      transition: Transition.downToUp,
-    ),
     GetPage(
         name: Routes.crops,
         page: () => const CropsView(),

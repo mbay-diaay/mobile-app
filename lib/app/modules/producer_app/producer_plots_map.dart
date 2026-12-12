@@ -14,10 +14,11 @@ import '../../services/api_client.dart';
 import '../../services/producer_me_service.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
+import '../../widgets/app_map.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/layout.dart';
 
-/// Carte OSM des parcelles producteur — même stack que [MapTab] (flutter_map + OSM).
+/// Carte des parcelles producteur — même stack que [MapTab] (flutter_map, fond Esri).
 ///
 /// Pas de spinner plein écran bloquant : seed instantané, API en arrière-plan avec
 /// délai global, empty state clair + retour toujours visible.
@@ -72,7 +73,7 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
       return;
     }
 
-    // Compte API : fond OSM immédiat + délai global (plus de spinner infini).
+    // Compte API : fond de carte immédiat + délai global (plus de spinner infini).
     setState(() {
       loading = true;
       error = null;
@@ -364,7 +365,7 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
   }
 
   Widget _buildBooting(BuildContext context) {
-    // Pendant le fetch API : fond carte (OSM) + pastille, pas un spinner isolé.
+    // Pendant le fetch API : fond de carte + pastille, pas un spinner isolé.
     return Stack(children: [
       Positioned.fill(
         child: FlutterMap(
@@ -379,11 +380,7 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
             ),
           ),
           children: [
-            TileLayer(
-              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-              userAgentPackageName: 'sn.mbaydiaay.mobile',
-              maxNativeZoom: 19,
-            ),
+            appTileLayer(),
           ],
         ),
       ),
@@ -448,11 +445,7 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
             onMapReady: _fitAll,
           ),
           children: [
-            TileLayer(
-              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-              userAgentPackageName: 'sn.mbaydiaay.mobile',
-              maxNativeZoom: 19,
-            ),
+            appTileLayer(),
             MarkerLayer(markers: [
               for (final p in points)
                 Marker(
@@ -511,8 +504,8 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
             ),
             child: Text(
               seedMode
-                  ? 'Démo · ${points.length} parcelle(s) GPS · OpenStreetMap'
-                  : '${points.length} parcelle(s) avec GPS · OpenStreetMap',
+                  ? 'Démo · ${points.length} parcelle(s) GPS'
+                  : '${points.length} parcelle(s) avec GPS',
               style: jakarta(12, weight: FontWeight.w600),
             ),
           ),

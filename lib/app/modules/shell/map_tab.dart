@@ -1,7 +1,7 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart' as fm;
 import 'package:get/get.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/app_colors.dart';
@@ -13,18 +13,19 @@ import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
-import '../../widgets/map_canvas.dart';
+import '../../widgets/app_map.dart';
 import 'home.dart' show pickProducerForSurvey;
 import 'shell.dart';
 
 /// 13 · Carte des parcelles. L'API ne garde qu'un point par parcelle (`lat`, `lng`) :
-/// chaque parcelle est un repère, placé à l'échelle sur le quadrillage.
+/// chaque parcelle est un repère sur la carte satellite.
 class MapController extends GetxController {
   final session = Get.find<SessionService>();
   final loading = false.obs;
   final loaded = 0.obs;
   final toLoad = 0.obs;
-  final transform = TransformationController();
+  final map = fm.MapController();
+  bool mapReady = false;
 
   @override
   void onReady() {
@@ -54,6 +55,7 @@ class MapController extends GetxController {
       }
     } finally {
       loading.value = false;
+      recenter();
     }
   }
 
@@ -64,11 +66,26 @@ class MapController extends GetxController {
             if (pl.lat != null && pl.lng != null) (p, pl)
       ];
 
-  void recenter() => transform.value = Matrix4.identity();
+  List<LatLng> get positions =>
+      [for (final (_, plot) in located) LatLng(plot.lat!, plot.lng!)];
+
+  /// Cadre la carte sur toutes les parcelles.
+  void recenter() {
+    final points = positions;
+    if (!mapReady || points.isEmpty) return;
+    if (points.length == 1) {
+      map.move(points.first, 16);
+      return;
+    }
+    map.fitCamera(fm.CameraFit.coordinates(
+        coordinates: points,
+        padding: const EdgeInsets.fromLTRB(40, 150, 40, 180),
+        maxZoom: 17));
+  }
 
   @override
   void onClose() {
-    transform.dispose();
+    map.dispose();
     super.onClose();
   }
 }
@@ -83,18 +100,38 @@ class MapTab extends GetView<MapController> {
     return StatusBarStyle(
       dark: false,
       child: Stack(children: [
-        const MapGridBackground(),
         Positioned.fill(
-          child: InteractiveViewer(
-            transformationController: controller.transform,
-            minScale: 1,
-            maxScale: 6,
-            child: Obx(() => _Markers(
-                  items: controller.located,
-                  top: MediaQuery.paddingOf(context).top + 130,
-                  bottom: bottom + 90,
-                )),
-          ),
+          child: Obx(() {
+            final items = controller.located;
+            return AppMap(
+              controller: controller.map,
+              onReady: () {
+                controller.mapReady = true;
+                controller.recenter();
+              },
+              layers: [
+                fm.MarkerLayer(markers: [
+                  for (final (producer, plot) in items)
+                    fm.Marker(
+                      point: LatLng(plot.lat!, plot.lng!),
+                      width: 44,
+                      height: 44,
+                      alignment: Alignment.topCenter,
+                      child: Pressable(
+                        onTap: () =>
+                            Get.toNamed(Routes.producer, arguments: producer),
+                        child: Tooltip(
+                          message:
+                              '${plot.title} · ${plot.area}\n${producer.name}',
+                          child: const Sym(Symbols.location_on_rounded,
+                              size: 44, color: AppColors.lime, fill: true),
+                        ),
+                      ),
+                    ),
+                ]),
+              ],
+            );
+          }),
         ),
         Obx(() {
           final empty = controller.located.isEmpty;
@@ -159,17 +196,6 @@ class MapTab extends GetView<MapController> {
               const SizedBox(height: 8),
               Wrap(spacing: 6, runSpacing: 6, children: [
                 FadeSlideIn(
-                  delay: Motion.stagger(0, base: 150),
-                  scale: .6,
-                  offset: const Offset(0, -10),
-                  child: const Chip2(
-                      label: 'Hors ligne',
-                      icon: Symbols.offline_pin_rounded,
-                      bg: AppColors.lime,
-                      fg: AppColors.forest,
-                      size: 10),
-                ),
-                FadeSlideIn(
                   delay: Motion.stagger(1, base: 150),
                   scale: .6,
                   offset: const Offset(0, -10),
@@ -187,39 +213,10 @@ class MapTab extends GetView<MapController> {
         Positioned(
           right: 14,
           top: MediaQuery.paddingOf(context).top + 150,
-          child: Column(children: [
-            for (final (i, icon) in const [
-              Symbols.my_location_rounded,
-              Symbols.layers_rounded
-            ].indexed) ...[
-              if (i > 0) const SizedBox(height: 6),
-              FadeSlideIn(
-                delay: Motion.stagger(i, base: 400),
-                offset: const Offset(40, 0),
-                child: Pressable(
-                  onTap: () => i == 0
-                      ? controller.recenter()
-                      : showToast('Fond de carte : satellite (hors ligne)',
-                          icon: icon),
-                  child: Container(
-                    width: 42,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(14),
-                      boxShadow: const [
-                        BoxShadow(
-                            color: Color(0x26000000),
-                            blurRadius: 12,
-                            offset: Offset(0, 4))
-                      ],
-                    ),
-                    child: Icon(icon, size: 22),
-                  ),
-                ),
-              ),
-            ],
-          ]),
+          child: SquareIconButton(
+              size: 42,
+              icon: Symbols.center_focus_strong_rounded,
+              onTap: controller.recenter),
         ),
         Positioned(
           left: 14,
@@ -262,54 +259,4 @@ class _Swatch extends StatelessWidget {
       height: 9,
       decoration:
           BoxDecoration(color: color, borderRadius: BorderRadius.circular(3)));
-}
-
-/// Repères des parcelles, projetés (équirectangulaire) dans la zone visible.
-class _Markers extends StatelessWidget {
-  const _Markers(
-      {required this.items, required this.top, required this.bottom});
-  final List<(Producer, Plot)> items;
-  final double top;
-  final double bottom;
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (_, box) {
-        if (items.isEmpty) return const SizedBox.expand();
-        var minLat = 90.0, maxLat = -90.0, minLng = 180.0, maxLng = -180.0;
-        for (final (_, pl) in items) {
-          minLat = pl.lat! < minLat ? pl.lat! : minLat;
-          maxLat = pl.lat! > maxLat ? pl.lat! : maxLat;
-          minLng = pl.lng! < minLng ? pl.lng! : minLng;
-          maxLng = pl.lng! > maxLng ? pl.lng! : maxLng;
-        }
-        const side = 40.0;
-        final w = box.maxWidth - 2 * side, h = box.maxHeight - top - bottom;
-        // Même échelle sur les deux axes (1° de longitude rétrécit avec la latitude).
-        final k = math.cos((minLat + maxLat) / 2 * math.pi / 180);
-        final spanX = math.max((maxLng - minLng) * k, 1e-6);
-        final spanY = math.max(maxLat - minLat, 1e-6);
-        final scale = math.min(w / spanX, h / spanY);
-        final ox = side + (w - spanX * scale) / 2;
-        final oy = top + (h - spanY * scale) / 2;
-        return Stack(children: [
-          for (final (i, (p, pl)) in items.indexed)
-            Positioned(
-              left: ox + (pl.lng! - minLng) * k * scale - 18,
-              top: oy + (maxLat - pl.lat!) * scale - 40,
-              child: FadeSlideIn(
-                delay: Motion.stagger(i % 20, base: 200, step: 40),
-                scale: .4,
-                offset: const Offset(0, -20),
-                child: Pressable(
-                  onTap: () => Get.toNamed(Routes.producer, arguments: p),
-                  child: Tooltip(
-                    message: '${pl.title} · ${pl.area}\n${p.name}',
-                    child: const Sym(Symbols.location_on_rounded,
-                        size: 40, color: AppColors.forest, fill: true),
-                  ),
-                ),
-              ),
-            ),
-        ]);
-      });
 }

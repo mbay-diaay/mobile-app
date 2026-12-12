@@ -19,7 +19,6 @@ abstract final class Routes {
   static const producerHome = '/producer-app/home';
   static const survey = '/survey';
   static const surveyDone = '/survey/done';
-  static const plotValidate = '/survey/validate';
   static const crops = '/crops';
   static const cropCalendar = '/crops/calendar';
   static const sync = '/sync';

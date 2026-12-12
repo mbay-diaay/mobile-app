@@ -219,7 +219,7 @@ class CropsView extends GetView<CropsController> {
                     child: Row(children: [
                       SquareIconButton(onTap: Get.back),
                       const SizedBox(width: 10),
-                      Text('Cultures de la parcelle', style: display(20)),
+                      Text('Ajouter des cultures', style: display(20)),
                     ]),
                   ),
                   const SizedBox(height: 10),
@@ -320,7 +320,7 @@ class CropsView extends GetView<CropsController> {
                             size: 13,
                             onTap: controller.add,
                           ),
-                          if (list.length >= 2 && controller.total != 100) ...[
+                          if (list.length >= 2 && controller.total > 0 && controller.total != 100) ...[
                             const SizedBox(height: 8),
                             FlatButton(
                               label: 'Répartir à parts égales',
@@ -339,11 +339,14 @@ class CropsView extends GetView<CropsController> {
                     }),
                   ),
                   const SizedBox(height: 8),
-                  Obx(() => SwipeCta.dark(
-                        label: 'crops.save'.tr,
-                        busyLabel: 'common.busy'.tr,
-                        onConfirm: controller.valid ? controller.save : null,
-                      )),
+                  // L'enregistrement n'apparaît qu'une fois le total juste.
+                  Obx(() => controller.valid
+                      ? SwipeCta.dark(
+                          label: 'crops.save'.tr,
+                          busyLabel: 'common.busy'.tr,
+                          onConfirm: controller.save,
+                        )
+                      : const SizedBox.shrink()),
                 ]),
           ),
         ),

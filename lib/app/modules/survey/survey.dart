@@ -5,10 +5,11 @@ import 'dart:ui' as ui;
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:get/get.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:maps_toolkit/maps_toolkit.dart' as geo;
 import 'package:material_symbols_icons/symbols.dart';
 
@@ -19,12 +20,12 @@ import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
+import '../../widgets/app_map.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
-import '../../widgets/map_canvas.dart';
 import '../../widgets/retry.dart';
 
-/// Repère local de dessin : 3 unités = 1 m (même échelle que [indicativeHectares]).
+/// Repère local du relevé : 3 unités = 1 m.
 /// Les mesures affichées (distances, surface) sont, elles, calculées sur la sphère
 /// terrestre par maps_toolkit, à partir des coordonnées GPS des angles.
 const double _unitsPerMeter = 3;
@@ -32,9 +33,6 @@ const double _unitsPerMeter = 3;
 String _fmtM(double m) => m < 10
     ? '${m.toStringAsFixed(1).replaceAll('.', ',')} m'
     : '${m.round()} m';
-
-/// Distance réelle (m) entre deux positions du repère local.
-typedef _Meters = double Function(Offset a, Offset b);
 
 /// 14 · 15 · 16a · 16 — relevé d'une parcelle, façon app « Mesures » d'iPhone.
 ///
@@ -82,6 +80,9 @@ class SurveyController extends GetxController {
   final _samples = <Offset>[];
 
   bool get weak => accuracy.value > weakAbove;
+
+  /// Première position GPS reçue : le repère local est ancré sur la carte.
+  bool get located => _origin != null;
   bool get snapping =>
       points.length >= 3 &&
       !closed.value &&
@@ -412,16 +413,6 @@ class SurveyController extends GetxController {
     );
     if (entry == null || entry.points.length < 3 || saving.value) return;
     final pts = entry.points;
-    final lat0 = pts.first.latitude, lng0 = pts.first.longitude;
-    final local = [
-      for (final p in pts)
-        Offset(
-            (p.longitude - lng0) *
-                111320 *
-                math.cos(lat0 * math.pi / 180) *
-                _unitsPerMeter,
-            -(p.latitude - lat0) * 110540 * _unitsPerMeter)
-    ];
     final ha = geo.SphericalUtil.computeArea(pts) / 10000;
     final lat = pts.fold(0.0, (a, p) => a + p.latitude) / pts.length;
     final lng = pts.fold(0.0, (a, p) => a + p.longitude) / pts.length;
@@ -439,12 +430,7 @@ class SurveyController extends GetxController {
     if (!await _commitPlot(plot, ha, contour: entry.estimated ? null : pts)) {
       return;
     }
-    Get.offNamed(Routes.surveyDone, arguments: {
-      'points': _fitToViewBox(local),
-      'owner': owner,
-      'code': plotCode,
-      'area': ha
-    });
+    _showDone(plot, contour: pts, estimated: entry.estimated);
   }
 
   /// Saisie de la longueur et de la largeur (champ rectangulaire).
@@ -468,17 +454,22 @@ class SurveyController extends GetxController {
         AppColors.amberInk,
         areaHa: ha);
     if (!await _commitPlot(plot, ha)) return;
-    final rect = [
-      Offset.zero,
-      Offset(l * _unitsPerMeter, 0),
-      Offset(l * _unitsPerMeter, w * _unitsPerMeter),
-      Offset(0, w * _unitsPerMeter),
-    ];
+    _showDone(plot);
+  }
+
+  /// Ouvre l'écran « Parcelle enregistrée » avec la parcelle telle que gardée sur la fiche.
+  void _showDone(Plot plot,
+      {List<geo.LatLng> contour = const [], bool estimated = false}) {
+    final saved = Get.find<SessionService>()
+        .plotsOf(owner)
+        .firstWhere((other) => other.code == plot.code, orElse: () => plot);
     Get.offNamed(Routes.surveyDone, arguments: {
-      'points': _fitToViewBox(rect),
       'owner': owner,
-      'code': plotCode,
-      'area': ha
+      'plot': saved,
+      'contour': [
+        for (final point in contour) LatLng(point.latitude, point.longitude)
+      ],
+      'estimated': estimated,
     });
   }
 
@@ -501,25 +492,7 @@ class SurveyController extends GetxController {
         lng: _center?.longitude);
     final contour = points.map(_geo).toList();
     if (!await _commitPlot(plot, ha, contour: contour)) return;
-    Get.offNamed(Routes.surveyDone, arguments: {
-      'points': _fitToViewBox(points),
-      'owner': owner,
-      'code': plotCode,
-      'area': ha
-    });
-  }
-
-  /// Ramène le contour dans le repère de dessin des écrans suivants (324 × 380).
-  static List<Offset> _fitToViewBox(List<Offset> pts) {
-    const vb = Size(324, 380), margin = 36.0;
-    final xs = pts.map((p) => p.dx), ys = pts.map((p) => p.dy);
-    final minX = xs.reduce(math.min), maxX = xs.reduce(math.max);
-    final minY = ys.reduce(math.min), maxY = ys.reduce(math.max);
-    final w = math.max(maxX - minX, 1.0), h = math.max(maxY - minY, 1.0);
-    final s =
-        math.min((vb.width - 2 * margin) / w, (vb.height - 2 * margin) / h);
-    final off = Offset((vb.width - w * s) / 2, (vb.height - h * s) / 2);
-    return [for (final p in pts) off + (p - Offset(minX, minY)) * s];
+    _showDone(plot, contour: contour);
   }
 
   /// Consigne affichée en haut, comme « Déplacez l'iPhone… » dans Mesures.
@@ -592,7 +565,7 @@ class SurveyView extends GetView<SurveyController> {
                   child: c.mode.value == null
                       ? const SizedBox.shrink(key: ValueKey('none'))
                       : c.showPlan.value
-                          ? _Viewfinder(key: const ValueKey('plan'), c: c)
+                          ? _PlanMap(key: const ValueKey('plan'), c: c)
                           : _CameraView(key: const ValueKey('cam'), c: c),
                 )),
           ),
@@ -629,16 +602,15 @@ class SurveyView extends GetView<SurveyController> {
                         ]),
                       )),
                   const Spacer(),
-                  Obx(() => AnimatedOpacity(
-                        duration: Motion.fast,
-                        opacity: c.points.isEmpty ? .4 : 1,
+                  Obx(() => Visibility(
+                        visible: c.points.isNotEmpty,
+                        maintainSize: true,
+                        maintainAnimation: true,
+                        maintainState: true,
                         child: _Glass(
-                          onTap: c.points.isEmpty ? null : c.clear,
-                          pill: true,
-                          child: Text('Effacer',
-                              style: jakarta(13,
-                                  weight: FontWeight.w700,
-                                  color: Colors.white)),
+                          onTap: c.undo,
+                          child: const Sym(Symbols.undo_rounded,
+                              color: Colors.white),
                         ),
                       )),
                 ]),
@@ -706,320 +678,82 @@ class SurveyView extends GetView<SurveyController> {
 
 const _ground = Color(0xFF0B1611);
 
-/// Vue « viseur » : le sol défile sous le réticule fixe, la caméra suit le
-/// technicien et dézoome d'elle-même pour garder tout le contour à l'écran.
-class _Viewfinder extends StatefulWidget {
-  const _Viewfinder({super.key, required this.c});
+/// Vue « plan » : carte satellite avec le contour relevé et la position, suivie en direct.
+class _PlanMap extends StatefulWidget {
+  const _PlanMap({super.key, required this.c});
   final SurveyController c;
 
   @override
-  State<_Viewfinder> createState() => _ViewfinderState();
+  State<_PlanMap> createState() => _PlanMapState();
 }
 
-class _ViewfinderState extends State<_Viewfinder>
-    with SingleTickerProviderStateMixin {
-  late final Ticker _ticker;
-  Offset? _cam;
-  double _scale = 2;
-  double _time = 0;
-  Size _size = Size.zero;
+class _PlanMapState extends State<_PlanMap> {
+  final _map = MapController();
+  late final Worker _follow;
+  bool _ready = false;
+
+  LatLng _at(Offset position) {
+    final point = widget.c._geo(position);
+    return LatLng(point.latitude, point.longitude);
+  }
 
   @override
   void initState() {
     super.initState();
-    _ticker = createTicker(_tick)..start();
+    _follow = ever<Offset>(widget.c.cursor, (_) => _center());
+  }
+
+  void _center() {
+    if (_ready && widget.c.located) _map.move(_at(widget.c.cursor.value), 19);
   }
 
   @override
   void dispose() {
-    _ticker.dispose();
+    _follow.dispose();
+    _map.dispose();
     super.dispose();
   }
 
-  void _tick(Duration t) {
-    final c = widget.c;
-    final pts = c.points;
-    final showAll = (c.closed.value || c.crossed.value) && pts.length >= 3;
-    final target = showAll
-        ? pts.reduce((a, b) => a + b) / pts.length.toDouble()
-        : c.cursor.value;
-    var far = 0.0;
-    for (final p in pts) {
-      far = math.max(far, (p - target).distance);
-    }
-    final radius = math.min(_size.width, _size.height) * .36;
-    final targetScale = pts.isEmpty || radius == 0
-        ? 2.0
-        : (radius / math.max(far, 30)).clamp(.5, 3.0);
-    _cam = _cam == null ? target : Offset.lerp(_cam, target, .16);
-    _scale = ui.lerpDouble(_scale, targetScale, .08)!;
-    setState(() => _time = t.inMilliseconds / 1000);
-  }
-
   @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (_, box) {
-        _size = box.biggest;
+  Widget build(BuildContext context) => Obx(() {
         final c = widget.c;
-        return CustomPaint(
-          size: box.biggest,
-          painter: _SurveyPainter(
-            meters: c.meters,
-            points: c.points.toList(),
-            cursor: c.cursor.value,
-            cam: _cam ?? c.cursor.value,
-            scale: _scale,
-            time: _time,
-            closed: c.closed.value,
-            crossed: c.crossed.value,
-            crossPoint: c.crossPoint.value,
-            snapping: c.snapping,
-            locating: c.locating.value,
-            accuracy: c.accuracy.value,
-            weak: c.weak,
-          ),
+        final corners = [for (final point in c.points) _at(point)];
+        final position = c.cursor.value;
+        final here = !c.locating.value && c.located ? _at(position) : null;
+        final color = c.crossed.value ? AppColors.coral : AppColors.lime;
+        return AppMap(
+          controller: _map,
+          zoom: 19,
+          onReady: () {
+            _ready = true;
+            _center();
+          },
+          layers: [
+            ...plotContourLayers(corners,
+                color: color, filled: corners.length >= 3),
+            MarkerLayer(markers: [
+              for (final corner in corners)
+                Marker(
+                    point: corner,
+                    width: 14,
+                    height: 14,
+                    child: const DecoratedBox(
+                        decoration: BoxDecoration(
+                            color: Colors.white, shape: BoxShape.circle))),
+              if (here != null)
+                Marker(
+                    point: here,
+                    width: 22,
+                    height: 22,
+                    child: DecoratedBox(
+                        decoration: BoxDecoration(
+                            color: AppColors.forest,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: color, width: 4)))),
+            ]),
+          ],
         );
       });
-}
-
-class _SurveyPainter extends CustomPainter {
-  _SurveyPainter({
-    required this.points,
-    required this.cursor,
-    required this.cam,
-    required this.scale,
-    required this.time,
-    required this.closed,
-    required this.crossed,
-    required this.crossPoint,
-    required this.snapping,
-    required this.locating,
-    required this.accuracy,
-    required this.weak,
-    required this.meters,
-  });
-  final _Meters meters;
-
-  final List<Offset> points;
-  final Offset cursor;
-  final Offset cam;
-  final double scale;
-  final double time;
-  final bool closed;
-  final bool crossed;
-  final Offset? crossPoint;
-  final bool snapping;
-  final bool locating;
-  final double accuracy;
-  final bool weak;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = _ground);
-    final center = Offset(size.width / 2, size.height * .46);
-    Offset s(Offset w) => center + (w - cam) * scale;
-
-    // Quadrillage au sol (tous les 5 m) : il défile quand on marche.
-    final step = 5 * _unitsPerMeter * scale;
-    if (step > 10) {
-      final o = s(Offset.zero);
-      final grid = Paint()
-        ..color = const Color(0x0FFFFFFF)
-        ..strokeWidth = 1;
-      for (var x = o.dx % step; x < size.width; x += step) {
-        canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
-      }
-      for (var y = o.dy % step; y < size.height; y += step) {
-        canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
-      }
-    }
-
-    final pts = points.map(s).toList();
-    final showReticle = !closed && !crossed;
-    final reticle = snapping ? pts.first : center;
-    final line = crossed ? AppColors.coral : Colors.white;
-    final pulse = (time % 1.3) / 1.3;
-
-    // Surface.
-    if (pts.length >= 3) {
-      canvas.drawPath(
-        Path()..addPolygon(pts, true),
-        Paint()
-          ..color = (crossed ? AppColors.coral : AppColors.lime)
-              .withValues(alpha: closed ? .3 : .14),
-      );
-    }
-
-    // Côtés posés (avec une ombre, comme les traits de Mesures).
-    final shadow = Paint()
-      ..color = const Color(0x59000000)
-      ..strokeWidth = 7
-      ..strokeCap = StrokeCap.round;
-    final solid = Paint()
-      ..color = line
-      ..strokeWidth = 3.5
-      ..strokeCap = StrokeCap.round;
-    final sides = [
-      for (var i = 0; i < pts.length - 1; i++)
-        (pts[i], pts[i + 1], points[i], points[i + 1])
-    ];
-    if ((closed || crossed) && pts.length >= 3) {
-      sides.add((pts.last, pts.first, points.last, points.first));
-    }
-    for (final (a, b, _, _) in sides) {
-      canvas.drawLine(a, b, shadow);
-      canvas.drawLine(a, b, solid);
-    }
-
-    // Côté en cours (pointillé vers le réticule) et fermeture prévue.
-    if (showReticle && pts.isNotEmpty) {
-      if (pts.length >= 2 && !snapping) {
-        _dash(
-            canvas,
-            reticle,
-            pts.first,
-            Paint()
-              ..color = AppColors.white(.3)
-              ..strokeWidth = 1.5);
-      }
-      _dash(
-          canvas,
-          pts.last,
-          reticle,
-          Paint()
-            ..color = const Color(0x59000000)
-            ..strokeWidth = 6
-            ..strokeCap = StrokeCap.round);
-      _dash(
-          canvas,
-          pts.last,
-          reticle,
-          Paint()
-            ..color = Colors.white
-            ..strokeWidth = 3
-            ..strokeCap = StrokeCap.round);
-    }
-
-    // Angles.
-    for (var i = 0; i < pts.length; i++) {
-      final first = i == 0 && pts.length >= 3;
-      canvas.drawCircle(
-          pts[i], first ? 8 : 6.5, Paint()..color = const Color(0x66000000));
-      canvas.drawCircle(pts[i], first ? 7 : 5.5,
-          Paint()..color = first ? AppColors.lime : Colors.white);
-      canvas.drawCircle(pts[i], first ? 3 : 2.2, Paint()..color = _ground);
-    }
-
-    // Longueur de chaque côté.
-    for (final (a, b, wa, wb) in sides) {
-      if ((b - a).distance > 56) {
-        _pill(canvas, (a + b) / 2, _fmtM(meters(wa, wb)));
-      }
-    }
-
-    // Point où le contour se coupe.
-    if (crossPoint != null) {
-      final x = s(crossPoint!);
-      canvas.drawCircle(
-          x,
-          10 + 14 * pulse,
-          Paint()
-            ..color = AppColors.coral.withValues(alpha: .45 * (1 - pulse)));
-      canvas.drawCircle(x, 9, Paint()..color = AppColors.coral);
-      canvas.drawCircle(x, 3.5, Paint()..color = Colors.white);
-    }
-
-    if (!showReticle) return;
-
-    // Précision GPS autour du réticule.
-    final acc = accuracy * _unitsPerMeter * scale;
-    canvas.drawCircle(
-        center,
-        acc,
-        Paint()
-          ..color = (weak ? AppColors.orange : Colors.white)
-              .withValues(alpha: weak ? .14 : .06));
-    canvas.drawCircle(
-      center,
-      acc,
-      Paint()
-        ..color = (weak ? AppColors.orange : Colors.white)
-            .withValues(alpha: weak ? .6 : .2)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1,
-    );
-
-    // Réticule : cercle blanc et point central ; il s'aimante au premier angle.
-    final ring = Paint()
-      ..color = snapping ? AppColors.lime : Colors.white
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5;
-    if (locating) {
-      final a = time * 4;
-      canvas.drawArc(Rect.fromCircle(center: reticle, radius: 22), a,
-          math.pi * 1.4, false, ring);
-    } else {
-      if (snapping) {
-        canvas.drawCircle(
-            reticle,
-            26 + 6 * pulse,
-            Paint()
-              ..color = AppColors.lime.withValues(alpha: .3 * (1 - pulse)));
-        canvas.drawCircle(reticle, 24,
-            Paint()..color = AppColors.lime.withValues(alpha: .22));
-      }
-      canvas.drawCircle(
-          reticle,
-          snapping ? 24 : 22,
-          Paint()
-            ..color = const Color(0x40000000)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 5);
-      canvas.drawCircle(reticle, snapping ? 24 : 22, ring);
-      canvas.drawCircle(reticle, 3.5,
-          Paint()..color = snapping ? AppColors.lime : Colors.white);
-    }
-
-    // Distance en direct, sur le côté en cours.
-    if (pts.isNotEmpty && !snapping) {
-      final len = (reticle - pts.last).distance;
-      final at =
-          len > 90 ? (pts.last + reticle) / 2 : reticle - const Offset(0, 46);
-      _pill(canvas, at, _fmtM(meters(cursor, points.last)), big: true);
-    }
-  }
-
-  void _dash(Canvas canvas, Offset a, Offset b, Paint p) {
-    final d = (b - a).distance;
-    if (d < 1) return;
-    final dir = (b - a) / d;
-    for (var x = 0.0; x < d; x += 14) {
-      canvas.drawLine(a + dir * x, a + dir * math.min(x + 8, d), p);
-    }
-  }
-
-  void _pill(Canvas canvas, Offset at, String text, {bool big = false}) {
-    final tp = TextPainter(
-      text: TextSpan(
-          text: text,
-          style: jakarta(big ? 15 : 11.5,
-              weight: FontWeight.w800, color: AppColors.ink)),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    final r = RRect.fromRectAndRadius(
-      Rect.fromCenter(
-          center: at,
-          width: tp.width + (big ? 22 : 14),
-          height: tp.height + (big ? 10 : 6)),
-      const Radius.circular(99),
-    );
-    canvas.drawRRect(
-        r.shift(const Offset(0, 2)), Paint()..color = const Color(0x55000000));
-    canvas.drawRRect(r, Paint()..color = Colors.white);
-    tp.paint(canvas, at - Offset(tp.width / 2, tp.height / 2));
-  }
-
-  @override
-  bool shouldRepaint(_SurveyPainter old) => true;
 }
 
 /// Bas de l'écran : surface et périmètre, puis annuler · + · terminer.
@@ -1074,7 +808,8 @@ class _Controls extends StatelessWidget {
                   weight: FontWeight.w600, color: AppColors.white(.65)),
             ),
             const SizedBox(height: 12),
-            if (!c.closed.value && !c.crossed.value) ...[
+            // Le relevé automatique se choisit avant le premier angle.
+            if (c.autoTrack.value || n == 0) ...[
               FlatButton(
                 label: c.autoTrack.value
                     ? 'Arrêter le relevé automatique'
@@ -1092,41 +827,30 @@ class _Controls extends StatelessWidget {
               ),
               const SizedBox(height: 14),
             ],
-            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-              AnimatedOpacity(
-                duration: Motion.fast,
-                opacity: n == 0 && !c.closed.value ? .35 : 1,
-                child: _Glass(
-                    size: 54,
-                    onTap: c.undo,
-                    child: const Sym(Symbols.undo_rounded,
-                        size: 24, color: Colors.white)),
-              ),
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               _Shutter(
                   enabled: c.canAdd, snapping: c.snapping, onTap: c.addPoint),
-              AnimatedScale(
-                scale: c.closed.value ? 1.1 : 1,
-                duration: Motion.medium,
-                curve: Curves.elasticOut,
-                child: Pressable(
+              if (n >= 3) ...[
+                const SizedBox(width: 28),
+                Pressable(
                   onTap: c.canFinish ? c.finish : null,
                   child: AnimatedContainer(
                     duration: Motion.medium,
-                    width: 54,
-                    height: 54,
+                    width: 64,
+                    height: 64,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color:
                           c.canFinish ? AppColors.lime : AppColors.white(.12),
                     ),
                     child: Sym(Symbols.check_rounded,
-                        size: 26,
+                        size: 30,
                         color: c.canFinish
                             ? AppColors.forest
                             : AppColors.white(.35)),
                   ),
                 ),
-              ),
+              ],
             ]),
           ]);
         }),
@@ -1183,12 +907,11 @@ class _Glass extends StatelessWidget {
       required this.child,
       this.onTap,
       this.pill = false,
-      this.size = 40,
       this.padding});
   final Widget child;
   final VoidCallback? onTap;
   final bool pill;
-  final double size;
+  static const size = 40.0;
   final EdgeInsets? padding;
 
   @override

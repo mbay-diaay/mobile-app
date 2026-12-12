@@ -1401,24 +1401,21 @@ class SessionService extends GetxService {
   }
 
   /// MO-25 : valide ou renvoie une géométrie (nouvelle version logique côté client).
-  void setPlotStatus(
-    Producer owner,
-    Plot plot, {
-    required String status,
-    required Color statusBg,
-    required Color statusInk,
-    String? motif,
-  }) {
-    final list = [...plotsOf(owner)];
-    final i = list.indexWhere((x) => x.code == plot.code);
-    if (i < 0) return;
-    list[i] =
-        plot.copyWith(status: status, statusBg: statusBg, statusInk: statusInk);
-    plots[owner.code] = list;
-    final label = motif == null || motif.isEmpty
-        ? 'Géométrie · $status · ${plot.code}'
-        : 'Géométrie · $status · ${plot.code} · $motif';
-    pending.add(PendingItem(Symbols.verified_rounded, label));
+  /// Valide la géométrie sur le serveur (s'il connaît la parcelle), puis sur la fiche.
+  Future<void> validatePlot(Producer owner, Plot plot) async {
+    if (owner.remoteId != null && plot.remoteId != null) {
+      await Get.find<ApiClient>().post(
+          '/producers/${owner.remoteId}/plots/${plot.remoteId}/validate');
+    }
+    plots[owner.code] = [
+      for (final other in plotsOf(owner))
+        other.code == plot.code
+            ? other.copyWith(
+                status: 'Validée',
+                statusBg: AppColors.sage,
+                statusInk: AppColors.forest)
+            : other
+    ];
   }
 
   /// File d'attente locale : vente ou charge (M2/M3, saisie rapide).
