@@ -601,9 +601,10 @@ class NewProducerView extends GetView<NewProducerController> {
   Widget build(BuildContext context) {
     final net = Get.find<NetworkService>();
     var i = 0;
+    // Simple fondu : la page arrive de la droite, ses blocs ne remontent pas du bas.
     Widget item(Widget w) => FadeSlideIn(
-        delay: Motion.stagger(i++, base: 120, step: 45),
-        offset: const Offset(0, 24),
+        delay: Motion.stagger(i++, base: 80, step: 30),
+        offset: Offset.zero,
         child: w);
 
     final c = controller;
