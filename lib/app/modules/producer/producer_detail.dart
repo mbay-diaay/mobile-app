@@ -547,8 +547,7 @@ class ProducerDetailView extends GetView<ProducerDetailController> {
                               child: _Action(
                                   icon: action.$1,
                                   label: action.$2,
-                                  onTap: action.$3,
-                                  primary: i == 0)),
+                                  onTap: action.$3)),
                         ],
                       ]),
                     ),
@@ -971,17 +970,12 @@ class _Figure extends StatelessWidget {
       );
 }
 
-/// Action rapide de la fiche (la première en citron).
+/// Action rapide de la fiche : toutes au même niveau, aucune n'a l'air déjà choisie.
 class _Action extends StatelessWidget {
-  const _Action(
-      {required this.icon,
-      required this.label,
-      required this.onTap,
-      this.primary = false});
+  const _Action({required this.icon, required this.label, required this.onTap});
   final IconData icon;
   final String label;
   final VoidCallback onTap;
-  final bool primary;
 
   @override
   Widget build(BuildContext context) => Pressable(
@@ -989,18 +983,16 @@ class _Action extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 12),
           decoration: BoxDecoration(
-              color: primary ? AppColors.lime : Colors.white,
-              borderRadius: BorderRadius.circular(20)),
+              color: Colors.white, borderRadius: BorderRadius.circular(20)),
           child: Column(children: [
             Container(
               width: 38,
               height: 38,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                  color: primary ? AppColors.forest : AppColors.sage,
+                  color: AppColors.sage,
                   borderRadius: BorderRadius.circular(13)),
-              child: Sym(icon,
-                  size: 20, color: primary ? AppColors.lime : AppColors.forest),
+              child: Sym(icon, size: 20, color: AppColors.forest),
             ),
             const SizedBox(height: 6),
             Text(label,
