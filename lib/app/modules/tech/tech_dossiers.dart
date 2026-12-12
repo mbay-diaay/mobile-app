@@ -497,6 +497,9 @@ class TechDossierDetailPage extends StatefulWidget {
 class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
   Map<String, dynamic>? _d;
   List<Map<String, dynamic>> _pieces = [];
+
+  /// Liens signés des pièces, pour afficher les photos (chaque ouverture est tracée).
+  Map<String, String> _links = {};
   String? _error;
   bool _loading = true;
 
@@ -516,6 +519,8 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
         debugPrint('[ERROR][TechDossierDetail.pieces] $e');
         _pieces = [];
       }
+      _links = await _loadLinks(
+          [for (final e in (_d?['documentIds'] as List? ?? const [])) _s(e)]);
     } on ApiException catch (e) {
       _error = e.userMessage;
     } finally {
@@ -628,9 +633,24 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
     }
   }
 
+  Future<Map<String, String>> _loadLinks(List<String> documentIds) async {
+    final links = <String, String>{};
+    Future<void> one(String documentId) async {
+      try {
+        links[documentId] = await _tech.dossierPieceLink(widget.id, documentId);
+      } on ApiException catch (e) {
+        debugPrint('[ERROR][TechDossierDetail.link] $e');
+      }
+    }
+
+    await Future.wait([for (final documentId in documentIds) one(documentId)]);
+    return links;
+  }
+
   Future<void> _openPiece(String documentId) async {
     try {
-      final url = await _tech.dossierPieceLink(widget.id, documentId);
+      final url = _links[documentId] ??
+          await _tech.dossierPieceLink(widget.id, documentId);
       await Get.dialog(
         GestureDetector(
           onTap: Get.back,
@@ -701,12 +721,17 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
             child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(children: [
-                    Text('Avancement',
-                        style: jakarta(15, weight: FontWeight.w800)),
-                    const Spacer(),
-                    _Pill.status(_cap(_status)),
-                  ]),
+                  // Retour à la ligne si le statut est long (« Complément demandé »).
+                  Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        Text('Avancement',
+                            style: jakarta(15, weight: FontWeight.w800)),
+                        _Pill.status(_cap(_status)),
+                      ]),
                   const SizedBox(height: 12),
                   _DossierProgress(_status, large: true),
                   if (_status == 'complément demandé' ||
@@ -759,80 +784,50 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
                   last: true),
             ]),
           ),
-          _Caption('Pièces jointes · ${docs.length}',
+          _Caption('Photos et pièces · ${docs.length}',
               trailing: editable ? _LinkAction('Ajouter', _addDocument) : null),
           if (docs.isEmpty)
             _Card(
               onTap: editable ? _addDocument : null,
               child: _Row(
-                icon: Symbols.attach_file_rounded,
-                title: 'Aucune pièce',
+                icon: Symbols.add_a_photo_rounded,
+                title: 'Aucune photo',
                 sub: editable
-                    ? 'Touchez pour photographier la CNI ou une attestation.'
+                    ? 'Touchez pour photographier la CNI, le producteur ou le terrain.'
                     : null,
               ),
             )
           else
-            Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-              decoration: BoxDecoration(
-                  color: Colors.white, borderRadius: BorderRadius.circular(24)),
-              child: Column(children: [
-                for (final (i, id) in docs.indexed)
-                  Builder(builder: (context) {
-                    final piece =
-                        _pieces.firstWhereOrNull((p) => _s(p['id']) == id);
-                    final (label, icon) = _pieceKinds[_s(piece?['kind'])] ??
-                        ('Pièce ${i + 1}', Symbols.description_rounded);
-                    return Pressable(
-                      onTap: () => _openPiece(id),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        decoration: BoxDecoration(
-                          border: i == docs.length - 1
-                              ? null
-                              : const Border(
-                                  bottom: BorderSide(color: AppColors.divider)),
-                        ),
-                        child: Row(children: [
-                          IconTile(icon,
-                              size: 40,
-                              radius: 13,
-                              bg: AppColors.sage,
-                              iconSize: 20),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(label,
-                                      style:
-                                          jakarta(14, weight: FontWeight.w800)),
-                                  Text(
-                                      _s(piece?['name']).isEmpty
-                                          ? 'Touchez pour voir'
-                                          : _s(piece?['name']),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: jakarta(11.5,
-                                          color: AppColors.muted)),
-                                ]),
-                          ),
-                          if (editable)
-                            SquareIconButton(
-                                size: 36,
-                                icon: Symbols.delete_rounded,
-                                onTap: () => _removeDocument(id, i + 1))
-                          else
-                            const Sym(Symbols.visibility_rounded,
-                                size: 20, color: AppColors.muted),
-                        ]),
+            // Une carte par type de pièce : CNI, producteur, terrain, justificatifs.
+            for (final kind in [..._pieceKinds.keys, ''])
+              Builder(builder: (context) {
+                final ofKind = [
+                  for (final (i, id) in docs.indexed)
+                    if ((_pieceKinds.containsKey(_kindOf(id))
+                            ? _kindOf(id)
+                            : '') ==
+                        kind)
+                      (i, id)
+                ];
+                if (ofKind.isEmpty) return const SizedBox.shrink();
+                final (label, icon) = _pieceKinds[kind] ??
+                    ('Autres pièces', Symbols.description_rounded);
+                return _PieceGroup(
+                  label: label,
+                  icon: icon,
+                  children: [
+                    for (final (i, id) in ofKind)
+                      _PhotoTile(
+                        url: _links[id],
+                        name: _s(_pieces.firstWhereOrNull(
+                            (p) => _s(p['id']) == id)?['name']),
+                        onOpen: () => _openPiece(id),
+                        onRemove:
+                            editable ? () => _removeDocument(id, i + 1) : null,
                       ),
-                    );
-                  }),
-              ]),
-            ),
+                  ],
+                );
+              }),
           if (history.isNotEmpty) ...[
             const _Caption('Historique'),
             _Card(
@@ -869,6 +864,9 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
     );
   }
 
+  String _kindOf(String documentId) =>
+      _s(_pieces.firstWhereOrNull((p) => _s(p['id']) == documentId)?['kind']);
+
   Widget _kv(IconData icon, String k, String v, {bool last = false}) =>
       Container(
         padding: const EdgeInsets.symmetric(vertical: 11),
@@ -891,6 +889,120 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
                     weight: FontWeight.w800, color: AppColors.ink)),
           ),
         ]),
+      );
+}
+
+/// Une carte par type de pièce, avec ses photos en grille de deux.
+class _PieceGroup extends StatelessWidget {
+  const _PieceGroup(
+      {required this.label, required this.icon, required this.children});
+  final String label;
+  final IconData icon;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+            color: Colors.white, borderRadius: BorderRadius.circular(24)),
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            IconTile(icon,
+                size: 34, radius: 11, bg: AppColors.sage, iconSize: 18),
+            const SizedBox(width: 10),
+            Expanded(
+                child:
+                    Text(label, style: jakarta(14.5, weight: FontWeight.w800))),
+            Chip2(
+                label: '${children.length}',
+                bg: AppColors.sage,
+                fg: AppColors.forest,
+                size: 11,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 9, vertical: 3)),
+          ]),
+          const SizedBox(height: 10),
+          LayoutBuilder(builder: (context, box) {
+            final width = (box.maxWidth - 8) / 2;
+            return Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final child in children)
+                SizedBox(width: width, height: width * .75, child: child),
+            ]);
+          }),
+        ]),
+      );
+}
+
+/// Photo d'une pièce ; un toucher l'ouvre en grand, la corbeille la retire.
+class _PhotoTile extends StatelessWidget {
+  const _PhotoTile(
+      {required this.url,
+      required this.name,
+      required this.onOpen,
+      this.onRemove});
+  final String? url;
+  final String name;
+  final VoidCallback onOpen;
+  final VoidCallback? onRemove;
+
+  Widget _fallback() =>
+      Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+        const Sym(Symbols.description_rounded,
+            size: 26, color: AppColors.forest),
+        const SizedBox(height: 4),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Text(name.isEmpty ? 'Document' : name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: jakarta(11, color: AppColors.inkSoft)),
+        ),
+      ]);
+
+  @override
+  Widget build(BuildContext context) => Pressable(
+        scale: .97,
+        onTap: onOpen,
+        child: Container(
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+              color: AppColors.sage, borderRadius: BorderRadius.circular(16)),
+          child: Stack(fit: StackFit.expand, children: [
+            if (url == null)
+              _fallback()
+            else
+              Image.network(url!,
+                  fit: BoxFit.cover,
+                  loadingBuilder: (context, child, progress) => progress == null
+                      ? child
+                      : const Center(
+                          child: SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2.5, color: AppColors.forest))),
+                  errorBuilder: (_, __, ___) => _fallback()),
+            if (onRemove != null)
+              Positioned(
+                right: 6,
+                top: 6,
+                child: Pressable(
+                  onTap: onRemove!,
+                  child: Container(
+                    width: 30,
+                    height: 30,
+                    alignment: Alignment.center,
+                    decoration: const BoxDecoration(
+                        color: Colors.white, shape: BoxShape.circle),
+                    child: const Sym(Symbols.delete_rounded,
+                        size: 17, color: AppColors.redInk),
+                  ),
+                ),
+              ),
+          ]),
+        ),
       );
 }
 
