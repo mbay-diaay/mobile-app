@@ -29,7 +29,6 @@ abstract final class ProducerSeed {
 
   /// Téléphone seed + mot de passe démo (espaces / casse MDP ignorés sur les bords).
   static bool matches({required String phone, required String password}) {
-    return isSeedPhone(phone) &&
-        password.trim() == ProducerSeed.password;
+    return isSeedPhone(phone) && password.trim() == ProducerSeed.password;
   }
 }

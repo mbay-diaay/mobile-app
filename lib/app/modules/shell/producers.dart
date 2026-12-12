@@ -14,6 +14,7 @@ import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
+import '../../widgets/producer_avatar.dart';
 import 'shell.dart';
 
 /// 09 · Recherche producteur
@@ -318,16 +319,7 @@ class ProducerRow extends StatelessWidget {
           Row(children: [
             Hero(
               tag: 'avatar-${p.code}',
-              child: Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                    color: p.tint, borderRadius: BorderRadius.circular(18)),
-                alignment: Alignment.center,
-                child: Text(p.initials,
-                    style: jakarta(16,
-                        weight: FontWeight.w800, color: AppColors.forest)),
-              ),
+              child: ProducerAvatar(p, size: 52, radius: 18),
             ),
             const SizedBox(width: 12),
             Expanded(

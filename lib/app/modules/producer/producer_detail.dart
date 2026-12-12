@@ -322,7 +322,10 @@ class ProducerDetailController extends GetxController {
     return remoteId;
   }
 
-  String? get photoUrl => record.value?['photoUrl'] as String?;
+  /// Photo de la fiche complète une fois chargée ; avant, celle reçue avec la liste.
+  String? get photoUrl => record.value == null
+      ? p.value.photoUrl
+      : record.value!['photoUrl'] as String?;
 
   /// Photo du producteur : prendre, choisir ou retirer.
   Future<void> editPortrait() async {

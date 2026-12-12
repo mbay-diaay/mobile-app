@@ -23,6 +23,7 @@ class Producer {
     this.scoop,
     this.updatedAt,
     this.missing = const [],
+    this.photoUrl,
   });
 
   final String initials;
@@ -59,6 +60,9 @@ class Producer {
   /// Informations du dossier non renseignées (« CNI », « téléphone »…).
   final List<String> missing;
 
+  /// Photo du producteur (envoyée sur la plateforme, à défaut portrait Kobo).
+  final String? photoUrl;
+
   Producer copyWith({
     String? initials,
     String? name,
@@ -76,6 +80,7 @@ class Producer {
     String? scoop,
     DateTime? updatedAt,
     List<String>? missing,
+    String? photoUrl,
   }) =>
       Producer(
         initials: initials ?? this.initials,
@@ -96,6 +101,7 @@ class Producer {
         scoop: scoop ?? this.scoop,
         updatedAt: updatedAt ?? this.updatedAt,
         missing: missing ?? this.missing,
+        photoUrl: photoUrl ?? this.photoUrl,
       );
 
   /// Date d'enregistrement de la fiche.

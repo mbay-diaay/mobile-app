@@ -269,6 +269,10 @@ class ProducerRepository extends GetxService {
       updatedAt: DateTime.tryParse((j['updatedAt'] ?? '').toString()),
       isNew: false,
       missing: missingRecordFields(j),
+      photoUrl: switch (j['photoUrl']) {
+        final String url when url.isNotEmpty => url,
+        _ => null,
+      },
     );
   }
 

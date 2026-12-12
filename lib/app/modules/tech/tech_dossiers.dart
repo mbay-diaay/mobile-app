@@ -339,17 +339,7 @@ class _IncompleteRecordCard extends StatelessWidget {
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
-            Container(
-              width: 48,
-              height: 48,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                  color: producer.tint,
-                  borderRadius: BorderRadius.circular(16)),
-              child: Text(producer.initials,
-                  style: jakarta(15,
-                      weight: FontWeight.w800, color: AppColors.forest)),
-            ),
+            ProducerAvatar(producer),
             const SizedBox(width: 12),
             Expanded(
               child: Column(

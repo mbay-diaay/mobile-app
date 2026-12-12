@@ -12,6 +12,7 @@ import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/filter_chips.dart';
 import '../../widgets/layout.dart';
+import '../../widgets/producer_avatar.dart';
 import 'producers.dart' show InfoTag, producerCooperative;
 import 'shell.dart';
 
@@ -318,17 +319,11 @@ class _TodoCard extends StatelessWidget {
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          Container(
-            width: 48,
-            height: 48,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-                color: producer?.tint ?? AppColors.sage,
-                borderRadius: BorderRadius.circular(16)),
-            child: Text(producer?.initials ?? '?',
-                style: jakarta(15,
-                    weight: FontWeight.w800, color: AppColors.forest)),
-          ),
+          if (producer != null)
+            ProducerAvatar(producer)
+          else
+            const IconTile(Symbols.person_rounded,
+                size: 48, radius: 16, bg: AppColors.sage, iconSize: 22),
           const SizedBox(width: 12),
           Expanded(
             child:
