@@ -75,7 +75,7 @@ class AppMap extends StatelessWidget {
           initialCameraFit: fit.length < 2
               ? null
               : CameraFit.coordinates(
-                  coordinates: fit, padding: fitPadding, maxZoom: 18),
+                  coordinates: fit, padding: fitPadding, maxZoom: 17),
           minZoom: 5,
           maxZoom: 20,
           backgroundColor: AppColors.mapBg,

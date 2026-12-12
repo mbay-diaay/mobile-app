@@ -422,7 +422,20 @@ class SurveyController extends GetxController {
         AppColors.amberSoft,
         AppColors.amberInk,
         areaHa: ha);
-    _showDone(plot);
+    // La parcelle doit avoir un point pour figurer sur la carte.
+    final fix = _origin;
+    var here = fix == null ? null : LatLng(fix.latitude, fix.longitude);
+    if (here == null || !inNiayes(here)) {
+      showToast('Position hors des Niayes : parcelle placée près de Mboro.',
+          icon: Symbols.wrong_location_rounded);
+      here = niayesCenter;
+    }
+    _showDone(plot.copyWith(lat: here.latitude, lng: here.longitude),
+        contour: [
+          for (final corner in niayesParcel(here, ha))
+            geo.LatLng(corner.latitude, corner.longitude)
+        ],
+        estimated: true);
   }
 
   /// Ouvre l'écran de vérification. Rien n'est enregistré avant la validation.
@@ -1612,7 +1625,7 @@ class _PointsSheetState extends State<_PointsSheet> {
     });
   }
 
-  /// Quatre angles d'une parcelle type des Niayes, de la surface annoncée, autour de la position.
+  /// Angles d'un champ vraisemblable de la surface annoncée, autour de la position.
   Future<void> _generate() async {
     final ha = double.tryParse(_size.text.trim().replaceAll(',', '.'));
     if (ha == null || ha <= 0 || ha > 1000) {

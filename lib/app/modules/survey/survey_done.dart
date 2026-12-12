@@ -187,6 +187,10 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Text('Vérifiez la parcelle', style: display(22)),
+                        if (estimated)
+                          Text(
+                              'Forme indicative : le contour n’a pas été relevé.',
+                              style: jakarta(12, color: AppColors.muted)),
                         const SizedBox(height: 4),
                         FadeSlideIn(
                           child: CountUp(

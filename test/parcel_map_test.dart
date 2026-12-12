@@ -28,13 +28,25 @@ void main() {
     expect(MapParcel.fromApi({'producerId': 'p1', 'contour': []}), isNull);
   });
 
-  test('sans contour relevé, un carré de la même surface est dessiné', () {
+  test(
+      'sans contour relevé, une forme irrégulière de la même surface est dessinée',
+      () {
     final parcel = MapParcel.fromApi({
       'producerId': 'p1',
       'areaHa': 1,
       'centroid': {'lat': 15.1, 'lng': -16.9},
     })!;
     expect(parcel.contour, isEmpty);
-    expect(parcel.shape, hasLength(4));
+    expect(parcel.shape.length, greaterThan(4));
+    // Jamais un rectangle : les latitudes ne tombent pas sur deux lignes.
+    expect({for (final p in parcel.shape) p.latitude}.length, greaterThan(3));
+    expect(
+        parcel.shape,
+        MapParcel.fromApi({
+          'producerId': 'p2',
+          'areaHa': 1,
+          'centroid': {'lat': 15.1, 'lng': -16.9},
+        })!
+            .shape);
   });
 }
