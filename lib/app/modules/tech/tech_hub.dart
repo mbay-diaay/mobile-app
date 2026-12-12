@@ -106,6 +106,7 @@ class _TechToolsSectionState extends State<TechToolsSection> {
               final t = _tools[i];
               final badge = t.badgeKey == null ? 0 : (_badges[t.badgeKey] ?? 0);
               return FadeSlideIn(
+                offset: Offset.zero,
                 delay: Motion.stagger(i, base: 300, step: 50),
                 scale: .9,
                 child: Pressable(

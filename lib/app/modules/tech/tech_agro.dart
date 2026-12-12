@@ -112,7 +112,9 @@ class _TechAgroBrowsePageState extends State<TechAgroBrowsePage> {
       ];
 
   Widget _stagger(int i, Widget child) => FadeSlideIn(
-      delay: Motion.stagger(i.clamp(0, 8), base: 60, step: 40), child: child);
+      offset: Offset.zero,
+      delay: Motion.stagger(i.clamp(0, 8), base: 60, step: 40),
+      child: child);
 
   List<Widget> _campaignList() {
     if (_campaigns.isEmpty) return _empty('Aucune campagne');

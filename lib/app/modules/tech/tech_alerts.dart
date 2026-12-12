@@ -70,6 +70,7 @@ class _TechAlertsPageState extends State<TechAlertsPage> {
         else
           for (final (i, a) in items.indexed)
             FadeSlideIn(
+              offset: Offset.zero,
               delay: Motion.stagger(i.clamp(0, 8), base: 60, step: 40),
               child: _Card(
                 onTap: _s(a['type']) == 'operation'

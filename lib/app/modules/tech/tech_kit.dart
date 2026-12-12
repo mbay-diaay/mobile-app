@@ -125,6 +125,7 @@ class _ToolPage extends StatelessWidget {
                             if (i > 0) const SizedBox(width: 8),
                             Expanded(
                               child: FadeSlideIn(
+                                offset: Offset.zero,
                                 delay: Motion.stagger(i, base: 120, step: 70),
                                 child: stats[i],
                               ),
@@ -390,6 +391,7 @@ class _Message extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => FadeSlideIn(
+        offset: Offset.zero,
         child: Container(
           width: double.infinity,
           padding: const EdgeInsets.fromLTRB(20, 26, 20, 22),

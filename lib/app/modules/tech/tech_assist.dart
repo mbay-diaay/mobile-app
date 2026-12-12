@@ -458,6 +458,7 @@ class _Step extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => FadeSlideIn(
+        offset: Offset.zero,
         delay: Motion.stagger(n, base: 40, step: 60),
         child: Padding(
           padding: const EdgeInsets.only(bottom: 8),

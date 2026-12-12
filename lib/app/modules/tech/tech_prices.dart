@@ -204,6 +204,7 @@ class _TechPricesPageState extends State<TechPricesPage> {
       ],
       children: [
         FadeSlideIn(
+          offset: Offset.zero,
           child: SwipeCta.dark(
             label: 'Glissez pour relever un prix',
             icon: Symbols.sell_rounded,
@@ -249,6 +250,7 @@ class _TechPricesPageState extends State<TechPricesPage> {
     return [
       for (final (i, p) in _latest.indexed)
         FadeSlideIn(
+          offset: Offset.zero,
           delay: Motion.stagger(i.clamp(0, 8), base: 60, step: 40),
           child: _Card(
             child: Row(children: [
@@ -293,6 +295,7 @@ class _TechPricesPageState extends State<TechPricesPage> {
     return [
       for (final (i, p) in _history.indexed)
         FadeSlideIn(
+          offset: Offset.zero,
           delay: Motion.stagger(i.clamp(0, 8), base: 60, step: 40),
           child: _Card(
             onTap: p['cancelledAt'] == null ? () => _cancel(p) : null,

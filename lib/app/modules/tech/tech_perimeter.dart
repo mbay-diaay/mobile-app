@@ -94,6 +94,7 @@ class _TechPerimeterPageState extends State<TechPerimeterPage> {
         else ...[
           const _Caption('Producteurs'),
           FadeSlideIn(
+            offset: Offset.zero,
             child: _Card(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -152,6 +153,7 @@ class _TechPerimeterPageState extends State<TechPerimeterPage> {
           else
             for (final (i, sc) in _scoops.indexed)
               FadeSlideIn(
+                offset: Offset.zero,
                 delay: Motion.stagger(i.clamp(0, 8), base: 80, step: 40),
                 child: _Card(
                   onTap: () => _openScoop(sc),

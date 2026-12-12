@@ -131,6 +131,7 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
       ],
       children: [
         FadeSlideIn(
+          offset: Offset.zero,
           child: SwipeCta.dark(
             label: 'Glissez pour remplir un dossier',
             icon: Symbols.edit_note_rounded,
@@ -171,6 +172,7 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
             _Caption('Fiches à compléter · ${_records ?? fiches.length}'),
             for (final (i, producer) in fiches.indexed)
               FadeSlideIn(
+                offset: Offset.zero,
                 delay: Motion.stagger(i.clamp(0, 8), base: 60, step: 40),
                 child: Pressable(
                   scale: .97,
@@ -197,6 +199,7 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
             const _Caption('Dossiers de recensement'),
           for (final (i, d) in shown.indexed)
             FadeSlideIn(
+              offset: Offset.zero,
               delay: Motion.stagger(i.clamp(0, 8), base: 60, step: 40),
               child: Pressable(
                 scale: .97,

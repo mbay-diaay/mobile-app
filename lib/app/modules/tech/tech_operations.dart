@@ -353,6 +353,7 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
       ],
       children: [
         FadeSlideIn(
+          offset: Offset.zero,
           child: SwipeCta.dark(
             label: 'Glissez pour noter une opération',
             icon: Symbols.edit_note_rounded,
@@ -399,6 +400,7 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
     return [
       for (final (i, st) in steps.indexed)
         FadeSlideIn(
+          offset: Offset.zero,
           delay: Motion.stagger(i.clamp(0, 8), base: 60, step: 40),
           child: _Card(
             onTap: () => _new(prefill: st),
@@ -455,6 +457,7 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
     return [
       for (final (i, op) in _ops.indexed)
         FadeSlideIn(
+          offset: Offset.zero,
           delay: Motion.stagger(i.clamp(0, 8), base: 60, step: 40),
           child: _Card(
             onTap: () => _open(op),
