@@ -640,7 +640,7 @@ class SurveyView extends GetView<SurveyController> {
 
 const _ground = Color(0xFF0B1611);
 
-/// Vue « plan » : carte satellite avec le contour relevé et la position, suivie en direct.
+/// Vue « plan » : carte avec le contour relevé et la position, suivie en direct.
 class _PlanMap extends StatefulWidget {
   const _PlanMap({super.key, required this.c});
   final SurveyController c;

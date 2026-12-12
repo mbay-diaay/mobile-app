@@ -18,7 +18,7 @@ import '../../widgets/app_map.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/layout.dart';
 
-/// Carte des parcelles producteur — même stack que [MapTab] (flutter_map, fond Esri).
+/// Carte des parcelles producteur — même stack que [MapTab] (flutter_map, fond OpenStreetMap).
 ///
 /// Pas de spinner plein écran bloquant : seed instantané, API en arrière-plan avec
 /// délai global, empty state clair + retour toujours visible.

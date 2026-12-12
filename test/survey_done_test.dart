@@ -15,7 +15,7 @@ void main() {
     // Les tests n'ont pas de réseau : on ignore les seules tuiles de carte non chargées.
     final report = FlutterError.onError;
     FlutterError.onError = (details) {
-      if (!'${details.exception}'.contains('arcgisonline')) {
+      if (!'${details.exception}'.contains('openstreetmap')) {
         report?.call(details);
       }
     };
