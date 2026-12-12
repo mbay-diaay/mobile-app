@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
@@ -32,6 +33,54 @@ class ProducerDetailController extends GetxController {
     if (!p.value.archived) session.visit(p.value);
     _loadPlots();
     loadAlerts();
+    loadRecord();
+  }
+
+  /// Fiche complète, identité en clair et photos, lues à l'ouverture.
+  final record = Rxn<Map<String, dynamic>>();
+  final orgName = RxnString();
+  final pieces = <Map<String, String>>[].obs;
+  final recordError = RxnString();
+
+  Future<void> loadRecord() async {
+    final id = p.value.remoteId;
+    if (id == null) return;
+    final api = Get.find<ProducersService>();
+    recordError.value = null;
+    try {
+      final values = await api.detail(id);
+      if (canEdit) values.addAll(await api.identity(id));
+      record.value = values;
+      final orgs = await Get.find<ApiClient>()
+          .get('/organisations', query: {'page': 1, 'limit': 100}) as Map;
+      orgName.value = null;
+      for (final o in (orgs['items'] as List? ?? const []).whereType<Map>()) {
+        if (o['id'] == values['orgId']) orgName.value = o['name']?.toString();
+      }
+      pieces.assignAll(await api.pieces(id));
+    } on ApiException catch (e) {
+      debugPrint('[ERROR][ProducerDetail.loadRecord] $e');
+      recordError.value = e.userMessage;
+    }
+  }
+
+  String get phoneNumber =>
+      (record.value?['phone'] ?? p.value.phone).toString();
+
+  Future<void> call() async {
+    final digits = phoneNumber.replaceAll(RegExp(r'[^0-9+]'), '');
+    var opened = false;
+    if (digits.length >= 9) {
+      try {
+        opened = await launchUrl(Uri(scheme: 'tel', path: digits));
+      } on PlatformException catch (e) {
+        debugPrint('[ERROR][ProducerDetail.call] $e');
+      }
+    }
+    if (!opened) {
+      showToast('Appel impossible depuis cet appareil.',
+          icon: Symbols.phone_disabled_rounded);
+    }
   }
 
   /// Alertes qualité de la fiche (`GET /quality/alerts`, filtrées sur ce producteur).
@@ -205,6 +254,7 @@ class ProducerDetailController extends GetxController {
     final updated = await Get.toNamed(Routes.newProducer, arguments: p.value);
     if (updated is! Producer) return;
     p.value = updated;
+    loadRecord();
     showToast(
         updated.remoteId != null
             ? 'Fiche modifiée sur le serveur'
@@ -284,6 +334,7 @@ class ProducerDetailController extends GetxController {
         title: front ? 'Photo recto non envoyée' : 'Photo verso non envoyée',
       );
       if (ok) {
+        loadRecord();
         showToast(
           front ? 'Photo recto envoyée' : 'Photo verso envoyée',
           icon: Symbols.check_circle_rounded,
@@ -366,43 +417,6 @@ class ProducerDetailView extends GetView<ProducerDetailController> {
                     ),
                   ),
                 ]),
-                const SizedBox(height: 14),
-                Row(children: [
-                  for (final (i, a) in [
-                    (
-                      Symbols.call_rounded,
-                      'Appeler',
-                      false,
-                      () => showToast('Appel de ${p.phone}…',
-                          icon: Symbols.call_rounded)
-                    ),
-                    (
-                      Symbols.location_on_rounded,
-                      'Relever parcelle',
-                      true,
-                      controller.surveyPlot
-                    ),
-                    (
-                      Symbols.potted_plant_rounded,
-                      'Cultures',
-                      false,
-                      controller.openCrops
-                    ),
-                  ].indexed) ...[
-                    if (i > 0) const SizedBox(width: 6),
-                    Expanded(
-                      child: FadeSlideIn(
-                        delay: Motion.stagger(i, base: 220, step: 70),
-                        scale: .7,
-                        child: _Action(
-                            icon: a.$1,
-                            label: a.$2,
-                            primary: a.$3,
-                            onTap: a.$4),
-                      ),
-                    ),
-                  ],
-                ]),
               ]),
             ),
             Expanded(
@@ -444,6 +458,50 @@ class ProducerDetailView extends GetView<ProducerDetailController> {
                       ),
                     ),
                     const SizedBox(height: 10),
+                  ],
+                  if (!p.archived) ...[
+                    for (final (i, a) in [
+                      if (controller.canEdit)
+                        (
+                          Symbols.edit_rounded,
+                          'Modifier ses informations',
+                          'Nom, téléphone, CNI, village…',
+                          controller.edit
+                        ),
+                      (
+                        Symbols.location_on_rounded,
+                        'Mesurer une parcelle',
+                        'Faites le tour du champ avec le GPS',
+                        controller.surveyPlot
+                      ),
+                      (
+                        Symbols.potted_plant_rounded,
+                        'Déclarer les cultures',
+                        'Ce qui est semé sur ses parcelles',
+                        controller.openCrops
+                      ),
+                      (
+                        Symbols.call_rounded,
+                        'Appeler le producteur',
+                        'Ouvre le téléphone avec son numéro',
+                        controller.call
+                      ),
+                    ].indexed) ...[
+                      FadeSlideIn(
+                        delay: Motion.stagger(i, base: 180, step: 60),
+                        offset: const Offset(0, 14),
+                        child: _MenuTile(
+                          icon: a.$1,
+                          bg: i == 0 ? AppColors.lime : AppColors.sage,
+                          fg: AppColors.forest,
+                          title: a.$2,
+                          sub: a.$3,
+                          onTap: a.$4,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    const SizedBox(height: 4),
                   ],
                   Obx(() => SegmentedPill(
                         labels: [
@@ -529,17 +587,6 @@ class _MenuSheet extends StatelessWidget {
                   sub: 'Masque la fiche des listes · restaurable',
                   onTap: () => Get.back(result: 'archive'),
                 ),
-                if (canEdit) ...[
-                  const SizedBox(height: 8),
-                  _MenuTile(
-                    icon: Symbols.delete_rounded,
-                    bg: AppColors.redSoft,
-                    fg: AppColors.redInk,
-                    title: 'Supprimer',
-                    sub: 'Efface la fiche du serveur · définitif',
-                    onTap: () => Get.back(result: 'delete'),
-                  ),
-                ],
               ] else
                 _MenuTile(
                   icon: Symbols.unarchive_rounded,
@@ -813,145 +860,136 @@ class _StripePainter extends CustomPainter {
   bool shouldRepaint(_StripePainter old) => false;
 }
 
-class _Action extends StatelessWidget {
-  const _Action(
-      {required this.icon,
-      required this.label,
-      required this.primary,
-      required this.onTap});
-  final IconData icon;
-  final String label;
-  final bool primary;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => Pressable(
-        onTap: onTap,
-        child: Container(
-          height: 58,
-          decoration: BoxDecoration(
-              color: primary ? AppColors.lime : AppColors.white(.08),
-              borderRadius: BorderRadius.circular(16)),
-          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Sym(icon,
-                size: 20,
-                color: primary ? AppColors.forest : AppColors.lime,
-                fill: primary),
-            const SizedBox(height: 3),
-            Text(label,
-                textAlign: TextAlign.center,
-                style: jakarta(10,
-                    weight: primary ? FontWeight.w800 : FontWeight.w700,
-                    color: primary ? AppColors.forest : Colors.white,
-                    height: 1.1)),
-          ]),
-        ),
-      );
-}
-
 class _InfoTab extends StatelessWidget {
   const _InfoTab({required this.p});
   final Producer p;
 
   @override
-  Widget build(BuildContext context) {
-    // Âge et sexe ne viennent pas de l'API : affichés seulement s'ils sont connus.
-    final rows = [
-      ('Téléphone', p.phone),
-      if (p.status != null) ('Statut', _cap(p.status!)),
-      if (p.age > 0) ('Âge', '${p.age} ans'),
-      if (p.sex != '—' && p.sex.isNotEmpty) ('Sexe', p.sex),
-      if (p.createdAt != null) ('Enregistrée le', _date(p.createdAt!)),
-      if (p.updatedAt != null) ('Modifiée le', _date(p.updatedAt!)),
-    ];
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-      decoration: BoxDecoration(
-          color: Colors.white, borderRadius: BorderRadius.circular(22)),
-      child: Column(children: [
-        for (final (i, r) in rows.indexed)
-          FadeSlideIn(
-              delay: Motion.stagger(i, base: 60, step: 50),
-              offset: const Offset(20, 0),
-              child: _InfoRow(r.$1, r.$2)),
-        FadeSlideIn(
-          delay: Motion.stagger(3, base: 60, step: 50),
-          offset: const Offset(20, 0),
-          child: _InfoRow('Village', p.village.isEmpty ? '—' : p.village),
-        ),
-        FadeSlideIn(
-            delay: Motion.stagger(4, base: 60, step: 50),
-            offset: const Offset(20, 0),
-            child: _InfoRow(
-                p.scoop != null ? 'SCOOP' : 'Organisation', p.scoop ?? p.org,
-                last: true)),
-        // ── Photo CNI
-        FadeSlideIn(
-          delay: Motion.stagger(5, base: 60, step: 50),
-          offset: const Offset(20, 0),
-          child: Obx(() {
-            final c = Get.find<ProducerDetailController>();
-            final uploading = c.uploadingCni.value;
-            final hasRemote = p.remoteId != null;
-            return Container(
-              margin: const EdgeInsets.only(top: 10),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                  color: AppColors.sage,
-                  borderRadius: BorderRadius.circular(16)),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(children: [
-                      const Sym(Symbols.badge_rounded,
-                          size: 18, color: AppColors.forest),
-                      const SizedBox(width: 8),
-                      Text('Photos de la CNI',
-                          style: jakarta(12, weight: FontWeight.w800)),
-                      const Spacer(),
-                      if (!hasRemote)
-                        Text('Fiche locale',
-                            style: jakarta(10, color: AppColors.muted)),
-                    ]),
-                    const SizedBox(height: 8),
-                    Row(children: [
-                      Expanded(
-                        child: _CniSlotButton(
-                          label: 'Recto',
-                          enabled: hasRemote && !uploading,
-                          onTap: () => c.uploadCniPhoto(front: true),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _CniSlotButton(
-                          label: 'Verso',
-                          enabled: hasRemote && !uploading,
-                          onTap: () => c.uploadCniPhoto(front: false),
-                        ),
-                      ),
-                    ]),
-                    if (uploading)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Row(children: [
-                          const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2, color: AppColors.forest)),
-                          const SizedBox(width: 8),
-                          Text('Envoi en cours…',
-                              style: jakarta(11, color: AppColors.muted)),
-                        ]),
-                      ),
+  Widget build(BuildContext context) => Obx(() {
+        final c = Get.find<ProducerDetailController>();
+        final record = c.record.value ?? const <String, dynamic>{};
+        String value(String key, String fallback) {
+          final found = (record[key] ?? '').toString().trim();
+          return found.isEmpty ? fallback : found;
+        }
+
+        final names = p.name.split(' ');
+        final born = DateTime.tryParse(value('birthDate', ''));
+        final sex = switch (record['sex']) {
+          'F' => 'Femme',
+          'H' => 'Homme',
+          _ => p.sex,
+        };
+        final years = value('age', p.age > 0 ? '${p.age}' : '');
+        final rows = [
+          ('Prénom', value('firstName', names.first)),
+          ('Nom', value('lastName', names.skip(1).join(' '))),
+          ('Sexe', sex.isEmpty ? '—' : sex),
+          ('Âge', years.isEmpty ? '—' : '$years ans'),
+          ('Né(e) le', born == null ? '—' : _date(born)),
+          ('Téléphone', c.phoneNumber),
+          ('N° de CNI', value('cni', value('cniMasked', '—'))),
+          ('GIE', c.orgName.value ?? '—'),
+          ('Village', value('village', p.village.isEmpty ? '—' : p.village)),
+          if (p.scoop != null) ('Coopérative', p.scoop!),
+          if (p.status != null) ('Statut', _cap(p.status!)),
+          if (p.createdAt != null) ('Enregistrée le', _date(p.createdAt!)),
+        ];
+        final waiting = p.remoteId == null;
+        return Column(children: [
+          if (c.recordError.value != null) ...[
+            FlatButton(
+              label: 'Fiche non chargée · réessayer',
+              icon: Symbols.refresh_rounded,
+              bg: AppColors.amberSoft,
+              fg: AppColors.amberInk,
+              height: 46,
+              radius: 16,
+              onTap: c.loadRecord,
+            ),
+            const SizedBox(height: 8),
+          ],
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            decoration: BoxDecoration(
+                color: Colors.white, borderRadius: BorderRadius.circular(22)),
+            child: Column(children: [
+              for (final (i, r) in rows.indexed)
+                _InfoRow(r.$1, r.$2, last: i == rows.length - 1),
+            ]),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+                color: AppColors.sage, borderRadius: BorderRadius.circular(18)),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(children: [
+                    const Sym(Symbols.badge_rounded,
+                        size: 18, color: AppColors.forest),
+                    const SizedBox(width: 8),
+                    Text('Photos de la CNI',
+                        style: jakarta(12, weight: FontWeight.w800)),
                   ]),
-            );
-          }),
+                  const SizedBox(height: 8),
+                  if (waiting)
+                    Text('Visibles ici après la validation de son dossier.',
+                        style: jakarta(11.5, color: AppColors.muted))
+                  else if (c.pieces.isEmpty)
+                    Text('Aucune photo pour le moment.',
+                        style: jakarta(11.5, color: AppColors.muted))
+                  else
+                    Wrap(spacing: 8, runSpacing: 8, children: [
+                      for (final piece in c.pieces)
+                        _PieceThumb(url: piece['url']!),
+                    ]),
+                  if (!waiting && c.canEdit) ...[
+                    const SizedBox(height: 10),
+                    _CniSlotButton(
+                      label: c.uploadingCni.value
+                          ? 'Envoi en cours…'
+                          : 'Ajouter une photo',
+                      enabled: !c.uploadingCni.value,
+                      onTap: () => c.uploadCniPhoto(front: c.pieces.isEmpty),
+                    ),
+                  ],
+                ]),
+          ),
+        ]);
+      });
+}
+
+/// Vignette d'une pièce ; un toucher l'ouvre en grand.
+class _PieceThumb extends StatelessWidget {
+  const _PieceThumb({required this.url});
+  final String url;
+
+  Widget _image(BoxFit fit) => Image.network(url,
+      fit: fit,
+      errorBuilder: (_, __, ___) => const Center(
+          child: Sym(Symbols.description_rounded,
+              size: 28, color: AppColors.muted)));
+
+  @override
+  Widget build(BuildContext context) => Pressable(
+        onTap: () => Get.dialog(
+          GestureDetector(
+            onTap: Get.back,
+            child: InteractiveViewer(child: _image(BoxFit.contain)),
+          ),
+          barrierColor: const Color(0xE60A140F),
         ),
-      ]),
-    );
-  }
+        child: Container(
+          width: 140,
+          height: 90,
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+              color: Colors.white, borderRadius: BorderRadius.circular(14)),
+          child: _image(BoxFit.cover),
+        ),
+      );
 }
 
 String _cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
@@ -1014,9 +1052,12 @@ class _InfoRow extends StatelessWidget {
                 ? null
                 : const Border(bottom: BorderSide(color: AppColors.divider))),
         child: Row(children: [
+          Text(label, style: jakarta(12, color: AppColors.muted)),
+          const SizedBox(width: 12),
           Expanded(
-              child: Text(label, style: jakarta(12, color: AppColors.muted))),
-          Text(value, style: jakarta(12, weight: FontWeight.w700)),
+              child: Text(value,
+                  textAlign: TextAlign.end,
+                  style: jakarta(13, weight: FontWeight.w700))),
         ]),
       );
 }
@@ -1078,7 +1119,7 @@ class _PlotsTab extends StatelessWidget {
         FadeSlideIn(
           delay: Motion.stagger(2, base: 60),
           child: FlatButton(
-            label: 'Relever une nouvelle parcelle',
+            label: 'Mesurer une nouvelle parcelle',
             icon: Symbols.add_location_alt_rounded,
             dashed: true,
             height: 48,

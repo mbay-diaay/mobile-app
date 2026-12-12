@@ -61,44 +61,94 @@ class NewProducerController extends GetxController {
   /// Photos de la CNI (chemins locaux), toutes deux obligatoires.
   final cniFront = RxnString();
   final cniBack = RxnString();
-  final _formOk = false.obs;
   final _picker = ImagePicker();
   final saving = false.obs;
 
   @override
   void onInit() {
     super.onInit();
-    final e = editing;
-    if (e != null) {
-      final parts = e.name.split(' ');
-      first.text = parts.first;
-      last.text = parts.skip(1).join(' ');
-      sex.value = e.sex == 'Homme' ? 1 : 0;
-      age.text = e.age > 0 ? '${e.age}' : '';
-      phone.text = PhoneSn.format(e.phone
-          .replaceAll(RegExp(r'\D'), '')
-          .replaceFirst(RegExp(r'^221'), ''));
-      village.value = e.village;
-      org.value = e.org;
-      _formOk.value = true;
-      _initial = _snapshot();
-      for (final c in [first, last, phone]) {
-        c.addListener(_recompute);
-      }
-      ever(village, (_) => _recompute());
-    }
     for (final c in [first, last, age, birth, phone, cni]) {
       c.addListener(() => _typed.value++);
-    }
-    for (final c in [first, last]) {
-      c.addListener(() => _formOk.value =
-          first.text.trim().isNotEmpty && last.text.trim().isNotEmpty);
     }
     birth.addListener(() {
       final born = birthDate;
       if (born != null) age.text = '${_ageOf(born)}';
     });
-    if (!isEdit) _loadOrgs();
+    if (isEdit) {
+      _loadForEdit();
+    } else {
+      _loadOrgs();
+    }
+  }
+
+  /// Chargement de la fiche à modifier : tant qu'il dure, rien n'est à enregistrer.
+  final loadingRecord = false.obs;
+
+  Future<void> _loadForEdit() async {
+    final e = editing!;
+    loadingRecord.value = true;
+    final parts = e.name.split(' ');
+    var values = <String, dynamic>{
+      'firstName': parts.first,
+      'lastName': parts.skip(1).join(' '),
+      'sex': switch (e.sex) { 'Femme' => 'F', 'Homme' => 'H', _ => null },
+      'age': e.age > 0 ? e.age : null,
+      'village': e.village,
+      'phone': e.phone.contains('•') ? '' : e.phone,
+    };
+    await _loadOrgs();
+    final api = Get.find<ProducersService>();
+    final id = e.remoteId;
+    if (id != null) {
+      try {
+        values = await api.detail(id);
+        values['phone'] = '';
+        values.addAll(await api.identity(id));
+      } on ApiException catch (error) {
+        debugPrint('[ERROR][NewProducer.loadForEdit] $error');
+        showToast('Fiche non chargée en entier : ${error.userMessage}',
+            icon: Symbols.cloud_off_rounded);
+      }
+    }
+    String text(String key) => (values[key] ?? '').toString();
+    first.text = text('firstName');
+    last.text = text('lastName');
+    sex.value = switch (values['sex']) { 'F' => 0, 'H' => 1, _ => -1 };
+    age.text = text('age');
+    final born = DateTime.tryParse(text('birthDate'));
+    if (born != null) {
+      String two(int n) => n.toString().padLeft(2, '0');
+      birth.text = '${two(born.day)}/${two(born.month)}/${born.year}';
+    }
+    phone.text = PhoneSn.format(text('phone')
+        .replaceAll(RegExp(r'\D'), '')
+        .replaceFirst(RegExp(r'^221'), ''));
+    cni.text = text('cni');
+    village.value = text('village');
+    org.value =
+        orgs.firstWhereOrNull((o) => o['id'] == text('orgId'))?['name'] ?? '';
+    _initial = _snapshot();
+    loadingRecord.value = false;
+    for (final c in [first, last, age, birth, phone, cni]) {
+      c.addListener(_recompute);
+    }
+    everAll([village, org, sex], (_) => _recompute());
+  }
+
+  /// En modification : une fiche ancienne peut rester incomplète, mais rien de faux.
+  List<String> get invalid {
+    _typed.value;
+    final years = ageValue;
+    return [
+      if (first.text.trim().isEmpty) 'prénom',
+      if (age.text.isNotEmpty && (years == null || years < 15 || years > 100))
+        'âge (15 à 100)',
+      if (birth.text.isNotEmpty && birthDate == null) 'date de naissance',
+      if (phone.text.isNotEmpty && !PhoneSn.isValid(phone.text)) 'téléphone',
+      if (cni.text.isNotEmpty &&
+          !RegExp(r'^[12]\d{12}$').hasMatch(cni.text.trim()))
+        'CNI',
+    ];
   }
 
   /// Liste gardée par coopérative pour saisir hors connexion.
@@ -188,7 +238,12 @@ class NewProducerController extends GetxController {
         first.text.trim(),
         last.text.trim(),
         phone.text,
-        village.value
+        village.value,
+        org.value,
+        '${sex.value}',
+        age.text,
+        birth.text,
+        cni.text
       ].join('|');
   void _recompute() => dirty.value = _snapshot() != _initial;
 
@@ -210,7 +265,9 @@ class NewProducerController extends GetxController {
   }
 
   bool get hasCni => cniFront.value != null && cniBack.value != null;
-  bool get canSave => isEdit ? _formOk.value && dirty.value : missing.isEmpty;
+  bool get canSave => isEdit
+      ? !loadingRecord.value && dirty.value && invalid.isEmpty
+      : missing.isEmpty;
 
   /// Propose « Prendre une photo » ou « Choisir dans la galerie » pour une face de la CNI.
   /// Sans caméra (simulateur), on se rabat sur la galerie.
@@ -278,16 +335,38 @@ class NewProducerController extends GetxController {
       if (!go) return;
     }
     saving.value = true;
-    await Future.delayed(const Duration(milliseconds: 500));
+    final sexApi = switch (sex.value) { 0 => 'F', 1 => 'H', _ => null };
+    final id = e.remoteId;
+    if (id != null) {
+      final sent = await runWithRetry(
+          () => Get.find<ProducersService>().update(
+                id,
+                firstName: _cap(first.text),
+                lastName: last.text.trim().isEmpty ? null : _cap(last.text),
+                village: village.value.isEmpty ? null : village.value,
+                phone: phone.text,
+                sex: sexApi,
+                age: ageValue,
+                orgId: orgId,
+                cni: cni.text.trim(),
+                birthDate: birthDateIso,
+              ),
+          title: 'Fiche non modifiée');
+      if (!sent) {
+        saving.value = false;
+        return;
+      }
+    }
     final updated = Get.find<SessionService>().updateProducer(
       e,
       first: _cap(first.text),
       last: last.text.trim().isEmpty ? '' : _cap(last.text),
       village: village.value,
       org: org.value,
-      sex: editing!.sex,
-      age: editing!.age,
+      sex: switch (sex.value) { 0 => 'Femme', 1 => 'Homme', _ => e.sex },
+      age: ageValue,
       phone: phone.text,
+      push: id == null,
     );
     saving.value = false;
     Get.back(result: updated);
@@ -434,7 +513,8 @@ class NewProducerController extends GetxController {
       phone: phone.text,
       cniPhotos: hasCni,
       code: serverCode,
-      remoteId: producerId ?? serverId,
+      // Pas de fiche serveur tant que le dossier n'est pas validé.
+      remoteId: producerId,
       synced: synced,
       // API ou outbox déjà gérés ci-dessus — pas de second POST.
       queueRemote: false,
@@ -559,7 +639,7 @@ class NewProducerView extends GetView<NewProducerController> {
                             caps: true)),
                   ])),
                   const SizedBox(height: 18),
-                  if (!controller.isEdit) ...[
+                  ...[
                     item(Obx(() => Row(children: [
                           for (final (index, label)
                               in const ['Femme', 'Homme'].indexed) ...[
@@ -609,7 +689,7 @@ class NewProducerView extends GetView<NewProducerController> {
                     leading: const SenegalFlag(size: Size(18, 12)),
                   )),
                   const SizedBox(height: 18),
-                  if (!controller.isEdit) ...[
+                  ...[
                     item(Obx(() => _Select(
                           label: 'GIE *',
                           value: controller.org.value.isEmpty
@@ -641,7 +721,7 @@ class NewProducerView extends GetView<NewProducerController> {
                     );
                   })),
                   const SizedBox(height: 18),
-                  if (!controller.isEdit) ...[
+                  ...[
                     item(Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -661,7 +741,7 @@ class NewProducerView extends GetView<NewProducerController> {
                           ),
                         ])),
                     const SizedBox(height: 18),
-                    item(const _CniPhotos()),
+                    if (!controller.isEdit) item(const _CniPhotos()),
                   ],
                   const Spacer(),
                   const SizedBox(height: 16),
@@ -670,6 +750,20 @@ class NewProducerView extends GetView<NewProducerController> {
                         busyLabel: 'Enregistrement…',
                         onConfirm: controller.canSave ? controller.save : null,
                       ))),
+                  if (controller.isEdit) ...[
+                    const SizedBox(height: 8),
+                    Obx(() {
+                      final wrong = controller.invalid;
+                      return Text(
+                          controller.loadingRecord.value
+                              ? 'Chargement de la fiche…'
+                              : wrong.isEmpty
+                                  ? 'Changez ce qu’il faut, puis enregistrez.'
+                                  : 'À corriger : ${wrong.join(', ')}.',
+                          textAlign: TextAlign.center,
+                          style: jakarta(12, color: AppColors.muted));
+                    }),
+                  ],
                   if (!controller.isEdit) ...[
                     const SizedBox(height: 8),
                     Obx(() {

@@ -1027,6 +1027,7 @@ class SessionService extends GetxService {
     required String sex,
     int? age,
     String? phone,
+    bool push = true,
   }) {
     final updated = old.copyWith(
       initials: '${first[0]}${last.isEmpty ? '' : last[0]}'.toUpperCase(),
@@ -1038,8 +1039,10 @@ class SessionService extends GetxService {
       phone: phone == null || phone.isEmpty ? '—' : '+221 $phone',
     );
     _replace(old, updated);
-    _queue(Symbols.edit_rounded, 'Modification · ${updated.name}');
-    _pushUpdate(updated, first, last, phone);
+    if (push) {
+      _queue(Symbols.edit_rounded, 'Modification · ${updated.name}');
+      _pushUpdate(updated, first, last, phone);
+    }
     return updated;
   }
 

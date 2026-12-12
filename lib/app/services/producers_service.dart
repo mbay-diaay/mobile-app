@@ -1,6 +1,7 @@
 import 'package:get/get.dart';
 
 import 'api_client.dart';
+import 'api_config.dart';
 import 'network_service.dart';
 
 /// Appels API producteurs — création **uniquement** via `POST /dossiers` (choix A Aldrich).
@@ -103,6 +104,34 @@ class ProducersService extends GetxService {
       _client.postFile('/dossiers/$dossierId/files', filePath,
           fields: {'kind': kind});
 
+  /// Fiche complète (`GET /producers/:id`) ; téléphone et CNI y sont masqués.
+  Future<Map<String, dynamic>> detail(String producerId) async =>
+      Map<String, dynamic>.from(
+          await _client.get('/producers/$producerId') as Map);
+
+  /// Téléphone et CNI en clair (droit `producer.edit`, lecture tracée).
+  Future<Map<String, dynamic>> identity(String producerId) async =>
+      Map<String, dynamic>.from(
+          await _client.get('/producers/$producerId/identity') as Map);
+
+  /// Pièces de la fiche, avec un lien temporaire pour les afficher.
+  Future<List<Map<String, String>>> pieces(String producerId) async {
+    final data = await _client.get('/producers/$producerId/pieces');
+    final rows = data is List ? data : (data is Map ? data['items'] : null);
+    final found = <Map<String, String>>[];
+    for (final row in (rows as List? ?? const []).whereType<Map>()) {
+      final link = await _client
+          .get('/producers/$producerId/pieces/${row['id']}/link') as Map;
+      found.add({
+        'id': '${row['id']}',
+        'name': '${row['name'] ?? ''}',
+        'kind': '${row['kind'] ?? ''}',
+        'url': ApiConfig.absolute('${link['url']}'),
+      });
+    }
+    return found;
+  }
+
   /// `PATCH /producers/{id}` — `UpdateProducerDto` (fiche déjà existante).
   Future<void> update(
     String producerId, {
@@ -113,8 +142,14 @@ class ProducersService extends GetxService {
     String? sex,
     int? age,
     String? status,
+    String? orgId,
+    String? cni,
+    String? birthDate,
   }) async {
     await _client.patch('/producers/$producerId', body: {
+      if (orgId != null && orgId.isNotEmpty) 'orgId': orgId,
+      if (cni != null && cni.isNotEmpty) 'cni': cni,
+      if (birthDate != null) 'birthDate': birthDate,
       if (firstName != null) 'firstName': firstName,
       if (lastName != null) 'lastName': lastName,
       if (village != null) 'village': village,
