@@ -299,7 +299,8 @@ class ProducerDetailController extends GetxController {
       return;
     }
     final source = await Get.bottomSheet<ImageSource>(
-      SourceSheet(front: front, hasPhoto: false),
+      SourceSheet(
+          title: front ? 'CNI · recto' : 'CNI · verso', hasPhoto: false),
       barrierColor: const Color(0x8C0A140F),
       enterBottomSheetDuration: const Duration(milliseconds: 380),
     );

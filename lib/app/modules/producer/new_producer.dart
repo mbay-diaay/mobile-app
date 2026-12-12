@@ -62,6 +62,10 @@ class NewProducerController extends GetxController {
   /// Photos de la CNI (chemins locaux), toutes deux obligatoires.
   final cniFront = RxnString();
   final cniBack = RxnString();
+
+  /// Facultatives : portrait du producteur et vue de son terrain.
+  final portrait = RxnString();
+  final terrain = RxnString();
   final _picker = ImagePicker();
   final saving = false.obs;
 
@@ -272,11 +276,17 @@ class NewProducerController extends GetxController {
 
   /// Propose « Prendre une photo » ou « Choisir dans la galerie » pour une face de la CNI.
   /// Sans caméra (simulateur), on se rabat sur la galerie.
-  Future<void> takeCni({required bool front}) async {
+  Future<void> takeCni({required bool front}) => _takePhoto(
+      front ? cniFront : cniBack, front ? 'CNI · recto' : 'CNI · verso');
+
+  Future<void> takePortrait() => _takePhoto(portrait, 'Photo du producteur');
+
+  Future<void> takeTerrain() => _takePhoto(terrain, 'Photo du terrain');
+
+  Future<void> _takePhoto(RxnString target, String title) async {
     FocusManager.instance.primaryFocus?.unfocus();
     final source = await Get.bottomSheet<ImageSource>(
-      SourceSheet(
-          front: front, hasPhoto: (front ? cniFront : cniBack).value != null),
+      SourceSheet(title: title, hasPhoto: target.value != null),
       barrierColor: const Color(0x8C0A140F),
       enterBottomSheetDuration: const Duration(milliseconds: 380),
     );
@@ -307,7 +317,7 @@ class NewProducerController extends GetxController {
     }
     if (shot == null) return;
     HapticFeedback.lightImpact();
-    (front ? cniFront : cniBack).value = shot.path;
+    target.value = shot.path;
   }
 
   Producer? _findDuplicate() =>
@@ -453,12 +463,28 @@ class NewProducerController extends GetxController {
       }
     }
 
+    String? portraitPath = portrait.value;
+    String? terrainPath = terrain.value;
+    if (Get.isRegistered<OutboxService>()) {
+      final outbox = Get.find<OutboxService>();
+      if (portraitPath != null) {
+        portraitPath =
+            await outbox.persistCniPhoto(portraitPath, side: 'portrait');
+      }
+      if (terrainPath != null) {
+        terrainPath =
+            await outbox.persistCniPhoto(terrainPath, side: 'terrain');
+      }
+    }
+
     Future<void> enqueueLocal() async {
       if (Get.isRegistered<OutboxService>()) {
         await Get.find<OutboxService>().enqueueProducerCreate({
           ...createPayload,
           if (frontPath != null) 'cniFrontPath': frontPath,
           if (backPath != null) 'cniBackPath': backPath,
+          if (portraitPath != null) 'portraitPath': portraitPath,
+          if (terrainPath != null) 'terrainPath': terrainPath,
         });
       }
     }
@@ -484,13 +510,16 @@ class NewProducerController extends GetxController {
         synced = true;
         serverCode = remote!['code'] as String?;
         serverId = (remote!['dossierId'] ?? remote!['id']) as String?;
-        for (final path in [
-          frontPath ?? cniFront.value,
-          backPath ?? cniBack.value
+        for (final (path, kind) in [
+          (frontPath ?? cniFront.value, 'cni'),
+          (backPath ?? cniBack.value, 'cni'),
+          (portraitPath, 'photo'),
+          (terrainPath, 'terrain'),
         ]) {
           if (serverId == null || path == null) continue;
           final sent = await runWithRetry(
-              () => producersApi.uploadDossierDocument(serverId!, path),
+              () => producersApi.uploadDossierDocument(serverId!, path,
+                  kind: kind),
               title: 'Pièce non envoyée');
           if (!sent) {
             photoFailed = true;
@@ -498,7 +527,7 @@ class NewProducerController extends GetxController {
               await Get.find<OutboxService>().enqueueGeneric(
                 entity: 'dossier_document',
                 operation: 'upload',
-                payload: {'dossierId': serverId, 'path': path},
+                payload: {'dossierId': serverId, 'path': path, 'kind': kind},
               );
             }
           }
@@ -542,7 +571,7 @@ class NewProducerController extends GetxController {
                   ? 'Dossier soumis'
                   : 'Dossier en brouillon',
       'sub': synced
-          ? '${p.name} · ${p.code}.\n${producerId != null ? 'Fiche validée automatiquement.' : submitProblem == null ? 'Dossier envoyé à la coopérative pour validation.' : 'Pas encore envoyé : $submitProblem Terminez-le dans « Dossiers ».'}${photoFailed ? '\nUne pièce CNI n\'a pas été jointe.' : ''}'
+          ? '${p.name} · ${p.code}.\n${producerId != null ? 'Fiche validée automatiquement.' : submitProblem == null ? 'Dossier envoyé à la coopérative pour validation.' : 'Pas encore envoyé : $submitProblem Terminez-le dans « Dossiers ».'}${photoFailed ? '\nUne photo n\'a pas été jointe.' : ''}'
           : '${p.name} · ${p.code}.\nHors ligne : le dossier partira au prochain envoi.',
       'cta': 'Relever sa parcelle',
       'route': Routes.survey,
@@ -755,6 +784,10 @@ class NewProducerView extends GetView<NewProducerController> {
                         ])),
                     const SizedBox(height: 18),
                     if (!controller.isEdit) item(const _CniPhotos()),
+                    if (!controller.isEdit) ...[
+                      const SizedBox(height: 16),
+                      item(const _OptionalPhotos()),
+                    ],
                   ],
                   const Spacer(),
                   const SizedBox(height: 16),
@@ -1292,6 +1325,34 @@ class _CniPhotos extends GetView<NewProducerController> {
       ]);
 }
 
+class _OptionalPhotos extends GetView<NewProducerController> {
+  const _OptionalPhotos();
+
+  @override
+  Widget build(BuildContext context) =>
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+          child: Text('Photo du producteur et de son terrain · facultatif',
+              style:
+                  jakarta(10, weight: FontWeight.w700, color: AppColors.muted)),
+        ),
+        Row(children: [
+          Expanded(
+              child: Obx(() => _CniSlot(
+                  label: 'Producteur',
+                  path: controller.portrait.value,
+                  onTap: controller.takePortrait))),
+          const SizedBox(width: 10),
+          Expanded(
+              child: Obx(() => _CniSlot(
+                  label: 'Terrain',
+                  path: controller.terrain.value,
+                  onTap: controller.takeTerrain))),
+        ]),
+      ]);
+}
+
 /// Une face de la CNI : cadre pointillé vide, ou aperçu de la photo (toucher pour reprendre).
 class _CniSlot extends StatelessWidget {
   const _CniSlot(
@@ -1372,8 +1433,8 @@ class _CniSlot extends StatelessWidget {
 
 /// Choix de la source d'une photo de CNI : appareil photo ou galerie.
 class SourceSheet extends StatelessWidget {
-  const SourceSheet({super.key, required this.front, required this.hasPhoto});
-  final bool front;
+  const SourceSheet({super.key, required this.title, required this.hasPhoto});
+  final String title;
   final bool hasPhoto;
 
   @override
@@ -1389,7 +1450,7 @@ class SourceSheet extends StatelessWidget {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
-                child: Text(front ? 'CNI · recto' : 'CNI · verso',
+                child: Text(title,
                     style:
                         jakarta(16, weight: FontWeight.w800, tracking: -.01)),
               ),

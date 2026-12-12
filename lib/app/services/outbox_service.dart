@@ -193,18 +193,23 @@ class OutboxService extends GetxService {
               created?['code']?.toString() ?? payload['clientCode']?.toString(),
         );
       }
-      for (final side in ['cniFrontPath', 'cniBackPath']) {
+      for (final (side, kind) in [
+        ('cniFrontPath', 'cni'),
+        ('cniBackPath', 'cni'),
+        ('portraitPath', 'photo'),
+        ('terrainPath', 'terrain'),
+      ]) {
         final path = payload[side] as String?;
         if (path == null || path.isEmpty) continue;
         if (!File(path).existsSync()) continue;
         try {
-          await svc.uploadDossierDocument(dossierId, path);
+          await svc.uploadDossierDocument(dossierId, path, kind: kind);
         } catch (e) {
           // Le dossier existe déjà : seule la pièce est rejouée, pas de doublon.
           await enqueueGeneric(
             entity: 'dossier_document',
             operation: 'upload',
-            payload: {'dossierId': dossierId, 'path': path},
+            payload: {'dossierId': dossierId, 'path': path, 'kind': kind},
           );
         }
       }
@@ -232,7 +237,8 @@ class OutboxService extends GetxService {
       if (dossierId == null || path == null) {
         throw StateError('Pièce dossier incomplete');
       }
-      await Get.find<ProducersService>().uploadDossierDocument(dossierId, path);
+      await Get.find<ProducersService>().uploadDossierDocument(dossierId, path,
+          kind: payload['kind'] as String? ?? 'cni');
       return;
     }
     final path = payload['path'] as String?;
