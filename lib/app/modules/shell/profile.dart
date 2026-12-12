@@ -13,6 +13,7 @@ import '../../core/phone_sn.dart';
 import '../../routes/app_routes.dart';
 import '../../services/tenant_service.dart';
 import '../../widgets/choice_sheet.dart';
+import '../../widgets/tenant_avatar.dart';
 import '../../services/auth_service.dart';
 import '../../services/api_client.dart';
 import '../../services/locale_service.dart';
@@ -117,16 +118,32 @@ class _ProfileTabState extends State<ProfileTab> {
     showToast(locale.label, icon: Symbols.translate_rounded);
   }
 
+  /// Logo ou initiales de la coopérative affichée.
+  Widget? _activeTenantAvatar() {
+    final activeId = Get.find<ApiClient>().tenantId;
+    final active = Get.find<TenantService>()
+        .tenants
+        .firstWhereOrNull((t) => t.id == activeId);
+    return active == null
+        ? null
+        : TenantAvatar(name: active.name, logoUrl: active.logoUrl);
+  }
+
   /// Choix de la coopérative active parmi celles liées au compte.
   Future<void> _pickTenant() async {
     final tenants = Get.find<TenantService>();
     final session = Get.find<SessionService>();
+    await tenants.refresh();
     final activeId = Get.find<ApiClient>().tenantId;
     final picked = await showChoiceSheet(
       title: 'Changer de coopérative',
       items: [
         for (final t in tenants.tenants)
-          ChoiceItem(id: t.id, label: t.name, subtitle: t.code),
+          ChoiceItem(
+              id: t.id,
+              label: t.name,
+              subtitle: t.code,
+              leading: TenantAvatar(name: t.name, logoUrl: t.logoUrl)),
       ],
       selectedId: activeId,
     );
@@ -252,6 +269,7 @@ class _ProfileTabState extends State<ProfileTab> {
                 if (canSwitch)
                   row(_Setting(
                     icon: Symbols.apartment_rounded,
+                    leading: _activeTenantAvatar(),
                     title: 'Coopérative',
                     subWidget: Obx(() => Text(
                           s.profile.value?.scoopName ?? s.scoop,
@@ -396,7 +414,11 @@ class _Setting extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.last = false,
+    this.leading,
   });
+
+  /// Remplace l'icône (logo d'une coopérative…).
+  final Widget? leading;
 
   final IconData icon;
   final String title;
@@ -418,12 +440,13 @@ class _Setting extends StatelessWidget {
                 : const Border(bottom: BorderSide(color: AppColors.divider)),
           ),
           child: Row(children: [
-            IconTile(icon,
-                size: 44,
-                radius: 14,
-                bg: AppColors.sage,
-                fg: AppColors.forest,
-                iconSize: 23),
+            leading ??
+                IconTile(icon,
+                    size: 44,
+                    radius: 14,
+                    bg: AppColors.sage,
+                    fg: AppColors.forest,
+                    iconSize: 23),
             const SizedBox(width: 14),
             Expanded(
               child: Column(

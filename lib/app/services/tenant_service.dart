@@ -9,18 +9,24 @@ import 'api_client.dart';
 
 /// Coopérative liée au compte.
 class Tenant {
-  const Tenant({required this.id, required this.code, required this.name});
+  const Tenant(
+      {required this.id, required this.code, required this.name, this.logoUrl});
   final String id;
   final String code;
   final String name;
+
+  /// Adresse temporaire du logo (null sans logo) : les initiales prennent le relais.
+  final String? logoUrl;
 
   factory Tenant.fromJson(Map<String, dynamic> j) => Tenant(
         id: '${j['id'] ?? ''}',
         code: '${j['code'] ?? ''}',
         name: '${j['name'] ?? ''}',
+        logoUrl: j['logoUrl'] as String?,
       );
 
-  Map<String, dynamic> toJson() => {'id': id, 'code': code, 'name': name};
+  Map<String, dynamic> toJson() =>
+      {'id': id, 'code': code, 'name': name, 'logoUrl': logoUrl};
 }
 
 /// Coopératives du technicien et coopérative active. Une seule est affichée à
@@ -33,6 +39,12 @@ class TenantService extends GetxService {
 
   bool _fresh = false;
   Future<Tenant?>? _loading;
+
+  /// Relit la liste (les adresses des logos expirent).
+  Future<void> refresh() async {
+    _fresh = false;
+    await ensure();
+  }
 
   /// Coopérative active, chargée au besoin. Hors ligne : la dernière liste connue.
   Future<Tenant?> ensure({String? preferred}) =>

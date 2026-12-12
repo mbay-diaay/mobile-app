@@ -11,10 +11,14 @@ import 'buttons.dart';
 
 /// Entrée d’une feuille de choix (coopérative, GIE…).
 class ChoiceItem {
-  const ChoiceItem({required this.id, required this.label, this.subtitle});
+  const ChoiceItem(
+      {required this.id, required this.label, this.subtitle, this.leading});
   final String id;
   final String label;
   final String? subtitle;
+
+  /// Vignette à gauche (logo, initiales…).
+  final Widget? leading;
 }
 
 /// Feuille pleine largeur pour remplacer les dropdowns serrés.
@@ -124,6 +128,10 @@ class _ChoiceSheet extends StatelessWidget {
                           ),
                         ),
                         child: Row(children: [
+                          if (it.leading != null) ...[
+                            it.leading!,
+                            const SizedBox(width: 12),
+                          ],
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
