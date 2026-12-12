@@ -376,7 +376,13 @@ class NewProducerController extends GetxController {
       push: id == null,
     );
     saving.value = false;
+    // Après la fermeture : une notification ouverte intercepterait le retour.
     Get.back(result: updated);
+    showSuccess(
+        updated.missing.isEmpty ? 'Dossier complet' : 'Dossier enregistré',
+        updated.missing.isEmpty
+            ? updated.name
+            : '${updated.name} · il manque : ${updated.missing.join(', ')}');
   }
 
   Future<void> save() async {

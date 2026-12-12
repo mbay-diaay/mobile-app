@@ -320,6 +320,7 @@ class SessionService extends GetxService {
   final pending = <PendingItem>[].obs;
   final todoCount = 0.obs;
 
+  /// Activité du jour : comptée par le serveur, avancée ici dès qu'on agit.
   final createdToday = 0.obs;
   final surveyedToday = 0.obs;
   final cropsToday = 0.obs;
@@ -711,6 +712,20 @@ class SessionService extends GetxService {
     } on ApiException catch (e) {
       debugPrint('[ERROR][SessionService.loadProfile] $e');
       return e;
+    }
+  }
+
+  /// Dossiers remplis, parcelles relevées et cultures déclarées aujourd'hui par ce compte.
+  Future<void> loadTodayActivity() async {
+    if (isDemoSeed) return;
+    try {
+      final data = await Get.find<ApiClient>().get('/me/activity/today')
+          as Map<String, dynamic>;
+      createdToday.value = (data['dossiers'] as num?)?.toInt() ?? 0;
+      surveyedToday.value = (data['plots'] as num?)?.toInt() ?? 0;
+      cropsToday.value = (data['crops'] as num?)?.toInt() ?? 0;
+    } on ApiException catch (e) {
+      debugPrint('[ERROR][SessionService.loadTodayActivity] $e');
     }
   }
 

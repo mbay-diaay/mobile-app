@@ -262,11 +262,6 @@ class ProducerDetailController extends GetxController {
     if (updated is! Producer) return;
     p.value = updated;
     loadRecord();
-    showToast(
-        updated.remoteId != null
-            ? 'Fiche modifiée sur le serveur'
-            : 'Fiche modifiée · elle partira au prochain envoi.',
-        icon: Symbols.check_circle_rounded);
   }
 
   /// Archive après confirmation, puis quitte la fiche.

@@ -311,7 +311,7 @@ class _HomeOnline extends StatelessWidget {
                     children: [
                       _Stat(
                           value: s.createdToday.value,
-                          label: 'fiche créée',
+                          label: 'dossier rempli',
                           i: 0),
                       const SizedBox(width: 6),
                       _Stat(

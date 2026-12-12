@@ -36,6 +36,7 @@ class ShellController extends GetxController {
     session.refreshProducers().then((_) => session.loadMissingPlots());
     // Profil et permissions : silencieux si le réseau manque.
     session.loadProfile();
+    session.loadTodayActivity();
   }
 
   /// +1 si on va vers la droite : sert à orienter le glissé entre onglets.
@@ -45,6 +46,8 @@ class ShellController extends GetxController {
     if (i == tab.value) return;
     _previous = tab.value;
     tab.value = i;
+    // Retour à l'accueil : les compteurs du jour sont relus.
+    if (i == 0) Get.find<SessionService>().loadTodayActivity();
   }
 }
 

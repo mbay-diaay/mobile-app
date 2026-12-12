@@ -119,6 +119,8 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
           title: 'Géométrie non validée');
       if (!validated) return;
     }
+    showSuccess(
+        isProducer ? 'Parcelle enregistrée' : 'Parcelle validée', owner.name);
     Get.offNamed(Routes.success, arguments: {
       'title': isProducer ? 'Parcelle enregistrée' : 'Parcelle validée',
       'sub': 'Continuez en ajoutant une culture.',

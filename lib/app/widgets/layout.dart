@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:material_symbols_icons/symbols.dart';
 
 import '../core/app_colors.dart';
 import '../core/app_text.dart';
@@ -301,6 +302,46 @@ void showToast(String message,
     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
     snackPosition: SnackPosition.BOTTOM,
     duration: const Duration(milliseconds: 1900),
+    animationDuration: Motion.medium,
+    forwardAnimationCurve: Motion.spring,
+  );
+}
+
+/// Notification de réussite, en haut de l'écran.
+void showSuccess(String title, [String message = '']) {
+  Get.rawSnackbar(
+    messageText: Row(children: [
+      Container(
+        width: 44,
+        height: 44,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+            color: AppColors.forest, borderRadius: BorderRadius.circular(14)),
+        child:
+            const Icon(Symbols.check_rounded, color: AppColors.lime, size: 26),
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title,
+                  style: jakarta(15,
+                      weight: FontWeight.w800, color: AppColors.forest)),
+              if (message.isNotEmpty)
+                Text(message,
+                    style: jakarta(12.5,
+                        weight: FontWeight.w600, color: AppColors.forest)),
+            ]),
+      ),
+    ]),
+    backgroundColor: AppColors.lime,
+    borderRadius: 22,
+    margin: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+    padding: const EdgeInsets.all(12),
+    snackPosition: SnackPosition.TOP,
+    duration: const Duration(milliseconds: 2800),
     animationDuration: Motion.medium,
     forwardAnimationCurve: Motion.spring,
   );

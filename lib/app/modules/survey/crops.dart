@@ -192,6 +192,7 @@ class CropsController extends GetxController {
                 ),
           ]),
     ];
+    showSuccess('Cultures enregistrées', '${owner.name} · $code');
     Get.offNamed(Routes.success, arguments: {
       'title': 'Cultures déclarées',
       'sub': 'Parcelle $code · ${owner.name} · ${_ha(area)}',
