@@ -23,7 +23,12 @@ Future<void> completeProducerRecord() async {
     enterBottomSheetDuration: const Duration(milliseconds: 380),
   );
   if (picked == null) return;
-  final updated = await Get.toNamed(Routes.newProducer, arguments: picked);
+  await completeRecordOf(picked);
+}
+
+/// Ouvre le formulaire de la fiche de [producer], puis sa fiche pour les photos.
+Future<void> completeRecordOf(Producer producer) async {
+  final updated = await Get.toNamed(Routes.newProducer, arguments: producer);
   if (updated is Producer) {
     await Get.toNamed(Routes.producer, arguments: updated);
   }

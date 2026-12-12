@@ -37,8 +37,14 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
   bool _loading = true;
   String? _filter;
 
-  /// Producteurs dont le dossier n'est pas rempli (null : pas encore compté).
+  /// Producteurs dont la fiche n'est pas remplie (null : pas encore compté).
   int? _records;
+
+  /// Les premières de ces fiches, affichées dans la liste (20 au plus).
+  List<Producer> _incomplete = [];
+
+  /// Filtre spécial : les fiches producteurs à compléter.
+  static const _fichesFilter = 'fiches';
 
   @override
   void initState() {
@@ -48,8 +54,15 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
 
   Future<void> _countRecords() async {
     try {
-      final count = await Get.find<ProducerRepository>().incompleteCount();
-      if (mounted) setState(() => _records = count);
+      final repository = Get.find<ProducerRepository>();
+      final count = await repository.incompleteCount();
+      final firstPage = await repository.fetchPage(limit: 20, incomplete: true);
+      if (mounted) {
+        setState(() {
+          _records = count;
+          _incomplete = firstPage.items;
+        });
+      }
     } on ApiException catch (e) {
       debugPrint('[ERROR][TechDossiers.countRecords] $e');
     }
@@ -76,11 +89,31 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
     await _load();
   }
 
+  /// Filtres : tous, fiches à compléter, puis chaque statut présent.
+  List<(String?, String, int)> get _filters => [
+        (null, 'Tous', _items.length + (_records ?? 0)),
+        if ((_records ?? 0) > 0)
+          (_fichesFilter, 'Fiches à compléter', _records!),
+        for (final st in _dossierStatuses)
+          if (_count((s) => s == st) > 0)
+            (st, _cap(st), _count((s) => s == st)),
+      ];
+
+  Future<void> _completeRecord(Producer producer) async {
+    await completeRecordOf(producer);
+    await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final showFiches = _filter == null || _filter == _fichesFilter;
     final shown = _filter == null
         ? _items
-        : _items.where((d) => _s(d['status']) == _filter).toList();
+        : _filter == _fichesFilter
+            ? const <Map<String, dynamic>>[]
+            : _items.where((d) => _s(d['status']) == _filter).toList();
+    final fiches = showFiches ? _incomplete : const <Producer>[];
+    final filters = _filters;
     return _ToolPage(
       title: 'Dossiers',
       sub: 'Les dossiers des producteurs et leur état de validation.',
@@ -108,25 +141,12 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
           ),
         ),
         const SizedBox(height: 18),
-        _Tabs(
-          labels: [
-            'Tous · ${_items.length}',
-            for (final st in _dossierStatuses)
-              if (_count((s) => s == st) > 0)
-                '${_cap(st)} · ${_count((s) => s == st)}',
-          ],
-          index: _filter == null
-              ? 0
-              : 1 +
-                  _dossierStatuses
-                      .where((st) => _count((s) => s == st) > 0)
-                      .toList()
-                      .indexOf(_filter!),
-          onChanged: (i) => setState(() => _filter = i == 0
-              ? null
-              : _dossierStatuses
-                  .where((st) => _count((s) => s == st) > 0)
-                  .toList()[i - 1]),
+        FilterChips(
+          items: [for (final f in filters) (f.$2, f.$3)],
+          index: filters
+              .indexWhere((f) => f.$1 == _filter)
+              .clamp(0, filters.length - 1),
+          onChanged: (i) => setState(() => _filter = filters[i].$1),
         ),
         const SizedBox(height: 14),
         if (_loading)
@@ -140,13 +160,41 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
             actionLabel: 'Réessayer',
             onAction: _load,
           )
-        else if (shown.isEmpty)
+        else if (shown.isEmpty && fiches.isEmpty)
           const _Message(
             icon: Symbols.folder_open_rounded,
             title: 'Aucun dossier',
             sub: 'Les dossiers de vos recensements apparaîtront ici.',
           )
-        else
+        else ...[
+          if (fiches.isNotEmpty) ...[
+            _Caption('Fiches à compléter · ${_records ?? fiches.length}'),
+            for (final (i, producer) in fiches.indexed)
+              FadeSlideIn(
+                delay: Motion.stagger(i.clamp(0, 8), base: 60, step: 40),
+                child: Pressable(
+                  scale: .97,
+                  onTap: () => _completeRecord(producer),
+                  child: _IncompleteRecordCard(producer),
+                ),
+              ),
+            if ((_records ?? 0) > fiches.length)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: FlatButton(
+                  label: 'Voir les ${_records! - fiches.length} autres',
+                  icon: Symbols.search_rounded,
+                  height: 48,
+                  radius: 16,
+                  onTap: () async {
+                    await completeProducerRecord();
+                    await _load();
+                  },
+                ),
+              ),
+          ],
+          if (shown.isNotEmpty && fiches.isNotEmpty)
+            const _Caption('Dossiers de recensement'),
           for (final (i, d) in shown.indexed)
             FadeSlideIn(
               delay: Motion.stagger(i.clamp(0, 8), base: 60, step: 40),
@@ -156,6 +204,7 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
                 child: _DossierCard(d),
               ),
             ),
+        ],
       ],
     );
   }
@@ -263,6 +312,99 @@ class _DossierCard extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// Producteur déjà enregistré dont la fiche n'est pas remplie, et ce qui manque.
+class _IncompleteRecordCard extends StatelessWidget {
+  const _IncompleteRecordCard(this.producer);
+  final Producer producer;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(24),
+          boxShadow: [
+            BoxShadow(
+                color: AppColors.forest.withValues(alpha: .06),
+                blurRadius: 18,
+                offset: const Offset(0, 6))
+          ],
+        ),
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Container(
+              width: 48,
+              height: 48,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                  color: producer.tint,
+                  borderRadius: BorderRadius.circular(16)),
+              child: Text(producer.initials,
+                  style: jakarta(15,
+                      weight: FontWeight.w800, color: AppColors.forest)),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(producer.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: jakarta(16,
+                            weight: FontWeight.w800, tracking: -.01)),
+                    Text(
+                        [
+                          if (producer.village.isNotEmpty &&
+                              producer.village != '—')
+                            producer.village,
+                          producer.code,
+                        ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: jakarta(12, color: AppColors.muted)),
+                  ]),
+            ),
+            const SizedBox(width: 8),
+            const _Pill('Fiche',
+                bg: AppColors.amberIconBg,
+                fg: AppColors.amberInk,
+                icon: Symbols.edit_note_rounded),
+          ]),
+          if (producer.missing.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final field in producer.missing)
+                _Pill(field, bg: AppColors.amberSoft, fg: AppColors.amberInk),
+            ]),
+          ],
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 10),
+            child: Divider(height: 1, color: AppColors.divider),
+          ),
+          Row(children: [
+            Expanded(
+              child: Text('Touchez pour compléter la fiche',
+                  style: jakarta(12,
+                      weight: FontWeight.w700, color: AppColors.inkSoft)),
+            ),
+            Container(
+              width: 30,
+              height: 30,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                  color: AppColors.forest,
+                  borderRadius: BorderRadius.circular(10)),
+              child: const Sym(Symbols.chevron_right_rounded,
+                  size: 20, color: AppColors.lime),
+            ),
+          ]),
+        ]),
+      );
 }
 
 /// Parcours du dossier jusqu'à la décision de la coopérative, en 4 étapes.

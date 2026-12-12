@@ -22,11 +22,6 @@ class _OfflineClient extends ApiClient {
       throw const ApiException('NETWORK', 'hors ligne');
 }
 
-class _Network extends NetworkService {
-  @override
-  void onInit() {}
-}
-
 void main() {
   // Nom de GIE long et police un peu agrandie : le champ grandit au lieu de déborder.
   testWidgets(
@@ -44,15 +39,15 @@ void main() {
     addTearDown(() => FlutterError.onError = report);
     SharedPreferences.setMockInitialValues({});
     Get.put<SessionService>(_Session());
-    Get.put<NetworkService>(_Network());
+    Get.put<NetworkService>(NetworkService());
     Get.put<ApiClient>(_OfflineClient());
     Get.put(NewProducerController()).org.value =
         'GIE des maraîchères de Notto Gouye Diama et environs';
-    await tester.pumpWidget(GetMaterialApp(
+    await tester.pumpWidget(const GetMaterialApp(
         home: MediaQuery(
-            data: const MediaQueryData(
+            data: MediaQueryData(
                 size: Size(360, 800), textScaler: TextScaler.linear(1.2)),
-            child: const NewProducerView())));
+            child: NewProducerView())));
     await tester.pump(const Duration(seconds: 2));
     expect(find.textContaining('Notto Gouye'), findsOneWidget);
     // Le champ GIE contient tout le nom : il dépasse les 62 px de base.
