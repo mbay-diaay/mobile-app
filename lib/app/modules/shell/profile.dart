@@ -232,134 +232,143 @@ class _ProfileTabState extends State<ProfileTab> {
         );
       }),
       Expanded(
-        child: ListView(
-          physics: const BouncingScrollPhysics(),
-          padding:
-              EdgeInsets.fromLTRB(16, 12, 16, ShellView.bottomInset(context)),
-          children: [
-            _Group(children: [
-              row(_Setting(
-                icon: Symbols.edit_rounded,
-                title: 'Modifier mes informations',
-                sub: 'Nom, téléphone, sexe, âge',
-                onTap: () => Get.toNamed(Routes.accountEdit),
-              )),
-              if (!isProducer && Get.find<TenantService>().tenants.length > 1)
+        // La liste des coopératives peut arriver après l'ouverture du profil.
+        child: Obx(() {
+          final canSwitch =
+              !isProducer && Get.find<TenantService>().tenants.length > 1;
+          i = 0;
+          return ListView(
+            physics: const BouncingScrollPhysics(),
+            padding:
+                EdgeInsets.fromLTRB(16, 12, 16, ShellView.bottomInset(context)),
+            children: [
+              _Group(children: [
                 row(_Setting(
-                  icon: Symbols.apartment_rounded,
-                  title: 'Coopérative',
+                  icon: Symbols.edit_rounded,
+                  title: 'Modifier mes informations',
+                  sub: 'Nom, téléphone, sexe, âge',
+                  onTap: () => Get.toNamed(Routes.accountEdit),
+                )),
+                if (canSwitch)
+                  row(_Setting(
+                    icon: Symbols.apartment_rounded,
+                    title: 'Coopérative',
+                    subWidget: Obx(() => Text(
+                          s.profile.value?.scoopName ?? s.scoop,
+                          style: jakarta(13, color: AppColors.muted),
+                        )),
+                    onTap: _pickTenant,
+                  )),
+                if (Get.find<SessionService>().appRole.value ==
+                    AppRole.producer)
+                  row(_Setting(
+                    icon: Symbols.badge_rounded,
+                    title: 'Ma fiche producteur',
+                    sub: 'Voir ma fiche, demander une correction',
+                    onTap: () => Get.toNamed(Routes.accountFiche),
+                  )),
+                if (!isProducer)
+                  row(_Setting(
+                    icon: Symbols.pin_rounded,
+                    title: 'Changer mon code PIN',
+                    sub: '4 chiffres',
+                    onTap: () =>
+                        Get.toNamed(Routes.pinCreate, arguments: 'change'),
+                  )),
+                row(_Setting(
+                  icon: Symbols.translate_rounded,
+                  title: 'Langue',
                   subWidget: Obx(() => Text(
-                        s.profile.value?.scoopName ?? s.scoop,
+                        locale.label,
                         style: jakarta(13, color: AppColors.muted),
                       )),
-                  onTap: _pickTenant,
+                  onTap: _pickLanguage,
                 )),
-              if (Get.find<SessionService>().appRole.value == AppRole.producer)
+                // Synchronisation : vrai état du réseau + envois en attente.
+                if (!isProducer)
+                  row(_Setting(
+                    icon: Symbols.sync_rounded,
+                    title: 'Synchronisation',
+                    subWidget: Obx(() {
+                      final n = s.pending.length;
+                      final net0 = net.online.value ? 'En ligne' : 'Hors ligne';
+                      return Text(
+                        n == 0
+                            ? '$net0 · tout est envoyé'
+                            : '$net0 · $n en attente d\'envoi',
+                        style: jakarta(13,
+                            color:
+                                n == 0 ? AppColors.muted : AppColors.amberIcon,
+                            weight: n == 0 ? FontWeight.w400 : FontWeight.w700),
+                      );
+                    }),
+                    trailing: Obx(() => _NetDot(online: net.online.value)),
+                    onTap: () => Get.toNamed(Routes.sync),
+                  )),
                 row(_Setting(
-                  icon: Symbols.badge_rounded,
-                  title: 'Ma fiche producteur',
-                  sub: 'Voir ma fiche, demander une correction',
-                  onTap: () => Get.toNamed(Routes.accountFiche),
-                )),
-              if (!isProducer)
-                row(_Setting(
-                  icon: Symbols.pin_rounded,
-                  title: 'Changer mon code PIN',
-                  sub: '4 chiffres',
-                  onTap: () =>
-                      Get.toNamed(Routes.pinCreate, arguments: 'change'),
-                )),
-              row(_Setting(
-                icon: Symbols.translate_rounded,
-                title: 'Langue',
-                subWidget: Obx(() => Text(
-                      locale.label,
-                      style: jakarta(13, color: AppColors.muted),
-                    )),
-                onTap: _pickLanguage,
-              )),
-              // Synchronisation : vrai état du réseau + envois en attente.
-              if (!isProducer)
-                row(_Setting(
-                  icon: Symbols.sync_rounded,
-                  title: 'Synchronisation',
-                  subWidget: Obx(() {
-                    final n = s.pending.length;
-                    final net0 = net.online.value ? 'En ligne' : 'Hors ligne';
-                    return Text(
-                      n == 0
-                          ? '$net0 · tout est envoyé'
-                          : '$net0 · $n en attente d\'envoi',
-                      style: jakarta(13,
-                          color: n == 0 ? AppColors.muted : AppColors.amberIcon,
-                          weight: n == 0 ? FontWeight.w400 : FontWeight.w700),
-                    );
-                  }),
-                  trailing: Obx(() => _NetDot(online: net.online.value)),
-                  onTap: () => Get.toNamed(Routes.sync),
-                )),
-              row(_Setting(
-                icon: Symbols.support_agent_rounded,
-                title: 'Aide et contact',
-                sub: 'Une question ? Écrivez ou appelez le CRADESC',
-                last: true,
-                onTap: _openHelp,
-              )),
-            ]),
-            const SizedBox(height: 12),
-            _Group(children: [
-              row(_Setting(
-                icon: Symbols.policy_rounded,
-                title: 'Légal',
-                sub: 'Confidentialité, conditions, supprimer mon compte',
-                last: true,
-                onTap: () => Get.toNamed(Routes.legal),
-              )),
-            ]),
-            const SizedBox(height: 12),
-            _Group(children: [
-              row(_Setting(
-                icon: Symbols.refresh_rounded,
-                title: 'Actualiser mes données',
-                subWidget: Obx(() => Text(
-                      _refreshing.value
-                          ? 'Mise à jour en cours…'
-                          : (isProducer
-                              ? 'Recharger mon profil depuis le serveur'
-                              : '${s.activeProducers.length} fiches sur ce téléphone'),
-                      style: jakarta(13, color: AppColors.muted),
-                    )),
-                trailing: Obx(() => _refreshing.value
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2.4, color: AppColors.forest),
-                      )
-                    : const SizedBox.shrink()),
-                last: isProducer,
-                onTap: _refresh,
-              )),
-              if (!isProducer)
-                row(_Setting(
-                  icon: Symbols.lock_rounded,
-                  title: 'Verrouiller',
-                  sub: 'Retour au code PIN',
+                  icon: Symbols.support_agent_rounded,
+                  title: 'Aide et contact',
+                  sub: 'Une question ? Écrivez ou appelez le CRADESC',
                   last: true,
-                  onTap: () => Get.offAllNamed(Routes.unlock),
+                  onTap: _openHelp,
                 )),
-            ]),
-            const SizedBox(height: 14),
-            FadeSlideIn(
-              delay: Motion.stagger(i++, base: 150, step: 50),
-              offset: const Offset(30, 0),
-              child: _LogoutButton(onTap: _logout),
-            ),
-            const SizedBox(height: 16),
-            Center(
-                child: Text('v0.1.0', style: mono(11, color: AppColors.gray))),
-          ],
-        ),
+              ]),
+              const SizedBox(height: 12),
+              _Group(children: [
+                row(_Setting(
+                  icon: Symbols.policy_rounded,
+                  title: 'Légal',
+                  sub: 'Confidentialité, conditions, supprimer mon compte',
+                  last: true,
+                  onTap: () => Get.toNamed(Routes.legal),
+                )),
+              ]),
+              const SizedBox(height: 12),
+              _Group(children: [
+                row(_Setting(
+                  icon: Symbols.refresh_rounded,
+                  title: 'Actualiser mes données',
+                  subWidget: Obx(() => Text(
+                        _refreshing.value
+                            ? 'Mise à jour en cours…'
+                            : (isProducer
+                                ? 'Recharger mon profil depuis le serveur'
+                                : '${s.activeProducers.length} fiches sur ce téléphone'),
+                        style: jakarta(13, color: AppColors.muted),
+                      )),
+                  trailing: Obx(() => _refreshing.value
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2.4, color: AppColors.forest),
+                        )
+                      : const SizedBox.shrink()),
+                  last: isProducer,
+                  onTap: _refresh,
+                )),
+                if (!isProducer)
+                  row(_Setting(
+                    icon: Symbols.lock_rounded,
+                    title: 'Verrouiller',
+                    sub: 'Retour au code PIN',
+                    last: true,
+                    onTap: () => Get.offAllNamed(Routes.unlock),
+                  )),
+              ]),
+              const SizedBox(height: 14),
+              FadeSlideIn(
+                delay: Motion.stagger(i++, base: 150, step: 50),
+                offset: const Offset(30, 0),
+                child: _LogoutButton(onTap: _logout),
+              ),
+              const SizedBox(height: 16),
+              Center(
+                  child:
+                      Text('v0.1.0', style: mono(11, color: AppColors.gray))),
+            ],
+          );
+        }),
       ),
     ]);
   }
