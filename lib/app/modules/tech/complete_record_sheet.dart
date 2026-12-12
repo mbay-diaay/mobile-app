@@ -163,13 +163,35 @@ class _IncompleteRecordsSheetState extends State<_IncompleteRecordsSheet> {
                       child: ListTile(
                         title: Text(producer.name,
                             style: jakarta(15, weight: FontWeight.w800)),
-                        subtitle: Text(
-                            missing.isEmpty
-                                ? 'À vérifier'
-                                : 'Manque : ${missing.join(', ')}',
-                            style: jakarta(12.5, color: AppColors.muted)),
-                        trailing: const Sym(Symbols.chevron_right_rounded,
-                            size: 22, color: AppColors.faint),
+                        // Ce qui manque ressort en ambre, le chevron en vert plein.
+                        subtitle: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Container(
+                            margin: const EdgeInsets.only(top: 6),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                                color: AppColors.amberSoft,
+                                borderRadius: BorderRadius.circular(99)),
+                            child: Text(
+                                missing.isEmpty
+                                    ? 'À vérifier'
+                                    : 'Manque : ${missing.join(', ')}',
+                                style: jakarta(12,
+                                    weight: FontWeight.w800,
+                                    color: AppColors.amberInk)),
+                          ),
+                        ),
+                        trailing: Container(
+                          width: 36,
+                          height: 36,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                              color: AppColors.forest,
+                              borderRadius: BorderRadius.circular(12)),
+                          child: const Sym(Symbols.chevron_right_rounded,
+                              size: 24, color: AppColors.lime),
+                        ),
                         onTap: () => Get.back(result: producer),
                       ),
                     ),
