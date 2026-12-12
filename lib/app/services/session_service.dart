@@ -471,6 +471,7 @@ class SessionService extends GetxService {
     var n = 0;
     for (final p in activeProducers) {
       if (p.isNew) n++;
+      if (_plotsUnknown(p)) continue;
       final pls = plotsOf(p);
       if (pls.isEmpty) {
         n++;
@@ -484,29 +485,62 @@ class SessionService extends GetxService {
     todoCount.value = n;
   }
 
-  /// Todos dérivés de la session (hors seed MockData).
+  /// Parcelles pas encore lues sur le serveur : on ne sait pas ce qui manque.
+  bool _plotsUnknown(Producer p) =>
+      p.remoteId != null && !plots.containsKey(p.code);
+
+  bool _loadingMissingPlots = false;
+
+  /// Lit les parcelles des fiches pas encore ouvertes (4 à la fois), pour que
+  /// « À compléter » ne demande que ce qui manque vraiment.
+  Future<void> loadMissingPlots() async {
+    if (_loadingMissingPlots) return;
+    _loadingMissingPlots = true;
+    final missing = [
+      for (final p in activeProducers)
+        if (_plotsUnknown(p)) p
+    ];
+    try {
+      for (var i = 0; i < missing.length; i += 4) {
+        await Future.wait([
+          for (final p in missing.skip(i).take(4))
+            loadPlots(p).catchError((Object e) {
+              debugPrint('[ERROR][SessionService.loadMissingPlots] $e');
+            }),
+        ]);
+      }
+    } finally {
+      _loadingMissingPlots = false;
+    }
+  }
+
+  /// Todos dérivés de la session (hors seed MockData) : une personne, une action par ligne.
+  /// Les fiches d'abord, puis les cultures manquantes, puis les parcelles à relever.
   List<TodoItem> buildTodos() {
     if (usingDemoCatalog.value) return MockData.todos;
-    final out = <TodoItem>[];
+    final records = <TodoItem>[];
+    final crops = <TodoItem>[];
+    final surveys = <TodoItem>[];
     for (final p in activeProducers) {
       if (p.isNew) {
-        out.add(TodoItem(
+        records.add(TodoItem(
           Symbols.person_rounded,
           AppColors.amberSoft,
           AppColors.amberInk,
-          'Compléter la fiche',
           p.name,
+          'Compléter la fiche',
           producer: p,
         ));
       }
+      if (_plotsUnknown(p)) continue;
       final pls = plotsOf(p);
       if (pls.isEmpty) {
-        out.add(TodoItem(
+        surveys.add(TodoItem(
           Symbols.pentagon_rounded,
           AppColors.blueSoft,
           AppColors.blueInk,
-          'Relever une parcelle',
           p.name,
+          'Relever une parcelle',
           isPlot: true,
           producer: p,
         ));
@@ -514,19 +548,20 @@ class SessionService extends GetxService {
       for (final pl in pls) {
         final plan = cropPlans[pl.code];
         if (plan == null || plan.values.every((l) => l.isEmpty)) {
-          out.add(TodoItem(
+          crops.add(TodoItem(
             Symbols.eco_rounded,
             AppColors.sage,
             AppColors.forest,
-            'Déclarer les cultures · ${pl.code}',
-            '${pl.code} · ${p.name}',
+            p.name,
+            'Ajouter les cultures · ${pl.code}',
             isPlot: true,
             producer: p,
+            plot: pl,
           ));
         }
       }
     }
-    return out;
+    return [...records, ...crops, ...surveys];
   }
 
   int _nextProducer = 20;
@@ -1404,8 +1439,8 @@ class SessionService extends GetxService {
   /// Valide la géométrie sur le serveur (s'il connaît la parcelle), puis sur la fiche.
   Future<void> validatePlot(Producer owner, Plot plot) async {
     if (owner.remoteId != null && plot.remoteId != null) {
-      await Get.find<ApiClient>().post(
-          '/producers/${owner.remoteId}/plots/${plot.remoteId}/validate');
+      await Get.find<ApiClient>()
+          .post('/producers/${owner.remoteId}/plots/${plot.remoteId}/validate');
     }
     plots[owner.code] = [
       for (final other in plotsOf(owner))
@@ -1536,6 +1571,7 @@ class SessionService extends GetxService {
     };
     cropsToday.value++;
     _removedCrops = before;
+    refreshTodoCount();
   }
 
   List<Crop> _removedCrops = const [];

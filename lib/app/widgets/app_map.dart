@@ -82,8 +82,8 @@ class AppMap extends StatelessWidget {
             alignment: Alignment.bottomLeft,
             child: Padding(
               padding: const EdgeInsets.all(4),
-              child: Text('© Esri',
-                  style: jakarta(9, color: AppColors.white(.7))),
+              child:
+                  Text('© Esri', style: jakarta(9, color: AppColors.white(.7))),
             ),
           ),
         ],

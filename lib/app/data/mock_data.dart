@@ -101,7 +101,7 @@ class Producer {
 
 class TodoItem {
   const TodoItem(this.icon, this.bg, this.ink, this.title, this.subtitle,
-      {this.isPlot = false, this.producer});
+      {this.isPlot = false, this.producer, this.plot});
   final IconData icon;
   final Color bg;
   final Color ink;
@@ -111,6 +111,9 @@ class TodoItem {
 
   /// Fiche à ouvrir pour compléter.
   final Producer? producer;
+
+  /// Parcelle sans culture : la tâche ouvre directement ses cultures.
+  final Plot? plot;
 }
 
 class SyncIssue {

@@ -87,8 +87,15 @@ class ProducerDetailController extends GetxController {
   final alerts = <QualityAlert>[].obs;
   final loadingAlerts = false.obs;
   final alertsError = RxnString();
+
+  /// Les alertes qualité ne concernent pas tous les rôles (le serveur répond 403).
+  bool get canSeeAlerts =>
+      session.permissions.isEmpty ||
+      session.can('quality.review') ||
+      session.can('alert.manage');
+
   Future<void> loadAlerts() async {
-    if (p.value.remoteId == null) return;
+    if (p.value.remoteId == null || !canSeeAlerts) return;
     loadingAlerts.value = true;
     try {
       alerts.assignAll(await Get.find<QualityService>().alertsFor(p.value));
@@ -507,7 +514,8 @@ class ProducerDetailView extends GetView<ProducerDetailController> {
                         labels: [
                           'Infos',
                           'Parcelles (${controller.plots.length})',
-                          'Alertes (${controller.alerts.where((a) => a.isOpen).length})'
+                          if (controller.canSeeAlerts)
+                            'Alertes (${controller.alerts.where((a) => a.isOpen).length})'
                         ],
                         index: controller.tab.value,
                         onChanged: (i) => controller.tab.value = i,

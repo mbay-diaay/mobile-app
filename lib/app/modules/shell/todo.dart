@@ -27,9 +27,25 @@ class TodoController extends GetxController {
     };
   }
 
+  @override
+  void onReady() {
+    super.onReady();
+    if (!session.isDemoSeed) session.loadMissingPlots();
+  }
+
+  /// Ouvre directement l'écran de l'action demandée.
   void open(TodoItem t) {
     final p = t.producer;
-    if (p != null) Get.toNamed(Routes.producer, arguments: p);
+    if (p == null) return;
+    final plot = t.plot;
+    if (plot != null) {
+      Get.toNamed(Routes.crops,
+          arguments: {'code': plot.code, 'owner': p, 'area': plot.areaHa});
+    } else if (t.isPlot && session.can('plot.survey')) {
+      Get.toNamed(Routes.survey, arguments: p);
+    } else {
+      Get.toNamed(Routes.producer, arguments: p);
+    }
   }
 }
 
