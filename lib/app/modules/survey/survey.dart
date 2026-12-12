@@ -19,6 +19,7 @@ import '../../core/niayes.dart';
 import '../../core/app_theme.dart';
 import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
+import '../../services/parcel_sample.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/app_map.dart';
@@ -422,19 +423,17 @@ class SurveyController extends GetxController {
         AppColors.amberSoft,
         AppColors.amberInk,
         areaHa: ha);
-    // La parcelle doit avoir un point pour figurer sur la carte.
+    // La parcelle doit avoir une position pour figurer sur la carte.
     final fix = _origin;
-    var here = fix == null ? null : LatLng(fix.latitude, fix.longitude);
-    if (here == null || !inNiayes(here)) {
-      showToast('Position hors des Niayes : parcelle placée près de Mboro.',
-          icon: Symbols.wrong_location_rounded);
-      here = niayesCenter;
-    }
-    _showDone(plot.copyWith(lat: here.latitude, lng: here.longitude),
-        contour: [
-          for (final corner in niayesParcel(here, ha))
-            geo.LatLng(corner.latitude, corner.longitude)
-        ],
+    final corners = await _testCorners(
+        ha, fix == null ? null : LatLng(fix.latitude, fix.longitude));
+    _showDone(
+        plot.copyWith(
+            lat: corners.fold<double>(0, (sum, c) => sum + c.latitude) /
+                corners.length,
+            lng: corners.fold<double>(0, (sum, c) => sum + c.longitude) /
+                corners.length),
+        contour: [for (final c in corners) geo.LatLng(c.latitude, c.longitude)],
         estimated: true);
   }
 
@@ -1636,22 +1635,15 @@ class _PointsSheetState extends State<_PointsSheet> {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _generating = true);
     final p = await _position();
+    final here = p == null ? null : LatLng(p.latitude, p.longitude);
+    final corners = await _testCorners(ha, here);
     if (!mounted) return;
     setState(() {
       _generating = false;
-      if (p == null) return;
-      final here = LatLng(p.latitude, p.longitude);
-      final away = !inNiayes(here);
-      if (away) {
-        showToast(
-            'Vous n’êtes pas dans les Niayes : parcelle placée près de Mboro.',
-            icon: Symbols.wrong_location_rounded);
-      }
-      final corners = niayesParcel(away ? niayesCenter : here, ha);
-      while (_rows.length > 4) {
+      while (_rows.length > corners.length) {
         _rows.removeLast().dispose();
       }
-      while (_rows.length < 4) {
+      while (_rows.length < corners.length) {
         _rows.add(_PointRow());
       }
       for (final (i, corner) in corners.indexed) {
@@ -1671,7 +1663,7 @@ class _PointsSheetState extends State<_PointsSheet> {
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text('Générer les points',
               style: jakarta(13, weight: FontWeight.w800)),
-          Text('Forme courante des Niayes, à partir de la surface. Estimation.',
+          Text('À partir d’un vrai contour de la base, à la surface saisie.',
               style: jakarta(11.5, color: AppColors.muted)),
           const SizedBox(height: 8),
           Row(children: [
@@ -2033,4 +2025,14 @@ class _ModePicker extends StatelessWidget {
           ),
         ),
       );
+}
+
+/// Angles d'essai : un vrai contour de la base ; à défaut, une forme inventée, et on le dit.
+Future<List<LatLng>> _testCorners(double hectares, LatLng? here) async {
+  final real = await realParcel(hectares, around: here);
+  if (real != null) return real;
+  showToast('Aucun contour réel disponible : forme inventée.',
+      icon: Symbols.info_rounded);
+  return niayesParcel(
+      here != null && inNiayes(here) ? here : niayesCenter, hectares);
 }

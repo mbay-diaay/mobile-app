@@ -101,7 +101,8 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
     if (_saved == null) {
       final sent = await runWithRetry(() async {
         final id = await session.sendPlot(owner, plot,
-            contour: hasContour
+            // Points de test compris : le technicien les garde pour voir la forme sur la carte.
+            contour: contour.length >= 3 && (hasContour || !isProducer)
                 ? [
                     for (final point in contour)
                       [point.latitude, point.longitude]
@@ -119,10 +120,11 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
           title: 'Géométrie non validée');
       if (!validated) return;
     }
-    showSuccess(
-        isProducer ? 'Parcelle enregistrée' : 'Parcelle validée', owner.name);
+    final title =
+        hasContour && !isProducer ? 'Parcelle validée' : 'Parcelle enregistrée';
+    showSuccess(title, owner.name);
     Get.offNamed(Routes.success, arguments: {
-      'title': isProducer ? 'Parcelle enregistrée' : 'Parcelle validée',
+      'title': title,
       'sub': 'Continuez en ajoutant une culture.',
       'cta': 'Ajouter une culture',
       'route': Routes.crops,
@@ -189,7 +191,7 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
                         Text('Vérifiez la parcelle', style: display(22)),
                         if (estimated)
                           Text(
-                              'Forme indicative : le contour n’a pas été relevé.',
+                              'Points de test : le contour n’a pas été relevé.',
                               style: jakarta(12, color: AppColors.muted)),
                         const SizedBox(height: 4),
                         FadeSlideIn(
@@ -207,7 +209,9 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
                         ),
                         const SizedBox(height: 14),
                         SwipeCta(
-                          label: 'Glissez pour valider',
+                          label: estimated
+                              ? 'Glissez pour enregistrer'
+                              : 'Glissez pour valider',
                           busyLabel: 'Validation…',
                           icon: Symbols.verified_rounded,
                           onConfirm: _validate,
