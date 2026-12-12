@@ -80,8 +80,11 @@ class ProducersService extends GetxService {
   }
 
   /// Envoie le dossier à la coopérative (champs complets et une pièce au moins).
-  Future<void> submit(String dossierId) =>
-      _client.post('/dossiers/$dossierId/submit', body: {});
+  /// Renvoie l'identifiant de la fiche si le serveur a validé automatiquement.
+  Future<String?> submit(String dossierId) async {
+    final data = await _client.post('/dossiers/$dossierId/submit', body: {});
+    return data is Map ? data['producerId']?.toString() : null;
+  }
 
   Future<String?> _scoopId() async {
     final active = _client.tenantId;

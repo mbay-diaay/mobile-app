@@ -291,8 +291,10 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
 
   Future<void> _submit() async {
     try {
-      await _tech.submitDossier(widget.id);
-      _toastOk('Dossier envoyé à la coopérative');
+      final sent = await _tech.submitDossier(widget.id);
+      _toastOk(sent['status'] == 'approuvé'
+          ? 'Fiche validée : le producteur est enregistré'
+          : 'Dossier envoyé à la coopérative');
       await _load();
     } on ApiException catch (e) {
       _toastError(e);

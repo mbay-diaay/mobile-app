@@ -346,6 +346,7 @@ class NewProducerController extends GetxController {
           org: orgId,
         );
     String? submitProblem;
+    String? producerId;
     // Persiste les CNI hors cache temporaire (sinon perdues hors ligne).
     String? frontPath;
     String? backPath;
@@ -413,7 +414,7 @@ class NewProducerController extends GetxController {
         // Le serveur exige au moins une pièce : on soumet après les photos.
         if (serverId != null) {
           try {
-            await producersApi.submit(serverId);
+            producerId = await producersApi.submit(serverId);
           } on ApiException catch (e) {
             submitProblem = e.userMessage;
           }
@@ -433,7 +434,7 @@ class NewProducerController extends GetxController {
       phone: phone.text,
       cniPhotos: hasCni,
       code: serverCode,
-      remoteId: serverId,
+      remoteId: producerId ?? serverId,
       synced: synced,
       // API ou outbox déjà gérés ci-dessus — pas de second POST.
       queueRemote: false,
@@ -442,11 +443,13 @@ class NewProducerController extends GetxController {
     Get.offNamed(Routes.success, arguments: {
       'title': !synced
           ? 'Fiche enregistrée'
-          : submitProblem == null
-              ? 'Dossier soumis'
-              : 'Dossier en brouillon',
+          : producerId != null
+              ? 'Producteur enregistré'
+              : submitProblem == null
+                  ? 'Dossier soumis'
+                  : 'Dossier en brouillon',
       'sub': synced
-          ? '${p.name} · ${p.code}.\n${submitProblem == null ? 'Dossier envoyé à la coopérative pour validation.' : 'Pas encore envoyé : $submitProblem Terminez-le dans « Dossiers ».'}${photoFailed ? '\nUne pièce CNI n\'a pas été jointe.' : ''}'
+          ? '${p.name} · ${p.code}.\n${producerId != null ? 'Fiche validée automatiquement.' : submitProblem == null ? 'Dossier envoyé à la coopérative pour validation.' : 'Pas encore envoyé : $submitProblem Terminez-le dans « Dossiers ».'}${photoFailed ? '\nUne pièce CNI n\'a pas été jointe.' : ''}'
           : '${p.name} · ${p.code}.\nHors ligne : le dossier partira au prochain envoi.',
       'cta': 'Relever sa parcelle',
       'route': Routes.survey,
