@@ -85,7 +85,7 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
 
   Future<void> _openDetail(Map<String, dynamic> d) async {
     await Get.to(() => TechDossierDetailPage(id: _s(d['id'])),
-        transition: Transition.rightToLeft);
+        transition: Transition.cupertino);
     await _load();
   }
 

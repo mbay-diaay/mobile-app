@@ -33,7 +33,7 @@ Future<void> openFicheComplete() async {
   await space.loadFiche();
   await Get.to<bool>(
     () => const FicheCompleteView(),
-    transition: Transition.downToUp,
+    transition: Transition.cupertino,
     duration: Motion.page,
   );
   await space.loadFiche();

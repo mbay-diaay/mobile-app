@@ -536,7 +536,7 @@ class MyDossierView extends StatelessWidget {
 
   static Future<void> _openForm(_DossierController c) async => Get.to<void>(
         () => _DossierForm(controller: c),
-        transition: Transition.downToUp,
+        transition: Transition.cupertino,
         duration: Motion.page,
       );
 }

@@ -683,7 +683,7 @@ Future<void> showNewCampaignSheet(
     {bool startNow = true, Campaign? edit}) async {
   final created = await Get.to<bool>(
     () => _NewCampaignSheet(startNow: startNow, edit: edit),
-    transition: Transition.downToUp,
+    transition: Transition.cupertino,
     duration: Motion.page,
   );
   if (created == true) await Get.find<ProducerSpace>().load();

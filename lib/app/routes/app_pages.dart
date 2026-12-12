@@ -106,13 +106,13 @@ abstract final class AppPages {
     GetPage(
       name: Routes.producerExpenseNew,
       page: () => const ExpenseFormView(),
-      transition: Transition.downToUp,
+      transition: Transition.cupertino,
       transitionDuration: Motion.page,
     ),
     GetPage(
       name: Routes.producerSaleNew,
       page: () => const SaleFormView(),
-      transition: Transition.downToUp,
+      transition: Transition.cupertino,
       transitionDuration: Motion.page,
     ),
     GetPage(
@@ -167,20 +167,20 @@ abstract final class AppPages {
       name: Routes.newProducer,
       page: () => const NewProducerView(),
       binding: BindingsBuilder.put(() => NewProducerController()),
-      transition: Transition.downToUp,
+      transition: Transition.cupertino,
     ),
     GetPage(name: Routes.producerSpace, page: () => const ProducerSpaceView()),
     GetPage(
       name: Routes.correctionRequest,
       page: () => const CorrectionRequestView(),
       binding: BindingsBuilder.put(() => CorrectionRequestController()),
-      transition: Transition.downToUp,
+      transition: Transition.cupertino,
     ),
     GetPage(
       name: Routes.survey,
       page: () => const SurveyView(),
       binding: BindingsBuilder.put(() => SurveyController()),
-      transition: Transition.downToUp,
+      transition: Transition.cupertino,
     ),
     GetPage(
         name: Routes.surveyDone,
@@ -198,18 +198,18 @@ abstract final class AppPages {
       name: Routes.quickSale,
       page: () => const QuickSaleView(),
       binding: BindingsBuilder.put(() => QuickSaleController()),
-      transition: Transition.downToUp,
+      transition: Transition.cupertino,
     ),
     GetPage(
       name: Routes.quickExpense,
       page: () => const QuickExpenseView(),
       binding: BindingsBuilder.put(() => QuickExpenseController()),
-      transition: Transition.downToUp,
+      transition: Transition.cupertino,
     ),
     GetPage(
       name: Routes.techPrices,
       page: () => const TechPricesPage(),
-      transition: Transition.downToUp,
+      transition: Transition.cupertino,
     ),
     GetPage(
       name: Routes.techOperations,
@@ -224,7 +224,7 @@ abstract final class AppPages {
     GetPage(
       name: Routes.techAssist,
       page: () => const TechAssistPlanPage(),
-      transition: Transition.downToUp,
+      transition: Transition.cupertino,
     ),
     GetPage(
       name: Routes.techAgro,
@@ -244,12 +244,12 @@ abstract final class AppPages {
     GetPage(
       name: Routes.producerCampaigns,
       page: () => const ProducerCampaignsPage(),
-      transition: Transition.downToUp,
+      transition: Transition.cupertino,
     ),
     GetPage(
       name: Routes.producerPlans,
       page: () => const ProducerPlansPage(),
-      transition: Transition.downToUp,
+      transition: Transition.cupertino,
     ),
     GetPage(
       name: Routes.producerStats,
@@ -259,7 +259,7 @@ abstract final class AppPages {
     GetPage(
       name: Routes.producerDossier,
       page: () => const MyDossierView(),
-      transition: Transition.downToUp,
+      transition: Transition.cupertino,
     ),
     GetPage(
       name: Routes.producerCrop,
@@ -279,7 +279,7 @@ abstract final class AppPages {
     GetPage(
       name: Routes.producerFinances,
       page: () => const ProducerFinancesPage(),
-      transition: Transition.downToUp,
+      transition: Transition.cupertino,
     ),
     GetPage(
       name: Routes.accountEdit,
@@ -314,7 +314,7 @@ abstract final class AppPages {
     GetPage(
       name: Routes.accountSettings,
       page: () => const AccountSettingsPage(),
-      transition: Transition.downToUp,
+      transition: Transition.cupertino,
     ),
     GetPage(
         name: Routes.sync,
@@ -324,7 +324,7 @@ abstract final class AppPages {
       name: Routes.fix,
       page: () => const FixView(),
       binding: BindingsBuilder.put(() => FixController()),
-      transition: Transition.downToUp,
+      transition: Transition.cupertino,
     ),
     // Transition standard (cupertino) : arrive de la droite en repoussant la page précédente,
     // repart vers la droite. Pas de retour par geste : la fiche est déjà enregistrée.

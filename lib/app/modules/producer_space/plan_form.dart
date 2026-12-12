@@ -28,7 +28,7 @@ Future<void> openPlanForm({String? campaign}) async {
     () => PlanFormView(campaign: campaign),
     // Nommée : le relevé d'une parcelle revient ici (et pas à l'accueil).
     routeName: Routes.producerPlanForm,
-    transition: Transition.downToUp,
+    transition: Transition.cupertino,
     duration: Motion.page,
   );
   if (saved == true) await Get.find<ProducerSpace>().load();
