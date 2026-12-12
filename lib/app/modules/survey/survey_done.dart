@@ -43,6 +43,9 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
   /// Le producteur ne valide pas sa géométrie sur le serveur : la coopérative le fait.
   bool get isProducer => owner.code == MyPlots.ownerCode;
 
+  /// Plan par défaut ; la vue satellite montre les champs, que le plan ne dessine pas.
+  bool satellite = false;
+
   /// Parcelle déjà envoyée (la validation a échoué ensuite) : ne pas la recréer.
   Plot? _saved;
 
@@ -156,7 +159,12 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
                                     size: 72, color: AppColors.lime)),
                           )
                         : AppMap(
-                            fit: contour, layers: plotContourLayers(contour)),
+                            fit: contour,
+                            satellite: satellite,
+                            layers: plotContourLayers(contour,
+                                color: satellite
+                                    ? AppColors.lime
+                                    : AppColors.forest)),
                   ),
                   SafeArea(
                     child: Padding(
@@ -176,6 +184,16 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
                                 horizontal: 12, vertical: 8),
                           ),
                         ),
+                        if (contour.isNotEmpty) ...[
+                          const Spacer(),
+                          SquareIconButton(
+                              size: 38,
+                              icon: satellite
+                                  ? Symbols.map_rounded
+                                  : Symbols.satellite_alt_rounded,
+                              onTap: () =>
+                                  setState(() => satellite = !satellite)),
+                        ],
                       ]),
                     ),
                   ),

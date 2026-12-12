@@ -3,7 +3,7 @@ import 'dart:math';
 import 'package:latlong2/latlong.dart';
 
 /// Zone des Niayes (bande côtière de Dakar à Saint-Louis), centrée sur Mboro.
-const niayesCenter = LatLng(15.1482, -16.9614);
+const niayesCenter = LatLng(15.140, -16.885);
 
 bool inNiayes(LatLng point) =>
     point.latitude > 14.6 &&
