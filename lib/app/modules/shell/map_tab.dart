@@ -11,11 +11,13 @@ import '../../core/niayes.dart';
 import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
 import '../../services/session_service.dart';
+import '../../services/tenant_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
 import '../../widgets/app_map.dart';
 import '../../widgets/parcel_map.dart';
+import '../../widgets/tenant_avatar.dart';
 import 'home.dart' show pickProducerForSurvey;
 import 'shell.dart';
 
@@ -185,8 +187,8 @@ class MapTab extends GetView<MapController> {
               FadeSlideIn(
                 offset: const Offset(0, -40),
                 child: Container(
-                  height: 54,
-                  padding: const EdgeInsets.only(left: 16, right: 8),
+                  height: 62,
+                  padding: const EdgeInsets.only(left: 10, right: 8),
                   decoration: BoxDecoration(
                     color: AppColors.forest,
                     borderRadius: BorderRadius.circular(20),
@@ -198,12 +200,45 @@ class MapTab extends GetView<MapController> {
                     ],
                   ),
                   child: Row(children: [
-                    Expanded(
-                        child: Text('Carte',
-                            style: jakarta(20,
-                                weight: FontWeight.w800,
-                                color: Colors.white,
-                                tracking: -.02))),
+                    // On travaille dans une coopérative : la carte dit laquelle.
+                    Obx(() {
+                      final tenantId = Get.find<ApiClient>().tenantId;
+                      final tenant = Get.isRegistered<TenantService>()
+                          ? Get.find<TenantService>()
+                              .tenants
+                              .firstWhereOrNull((t) => t.id == tenantId)
+                          : null;
+                      final name =
+                          tenant?.name ?? s.profile.value?.scoopName ?? s.scoop;
+                      return Expanded(
+                        child: Row(children: [
+                          if (name.isNotEmpty) ...[
+                            TenantAvatar(
+                                name: name, logoUrl: tenant?.logoUrl, size: 40),
+                            const SizedBox(width: 10),
+                          ],
+                          Expanded(
+                            child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('Carte des producteurs',
+                                      style: jakarta(11,
+                                          weight: FontWeight.w700,
+                                          color: AppColors.lime)),
+                                  Text(
+                                      name.isEmpty ? 'Votre coopérative' : name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: jakarta(17,
+                                          weight: FontWeight.w800,
+                                          color: Colors.white,
+                                          tracking: -.02)),
+                                ]),
+                          ),
+                        ]),
+                      );
+                    }),
                     Obx(() => s.toFix.isEmpty
                         ? const SizedBox.shrink()
                         : Chip2(
@@ -241,7 +276,7 @@ class MapTab extends GetView<MapController> {
         ),
         Positioned(
           right: 14,
-          top: MediaQuery.paddingOf(context).top + 150,
+          top: MediaQuery.paddingOf(context).top + 158,
           child: Column(children: [
             SquareIconButton(
                 size: 42,
