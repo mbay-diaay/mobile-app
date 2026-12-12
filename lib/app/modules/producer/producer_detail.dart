@@ -20,7 +20,7 @@ import '../../widgets/buttons.dart';
 import '../../widgets/confirm_sheet.dart';
 import '../../widgets/layout.dart';
 import '../../widgets/retry.dart';
-import 'new_producer.dart' show SourceSheet;
+import 'new_producer.dart' show SourceSheet, SourceTile;
 
 /// 10 · Fiche producteur, avec les onglets Parcelles et Alertes (ajoutés).
 class ProducerDetailController extends GetxController {
@@ -286,19 +286,94 @@ class ProducerDetailController extends GetxController {
     showToast('Fiche restaurée', icon: Symbols.unarchive_rounded);
   }
 
-  // ───────── Photo CNI sur une fiche existante
+  // ───────── Photos de la fiche : portrait et pièces
   final _picker = ImagePicker();
   final uploadingCni = false.obs;
+  final savingPhoto = false.obs;
 
-  /// Ajoute ou remplace le recto/verso de la CNI depuis la fiche.
-  Future<void> uploadCniPhoto({required bool front}) async {
-    if (_guardArchived() || _guardEdit()) return;
+  /// Photo prise ou choisie ; sans caméra (simulateur), on se rabat sur la galerie.
+  Future<String?> _pick(ImageSource source) async {
+    try {
+      return (await _picker.pickImage(
+              source: source,
+              preferredCameraDevice: CameraDevice.rear,
+              maxWidth: 1600,
+              imageQuality: 80))
+          ?.path;
+    } on PlatformException {
+      if (source == ImageSource.camera) {
+        showToast('Appareil photo indisponible · choix dans la galerie',
+            icon: Symbols.no_photography_rounded);
+        return _pick(ImageSource.gallery);
+      }
+      showToast('Accès aux photos refusé. Autorisez-le dans les réglages.',
+          icon: Symbols.block_rounded);
+      return null;
+    }
+  }
+
+  String? _editableId() {
+    if (_guardArchived() || _guardEdit()) return null;
     final remoteId = p.value.remoteId;
     if (remoteId == null) {
-      showToast('Fiche non synchronisée avec le serveur.',
+      showToast('Fiche pas encore validée par la coopérative.',
           icon: Symbols.cloud_off_rounded);
+    }
+    return remoteId;
+  }
+
+  String? get photoUrl => record.value?['photoUrl'] as String?;
+
+  /// Photo du producteur : prendre, choisir ou retirer.
+  Future<void> editPortrait() async {
+    final remoteId = _editableId();
+    if (remoteId == null) return;
+    final action = await Get.bottomSheet<String>(
+      _PhotoSheet(
+          title: 'Photo du producteur',
+          canDelete: photoUrl != null && photoUrl!.isNotEmpty),
+      barrierColor: const Color(0x8C0A140F),
+    );
+    if (action == null) return;
+    final api = Get.find<ProducersService>();
+    if (action == 'delete') {
+      if (!await confirmSheet(
+        title: 'Retirer la photo ?',
+        message: 'La photo de ${p.value.name} ne sera plus affichée.',
+        confirmLabel: 'Oui, retirer',
+        cancelLabel: 'Non',
+        icon: Symbols.delete_rounded,
+        destructive: true,
+      )) {
+        return;
+      }
+      savingPhoto.value = true;
+      final ok = await runWithRetry(() => api.deletePhoto(remoteId),
+          title: 'Photo non retirée');
+      savingPhoto.value = false;
+      if (ok) {
+        await loadRecord();
+        showSuccess('Photo retirée', p.value.name);
+      }
       return;
     }
+    final path = await _pick(
+        action == 'camera' ? ImageSource.camera : ImageSource.gallery);
+    if (path == null) return;
+    savingPhoto.value = true;
+    final ok = await runWithRetry(() => api.uploadPhoto(remoteId, path),
+        title: 'Photo non envoyée');
+    savingPhoto.value = false;
+    if (ok) {
+      await loadRecord();
+      showSuccess('Photo enregistrée', p.value.name);
+    }
+  }
+
+  /// Ajoute une photo de la CNI sur la fiche.
+  Future<void> uploadCniPhoto({required bool front}) async {
+    final remoteId = _editableId();
+    if (remoteId == null) return;
     final source = await Get.bottomSheet<ImageSource>(
       SourceSheet(
           title: front ? 'CNI · recto' : 'CNI · verso', hasPhoto: false),
@@ -306,43 +381,74 @@ class ProducerDetailController extends GetxController {
       enterBottomSheetDuration: const Duration(milliseconds: 380),
     );
     if (source == null) return;
-    XFile? shot;
-    try {
-      shot = await _picker.pickImage(
-        source: source,
-        preferredCameraDevice: CameraDevice.rear,
-        maxWidth: 1600,
-        imageQuality: 80,
-      );
-    } on PlatformException {
-      if (source == ImageSource.camera) {
-        showToast('Appareil photo indisponible · choix dans la galerie',
-            icon: Symbols.no_photography_rounded);
-        try {
-          shot = await _picker.pickImage(
-              source: ImageSource.gallery, maxWidth: 1600, imageQuality: 80);
-        } on PlatformException {
-          showToast('Accès aux photos refusé. Autorisez-le dans les réglages.',
-              icon: Symbols.block_rounded);
-        }
-      } else {
-        showToast('Accès aux photos refusé. Autorisez-le dans les réglages.',
-            icon: Symbols.block_rounded);
-      }
-    }
-    if (shot == null) return;
+    final path = await _pick(source);
+    if (path == null) return;
     uploadingCni.value = true;
     try {
       final ok = await runWithRetry(
-        () => Get.find<ProducersService>().uploadCniPhoto(remoteId, shot!.path),
-        title: front ? 'Photo recto non envoyée' : 'Photo verso non envoyée',
+        () => Get.find<ProducersService>().uploadCniPhoto(remoteId, path),
+        title: 'Photo non envoyée',
       );
       if (ok) {
-        loadRecord();
-        showToast(
-          front ? 'Photo recto envoyée' : 'Photo verso envoyée',
-          icon: Symbols.check_circle_rounded,
-        );
+        await loadRecord();
+        showSuccess('Photo de la CNI ajoutée', p.value.name);
+      }
+    } finally {
+      uploadingCni.value = false;
+    }
+  }
+
+  /// Remplace une pièce : la nouvelle est envoyée d'abord, l'ancienne retirée ensuite.
+  Future<void> replacePiece(Map<String, String> piece) async {
+    final remoteId = _editableId();
+    if (remoteId == null) return;
+    final action = await Get.bottomSheet<String>(
+      const _PhotoSheet(title: 'Remplacer la pièce', canDelete: false),
+      barrierColor: const Color(0x8C0A140F),
+    );
+    if (action == null) return;
+    final path = await _pick(
+        action == 'camera' ? ImageSource.camera : ImageSource.gallery);
+    if (path == null) return;
+    final api = Get.find<ProducersService>();
+    uploadingCni.value = true;
+    try {
+      final ok = await runWithRetry(() async {
+        await api.uploadCniPhoto(remoteId, path,
+            kind: piece['kind']?.isNotEmpty == true ? piece['kind']! : 'cni');
+        await api.deletePiece(remoteId, piece['id']!);
+      }, title: 'Pièce non remplacée');
+      if (ok) {
+        await loadRecord();
+        showSuccess('Pièce remplacée', p.value.name);
+      }
+    } finally {
+      uploadingCni.value = false;
+    }
+  }
+
+  Future<void> removePiece(Map<String, String> piece) async {
+    final remoteId = _editableId();
+    if (remoteId == null) return;
+    if (!await confirmSheet(
+      title: 'Retirer cette pièce ?',
+      message: 'Elle ne sera plus visible sur la fiche. Le retrait est tracé.',
+      confirmLabel: 'Oui, retirer',
+      cancelLabel: 'Non',
+      icon: Symbols.delete_rounded,
+      destructive: true,
+    )) {
+      return;
+    }
+    uploadingCni.value = true;
+    try {
+      final ok = await runWithRetry(
+          () =>
+              Get.find<ProducersService>().deletePiece(remoteId, piece['id']!),
+          title: 'Pièce non retirée');
+      if (ok) {
+        await loadRecord();
+        showSuccess('Pièce retirée', p.value.name);
       }
     } finally {
       uploadingCni.value = false;
@@ -377,12 +483,18 @@ class ProducerDetailView extends GetView<ProducerDetailController> {
                     ]),
                 const SizedBox(height: 14),
                 Row(children: [
-                  Hero(
-                      tag: 'avatar-${p.code}',
-                      child: _Portrait(
-                          producer: p,
-                          photoUrl:
-                              controller.record.value?['photoUrl'] as String?)),
+                  Pressable(
+                    onTap: controller.canEdit && !p.archived
+                        ? controller.editPortrait
+                        : null,
+                    child: Hero(
+                        tag: 'avatar-${p.code}',
+                        child: _Portrait(
+                            producer: p,
+                            photoUrl: controller.photoUrl,
+                            busy: controller.savingPhoto.value,
+                            editable: controller.canEdit && !p.archived)),
+                  ),
                   const SizedBox(width: 14),
                   Expanded(
                     child: FadeSlideIn(
@@ -882,9 +994,15 @@ String _orgOf(Producer producer) => producer.org.isEmpty || producer.org == '—
 
 /// Photo du producteur, à défaut ses initiales, dans un cadre citron.
 class _Portrait extends StatelessWidget {
-  const _Portrait({required this.producer, this.photoUrl});
+  const _Portrait(
+      {required this.producer,
+      this.photoUrl,
+      this.busy = false,
+      this.editable = false});
   final Producer producer;
   final String? photoUrl;
+  final bool busy;
+  final bool editable;
 
   @override
   Widget build(BuildContext context) {
@@ -893,7 +1011,7 @@ class _Portrait extends StatelessWidget {
             style:
                 jakarta(24, weight: FontWeight.w800, color: AppColors.forest)));
     final url = photoUrl;
-    return Container(
+    final frame = Container(
       width: 84,
       height: 84,
       padding: const EdgeInsets.all(3),
@@ -913,7 +1031,93 @@ class _Portrait extends StatelessWidget {
         ),
       ),
     );
+    return SizedBox(
+      width: 90,
+      height: 90,
+      child: Stack(children: [
+        frame,
+        if (busy)
+          const Positioned.fill(
+              right: 6,
+              bottom: 6,
+              child: Center(
+                  child: CircularProgressIndicator(
+                      strokeWidth: 3, color: AppColors.lime))),
+        if (editable)
+          Positioned(
+            right: 0,
+            bottom: 0,
+            child: Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                  color: AppColors.forest,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: AppColors.lime, width: 2)),
+              child: const Sym(Symbols.photo_camera_rounded,
+                  size: 16, color: AppColors.lime),
+            ),
+          ),
+      ]),
+    );
   }
+}
+
+/// Choix pour une photo : appareil, galerie, et retrait s'il y en a une.
+class _PhotoSheet extends StatelessWidget {
+  const _PhotoSheet({required this.title, required this.canDelete});
+  final String title;
+  final bool canDelete;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        decoration: const BoxDecoration(
+            color: AppColors.cream,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+        padding: EdgeInsets.fromLTRB(
+            16, 18, 16, 16 + MediaQuery.paddingOf(context).bottom),
+        child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: [
+                Expanded(
+                    child: Text(title,
+                        style: jakarta(16,
+                            weight: FontWeight.w800, tracking: -.01))),
+                SquareIconButton(
+                    size: 36,
+                    icon: Symbols.close_rounded,
+                    onTap: () => Get.back()),
+              ]),
+              const SizedBox(height: 12),
+              SourceTile(
+                icon: Symbols.photo_camera_rounded,
+                bg: AppColors.lime,
+                title: 'Prendre une photo',
+                sub: "Avec l'appareil photo",
+                onTap: () => Get.back(result: 'camera'),
+              ),
+              const SizedBox(height: 8),
+              SourceTile(
+                icon: Symbols.photo_library_rounded,
+                bg: AppColors.sage,
+                title: 'Choisir dans la galerie',
+                sub: 'Une photo déjà prise',
+                onTap: () => Get.back(result: 'gallery'),
+              ),
+              if (canDelete) ...[
+                const SizedBox(height: 8),
+                SourceTile(
+                  icon: Symbols.delete_rounded,
+                  bg: AppColors.redSoft,
+                  title: 'Retirer la photo',
+                  sub: 'Elle ne sera plus affichée',
+                  onTap: () => Get.back(result: 'delete'),
+                ),
+              ],
+            ]),
+      );
 }
 
 /// Coopérative ou GIE, dans l'en-tête.
@@ -1131,7 +1335,7 @@ class _InfoTab extends StatelessWidget {
                     const Sym(Symbols.badge_rounded,
                         size: 18, color: AppColors.forest),
                     const SizedBox(width: 8),
-                    Text('Photos de la CNI',
+                    Text('Pièces et photos',
                         style: jakarta(12, weight: FontWeight.w800)),
                   ]),
                   const SizedBox(height: 8),
@@ -1144,14 +1348,15 @@ class _InfoTab extends StatelessWidget {
                   else
                     Wrap(spacing: 8, runSpacing: 8, children: [
                       for (final piece in c.pieces)
-                        _PieceThumb(url: piece['url']!),
+                        _PieceThumb(
+                            piece: piece, editable: c.canEdit && !p.archived),
                     ]),
                   if (!waiting && c.canEdit) ...[
                     const SizedBox(height: 10),
                     _CniSlotButton(
                       label: c.uploadingCni.value
                           ? 'Envoi en cours…'
-                          : 'Ajouter une photo',
+                          : 'Ajouter une photo de la CNI',
                       enabled: !c.uploadingCni.value,
                       onTap: () => c.uploadCniPhoto(front: c.pieces.isEmpty),
                     ),
@@ -1162,33 +1367,116 @@ class _InfoTab extends StatelessWidget {
       });
 }
 
-/// Vignette d'une pièce ; un toucher l'ouvre en grand.
-class _PieceThumb extends StatelessWidget {
-  const _PieceThumb({required this.url});
-  final String url;
+const _pieceLabels = {
+  'cni': 'CNI',
+  'photo': 'Producteur',
+  'terrain': 'Terrain',
+  'justificatif': 'Justificatif',
+};
 
-  Widget _image(BoxFit fit) => Image.network(url,
+/// Vignette d'une pièce ; un toucher l'ouvre en grand, avec « Remplacer » et « Retirer ».
+class _PieceThumb extends StatelessWidget {
+  const _PieceThumb({required this.piece, required this.editable});
+  final Map<String, String> piece;
+  final bool editable;
+
+  Widget _image(BoxFit fit) => Image.network(piece['url']!,
       fit: fit,
       errorBuilder: (_, __, ___) => const Center(
           child: Sym(Symbols.description_rounded,
               size: 28, color: AppColors.muted)));
 
+  void _open() {
+    final c = Get.find<ProducerDetailController>();
+    Get.dialog(
+      SafeArea(
+        child: Column(children: [
+          Expanded(
+            child: GestureDetector(
+              onTap: Get.back,
+              child: InteractiveViewer(child: _image(BoxFit.contain)),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            child: Row(children: [
+              Expanded(
+                child: FlatButton(
+                  label: 'Fermer',
+                  icon: Symbols.close_rounded,
+                  height: 48,
+                  radius: 16,
+                  onTap: Get.back,
+                ),
+              ),
+              if (editable) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FlatButton(
+                    label: 'Remplacer',
+                    icon: Symbols.cached_rounded,
+                    height: 48,
+                    radius: 16,
+                    onTap: () {
+                      Get.back();
+                      c.replacePiece(piece);
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FlatButton(
+                    label: 'Retirer',
+                    icon: Symbols.delete_rounded,
+                    bg: AppColors.redSoft,
+                    fg: AppColors.redInk,
+                    iconColor: AppColors.redInk,
+                    height: 48,
+                    radius: 16,
+                    onTap: () {
+                      Get.back();
+                      c.removePiece(piece);
+                    },
+                  ),
+                ),
+              ],
+            ]),
+          ),
+        ]),
+      ),
+      barrierColor: const Color(0xE60A140F),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Pressable(
-        onTap: () => Get.dialog(
-          GestureDetector(
-            onTap: Get.back,
-            child: InteractiveViewer(child: _image(BoxFit.contain)),
-          ),
-          barrierColor: const Color(0xE60A140F),
-        ),
+        onTap: _open,
         child: Container(
           width: 140,
           height: 90,
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
-              color: Colors.white, borderRadius: BorderRadius.circular(14)),
-          child: _image(BoxFit.cover),
+              color: AppColors.sage, borderRadius: BorderRadius.circular(14)),
+          child: Stack(fit: StackFit.expand, children: [
+            _image(BoxFit.cover),
+            Positioned(
+              left: 6,
+              bottom: 6,
+              child: Chip2(
+                  label: _pieceLabels[piece['kind']] ?? 'Pièce',
+                  bg: AppColors.forest,
+                  fg: AppColors.lime,
+                  size: 10,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3)),
+            ),
+            if (editable)
+              const Positioned(
+                right: 6,
+                top: 6,
+                child: Sym(Symbols.edit_rounded, size: 18, color: Colors.white),
+              ),
+          ]),
         ),
       );
 }

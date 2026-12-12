@@ -178,9 +178,18 @@ class ProducersService extends GetxService {
   /// Photo de la CNI (recto ou verso) sur une fiche existante :
   /// `POST /producers/:id/pieces` (kind = cni). Ne remplace plus la photo
   /// de profil (`PUT /producers/:id/photo`).
-  Future<void> uploadCniPhoto(String producerId, String filePath) =>
+  Future<void> uploadCniPhoto(String producerId, String filePath,
+          {String kind = 'cni'}) =>
       _client.postFile('/producers/$producerId/pieces', filePath,
-          fields: {'kind': 'cni'});
+          fields: {'kind': kind});
+
+  /// Retire la photo du producteur (`DELETE /producers/:id/photo`).
+  Future<void> deletePhoto(String producerId) =>
+      _client.request('DELETE', '/producers/$producerId/photo');
+
+  /// Retire une pièce de la fiche (le serveur la garde, retirée, dans l'audit).
+  Future<void> deletePiece(String producerId, String documentId) =>
+      _client.request('DELETE', '/producers/$producerId/pieces/$documentId');
 
   static String _normalizePhone(String raw) {
     final digits = raw.replaceAll(RegExp(r'\D'), '');
