@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:get/get.dart';
@@ -30,6 +32,7 @@ class MapParcel {
     this.village = '',
     this.status = '',
     this.photos = const [],
+    this.areaHa = 0,
   });
 
   final String producerId;
@@ -45,6 +48,9 @@ class MapParcel {
   final String village;
   final String status;
   final List<String> photos;
+
+  /// Sans contour relevé, la carte dessine un cercle de cette surface.
+  final double areaHa;
 
   /// `null` si la parcelle n'a ni point ni contour.
   static MapParcel? fromApi(Map<String, dynamic> row) {
@@ -75,6 +81,7 @@ class MapParcel {
       producerId: '${row['producerId'] ?? ''}',
       center: center,
       contour: contour.length >= 3 ? contour : const [],
+      areaHa: ha?.toDouble() ?? 0,
       area: ha == null
           ? 'Surface à confirmer'
           : '${ha.toStringAsFixed(2).replaceAll('.', ',')} ha',
@@ -174,12 +181,32 @@ class _ParcelLayerState extends State<ParcelLayer> {
               Polygon(
                 points: parcel.contour,
                 color: cropStyle(parcel.crop).color.withValues(alpha: .45),
-                borderColor: Colors.white,
+                borderColor: AppColors.forest,
                 borderStrokeWidth: 2,
                 hitValue: parcel,
               ),
         ]),
       );
+}
+
+/// Parcelle sans contour relevé : un cercle de même surface, à titre indicatif.
+class ParcelCircles extends StatelessWidget {
+  const ParcelCircles(this.parcels, {super.key});
+  final List<MapParcel> parcels;
+
+  @override
+  Widget build(BuildContext context) => CircleLayer(circles: [
+        for (final parcel in parcels)
+          if (parcel.contour.isEmpty && parcel.areaHa > 0)
+            CircleMarker(
+              point: parcel.center,
+              radius: sqrt(parcel.areaHa * 10000 / pi),
+              useRadiusInMeter: true,
+              color: cropStyle(parcel.crop).color.withValues(alpha: .35),
+              borderColor: AppColors.forest,
+              borderStrokeWidth: 1.5,
+            ),
+      ]);
 }
 
 /// Dessin de la culture au centre de chaque parcelle.
@@ -262,6 +289,7 @@ class _ParcelSheetState extends State<ParcelSheet> {
         producer?.name ?? (searching ? 'Chargement…' : 'Non disponible')
       ),
       ('Surface', parcel.area),
+      if (parcel.contour.isEmpty) ('Contour', 'Non relevé (cercle indicatif)'),
       (
         'Cultures',
         parcel.crops.isNotEmpty

@@ -98,13 +98,18 @@ class MapController extends GetxController {
     ];
     if (!mapReady || points.isEmpty) return;
     if (parcels.length == 1) {
-      map.move(parcels.first.center, 17);
+      map.move(parcels.first.center, 15);
       return;
     }
     map.fitCamera(fm.CameraFit.coordinates(
         coordinates: points,
         padding: const EdgeInsets.fromLTRB(40, 150, 40, 180),
-        maxZoom: 17));
+        maxZoom: 15));
+  }
+
+  void zoom(double step) {
+    if (!mapReady) return;
+    map.move(map.camera.center, (map.camera.zoom + step).clamp(5, 19));
   }
 
   @override
@@ -133,7 +138,11 @@ class MapTab extends GetView<MapController> {
                 controller.mapReady = true;
                 controller.recenter();
               },
-              layers: [ParcelLayer(items), ParcelMarkers(items)],
+              layers: [
+                ParcelCircles(items),
+                ParcelLayer(items),
+                ParcelMarkers(items),
+              ],
             );
           }),
         ),
@@ -219,10 +228,22 @@ class MapTab extends GetView<MapController> {
         Positioned(
           right: 14,
           top: MediaQuery.paddingOf(context).top + 150,
-          child: SquareIconButton(
-              size: 42,
-              icon: Symbols.center_focus_strong_rounded,
-              onTap: controller.recenter),
+          child: Column(children: [
+            SquareIconButton(
+                size: 42,
+                icon: Symbols.add_rounded,
+                onTap: () => controller.zoom(1)),
+            const SizedBox(height: 8),
+            SquareIconButton(
+                size: 42,
+                icon: Symbols.remove_rounded,
+                onTap: () => controller.zoom(-1)),
+            const SizedBox(height: 8),
+            SquareIconButton(
+                size: 42,
+                icon: Symbols.center_focus_strong_rounded,
+                onTap: controller.recenter),
+          ]),
         ),
         Positioned(
           left: 14,
