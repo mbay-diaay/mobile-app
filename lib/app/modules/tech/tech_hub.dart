@@ -37,8 +37,6 @@ const _tools = [
       Routes.techAssist,
       AppColors.purpleSoft,
       AppColors.purpleInk),
-  _Tool(Symbols.hub_rounded, 'Mon périmètre', 'Coopératives et GIE',
-      Routes.techPerimeter, AppColors.sand, AppColors.inkSoft),
 ];
 
 /// Section à placer dans l'accueil technicien.

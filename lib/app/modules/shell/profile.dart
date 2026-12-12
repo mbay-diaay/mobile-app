@@ -277,6 +277,13 @@ class _ProfileTabState extends State<ProfileTab> {
                         )),
                     onTap: _pickTenant,
                   )),
+                if (!isProducer)
+                  row(_Setting(
+                    icon: Symbols.hub_rounded,
+                    title: 'Mon périmètre',
+                    sub: 'Coopératives et GIE',
+                    onTap: () => Get.toNamed(Routes.techPerimeter),
+                  )),
                 if (Get.find<SessionService>().appRole.value ==
                     AppRole.producer)
                   row(_Setting(
