@@ -84,7 +84,7 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
       children: [
         FadeSlideIn(
           child: SwipeCta.dark(
-            label: 'Glissez pour remplir une fiche',
+            label: 'Glissez pour remplir un dossier',
             icon: Symbols.edit_note_rounded,
             onConfirm: () async {
               await completeProducerRecord();

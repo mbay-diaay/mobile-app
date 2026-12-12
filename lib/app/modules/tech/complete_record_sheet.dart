@@ -72,6 +72,9 @@ class _IncompleteRecordsSheetState extends State<_IncompleteRecordsSheet> {
     super.dispose();
   }
 
+  /// Faux si le serveur ne connaît pas encore le filtre « à remplir » : on trie alors ici.
+  bool _serverFilters = true;
+
   Future<void> _loadNext() async {
     final search = _search;
     setState(() {
@@ -79,19 +82,29 @@ class _IncompleteRecordsSheetState extends State<_IncompleteRecordsSheet> {
       _error = null;
     });
     try {
-      final result = await Get.find<ProducerRepository>()
-          .fetchPage(page: _page + 1, limit: 20, q: _query, incomplete: true);
+      final result = await Get.find<ProducerRepository>().fetchPage(
+          page: _page + 1,
+          limit: _serverFilters ? 20 : 100,
+          q: _query,
+          incomplete: _serverFilters);
       if (!mounted || search != _search) return;
-      setState(() {
-        for (final (index, producer) in result.items.indexed) {
-          _rows.add((producer, missingRecordFields(result.rawItems[index])));
-        }
-        _page = result.page;
-        _hasMore = result.hasMore;
-        _loading = false;
-      });
+      final found = [
+        for (final (index, producer) in result.items.indexed)
+          (producer, missingRecordFields(result.rawItems[index]))
+      ];
+      if (!_serverFilters) found.removeWhere((row) => row.$2.isEmpty);
+      _page = result.page;
+      _hasMore = result.hasMore;
+      _rows.addAll(found);
+      // Page sans fiche à remplir : on avance jusqu'à en trouver une.
+      if (_rows.isEmpty && _hasMore) return await _loadNext();
+      setState(() => _loading = false);
     } on ApiException catch (error) {
       if (!mounted || search != _search) return;
+      if (_serverFilters && error.status == 400) {
+        _serverFilters = false;
+        return _loadNext();
+      }
       setState(() {
         _error = error.userMessage;
         _loading = false;
@@ -120,8 +133,8 @@ class _IncompleteRecordsSheetState extends State<_IncompleteRecordsSheet> {
             16, 20, 16, MediaQuery.viewInsetsOf(context).bottom),
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('Quelle fiche remplir ?', style: display(20)),
-          Text('Producteurs enregistrés dont il manque des informations.',
+          Text('Quel dossier remplir ?', style: display(20)),
+          Text('Choisissez un producteur pour continuer.',
               style: jakarta(13, color: AppColors.muted)),
           const SizedBox(height: 12),
           TextField(
@@ -174,7 +187,7 @@ class _IncompleteRecordsSheetState extends State<_IncompleteRecordsSheet> {
                 else if (_rows.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(20),
-                    child: Text('Aucune fiche à remplir.',
+                    child: Text('Aucun dossier à remplir.',
                         textAlign: TextAlign.center,
                         style: jakarta(13, color: AppColors.muted)),
                   )
