@@ -1,6 +1,7 @@
 import 'package:get/get.dart';
 
 import 'api_client.dart';
+import 'api_config.dart';
 
 /// Routes technicien hors annuaire (dossiers, prix, opérations, agro) — spec application-mobile.
 class TechnicianApiService extends GetxService {
@@ -82,6 +83,17 @@ class TechnicianApiService extends GetxService {
       for (final e in list)
         if (e is Map) Map<String, dynamic>.from(e)
     ];
+  }
+
+  /// Pièces du dossier : type et nom (`GET /dossiers/:id/documents`).
+  Future<List<Map<String, dynamic>>> dossierPieces(String id) async =>
+      _items(await _client.get('/dossiers/$id/documents'));
+
+  /// Lien temporaire d'une pièce ; l'ouverture est tracée par le serveur.
+  Future<String> dossierPieceLink(String id, String documentId) async {
+    final data = await _client.get('/dossiers/$id/documents/$documentId/link')
+        as Map<String, dynamic>;
+    return ApiConfig.absolute('${data['url']}');
   }
 
   Future<void> deleteDossierDocument(String id, String documentId) async {

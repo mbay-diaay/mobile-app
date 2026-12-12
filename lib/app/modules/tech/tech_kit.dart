@@ -77,7 +77,6 @@ class _ToolPage extends StatelessWidget {
     required this.onRefresh,
     required this.children,
     this.stats = const [],
-    this.headerExtra,
   });
 
   final String title;
@@ -85,7 +84,6 @@ class _ToolPage extends StatelessWidget {
   final Future<void> Function() onRefresh;
   final List<Widget> children;
   final List<_HeadStat> stats;
-  final Widget? headerExtra;
 
   @override
   Widget build(BuildContext context) => StatusBarStyle(
@@ -135,10 +133,6 @@ class _ToolPage extends StatelessWidget {
                         ],
                       ),
                     ),
-                  ],
-                  if (headerExtra != null) ...[
-                    const SizedBox(height: 14),
-                    headerExtra!,
                   ],
                 ],
               ),
@@ -244,12 +238,10 @@ class _Card extends StatelessWidget {
   const _Card({
     required this.child,
     this.onTap,
-    this.color = Colors.white,
   });
 
   final Widget child;
   final VoidCallback? onTap;
-  final Color color;
 
   @override
   Widget build(BuildContext context) {
@@ -257,8 +249,8 @@ class _Card extends StatelessWidget {
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(16),
-      decoration:
-          BoxDecoration(color: color, borderRadius: BorderRadius.circular(22)),
+      decoration: BoxDecoration(
+          color: Colors.white, borderRadius: BorderRadius.circular(22)),
       child: child,
     );
     return onTap == null ? box : Pressable(onTap: onTap, child: box);

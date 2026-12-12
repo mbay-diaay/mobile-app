@@ -166,8 +166,6 @@ class _DossierCard extends StatelessWidget {
   const _DossierCard(this.dossier);
   final Map<String, dynamic> dossier;
 
-  static const _steps = ['Brouillon', 'Soumis', 'En examen', 'Approuvé'];
-
   @override
   Widget build(BuildContext context) {
     final draft = dossier['draft'] is Map ? dossier['draft'] as Map : const {};
@@ -179,14 +177,6 @@ class _DossierCard extends StatelessWidget {
         .take(2)
         .map((w) => w[0].toUpperCase())
         .join();
-    final reached = switch (status) {
-      'soumis' || 'complément demandé' => 1,
-      'en examen' => 2,
-      'approuvé' || 'refusé' => 3,
-      _ => 0,
-    };
-    final refused = status == 'refusé';
-    final waiting = status == 'complément demandé';
     final pieces = (dossier['documentIds'] as List? ?? const []).length;
     final village = _s(draft['village']);
     return Container(
@@ -235,40 +225,7 @@ class _DossierCard extends StatelessWidget {
           _Pill.status(_cap(status)),
         ]),
         const SizedBox(height: 14),
-        // Parcours du dossier jusqu'à la décision de la coopérative.
-        Row(children: [
-          for (var i = 0; i < _steps.length; i++)
-            Expanded(
-              child: Container(
-                height: 6,
-                margin: EdgeInsets.only(right: i < _steps.length - 1 ? 4 : 0),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(99),
-                  color: i > reached
-                      ? AppColors.divider
-                      : refused && i == reached
-                          ? AppColors.red
-                          : waiting && i == reached
-                              ? AppColors.orange
-                              : AppColors.forest,
-                ),
-              ),
-            ),
-        ]),
-        const SizedBox(height: 6),
-        Text(
-            refused
-                ? 'Refusé par la coopérative'
-                : waiting
-                    ? 'La coopérative demande un complément'
-                    : 'Étape ${reached + 1} sur 4 · ${_steps[reached]}',
-            style: jakarta(11.5,
-                weight: FontWeight.w700,
-                color: refused
-                    ? AppColors.redInk
-                    : waiting
-                        ? AppColors.amberInk
-                        : AppColors.inkSoft)),
+        _DossierProgress(status),
         const Padding(
           padding: EdgeInsets.symmetric(vertical: 10),
           child: Divider(height: 1, color: AppColors.divider),
@@ -308,6 +265,84 @@ class _DossierCard extends StatelessWidget {
   }
 }
 
+/// Parcours du dossier jusqu'à la décision de la coopérative, en 4 étapes.
+class _DossierProgress extends StatelessWidget {
+  const _DossierProgress(this.status, {this.large = false});
+  final String status;
+  final bool large;
+
+  static const _steps = ['Brouillon', 'Soumis', 'En examen', 'Approuvé'];
+
+  @override
+  Widget build(BuildContext context) {
+    final reached = switch (status) {
+      'soumis' || 'complément demandé' => 1,
+      'en examen' => 2,
+      'approuvé' || 'refusé' => 3,
+      _ => 0,
+    };
+    final refused = status == 'refusé';
+    final waiting = status == 'complément demandé';
+    Color colorOf(int i) => i > reached
+        ? AppColors.divider
+        : refused && i == reached
+            ? AppColors.red
+            : waiting && i == reached
+                ? AppColors.orange
+                : AppColors.forest;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        for (var i = 0; i < _steps.length; i++)
+          Expanded(
+            child: Container(
+              height: large ? 8 : 6,
+              margin: EdgeInsets.only(right: i < _steps.length - 1 ? 4 : 0),
+              decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(99), color: colorOf(i)),
+            ),
+          ),
+      ]),
+      const SizedBox(height: 6),
+      if (large)
+        Row(children: [
+          for (var i = 0; i < _steps.length; i++)
+            Expanded(
+              child: Text(
+                  i == 3 && refused
+                      ? 'Refusé'
+                      : i == 1 && waiting
+                          ? 'Complément'
+                          : _steps[i],
+                  style: jakarta(10.5,
+                      weight: i == reached ? FontWeight.w800 : FontWeight.w600,
+                      color: i <= reached ? AppColors.ink : AppColors.muted)),
+            ),
+        ])
+      else
+        Text(
+            refused
+                ? 'Refusé par la coopérative'
+                : waiting
+                    ? 'La coopérative demande un complément'
+                    : 'Étape ${reached + 1} sur 4 · ${_steps[reached]}',
+            style: jakarta(11.5,
+                weight: FontWeight.w700,
+                color: refused
+                    ? AppColors.redInk
+                    : waiting
+                        ? AppColors.amberInk
+                        : AppColors.inkSoft)),
+    ]);
+  }
+}
+
+const _pieceKinds = {
+  'cni': ('Carte d’identité', Symbols.id_card_rounded),
+  'photo': ('Photo du producteur', Symbols.account_circle_rounded),
+  'terrain': ('Photo du terrain', Symbols.landscape_rounded),
+  'justificatif': ('Justificatif', Symbols.description_rounded),
+};
+
 /// Détail d'un dossier : identité, pièces jointes, historique, soumission.
 class TechDossierDetailPage extends StatefulWidget {
   const TechDossierDetailPage({super.key, required this.id});
@@ -319,6 +354,7 @@ class TechDossierDetailPage extends StatefulWidget {
 
 class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
   Map<String, dynamic>? _d;
+  List<Map<String, dynamic>> _pieces = [];
   String? _error;
   bool _loading = true;
 
@@ -332,6 +368,12 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
     setState(() => _error = null);
     try {
       _d = await _tech.dossier(widget.id);
+      try {
+        _pieces = await _tech.dossierPieces(widget.id);
+      } on ApiException catch (e) {
+        debugPrint('[ERROR][TechDossierDetail.pieces] $e');
+        _pieces = [];
+      }
     } on ApiException catch (e) {
       _error = e.userMessage;
     } finally {
@@ -444,6 +486,27 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
     }
   }
 
+  Future<void> _openPiece(String documentId) async {
+    try {
+      final url = await _tech.dossierPieceLink(widget.id, documentId);
+      await Get.dialog(
+        GestureDetector(
+          onTap: Get.back,
+          child: InteractiveViewer(
+            child: Image.network(url,
+                fit: BoxFit.contain,
+                errorBuilder: (_, __, ___) => Center(
+                    child: Text('Aperçu indisponible (document non image).',
+                        style: jakarta(13, color: Colors.white)))),
+          ),
+        ),
+        barrierColor: const Color(0xE60A140F),
+      );
+    } on ApiException catch (e) {
+      _toastError(e);
+    }
+  }
+
   Future<void> _submit() async {
     try {
       final sent = await _tech.submitDossier(widget.id);
@@ -474,7 +537,6 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
           ? 'Chargement…'
           : 'Créé le ${_date(_d!['createdAt'])}${_s(draft['village']).isEmpty ? '' : ' · ${_s(draft['village'])}'}',
       onRefresh: _load,
-      headerExtra: _d == null ? null : _Pill.status(_status),
       children: [
         if (_loading)
           const _Loading(count: 3)
@@ -488,75 +550,75 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
             onAction: _load,
           )
         else ...[
-          if (_status == 'complément demandé' || _status == 'refusé')
-            _Card(
-              color: _status == 'refusé'
-                  ? AppColors.redSoft
-                  : AppColors.amberIconBg,
-              child: _Row(
-                icon: Symbols.feedback_rounded,
-                iconBg: Colors.white,
-                iconFg: _status == 'refusé'
-                    ? AppColors.redInk
-                    : AppColors.amberIcon,
-                title: _status == 'refusé'
-                    ? 'Dossier refusé'
-                    : 'La coopérative demande un complément',
-                sub: _s(decision?['reason'] ?? decision?['comment']).isNotEmpty
-                    ? _s(decision?['reason'] ?? decision?['comment'])
-                    : (history.isNotEmpty ? _s(history.last['comment']) : null),
-              ),
-            ),
-          if (_d?['possibleDuplicateOf'] != null)
-            const _Card(
-              color: AppColors.amberIconBg,
-              child: _Row(
-                icon: Symbols.content_copy_rounded,
-                iconBg: Colors.white,
-                iconFg: AppColors.amberIcon,
-                title: 'Doublon possible',
-                sub: 'Une fiche proche existe déjà ; la coopérative tranchera.',
-              ),
-            ),
+          // État du dossier : où il en est, et ce que la coopérative attend.
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+                color: Colors.white, borderRadius: BorderRadius.circular(24)),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(children: [
+                    Text('Avancement',
+                        style: jakarta(15, weight: FontWeight.w800)),
+                    const Spacer(),
+                    _Pill.status(_cap(_status)),
+                  ]),
+                  const SizedBox(height: 12),
+                  _DossierProgress(_status, large: true),
+                  if (_status == 'complément demandé' ||
+                      _status == 'refusé') ...[
+                    const SizedBox(height: 12),
+                    _Banner(
+                      icon: Symbols.feedback_rounded,
+                      danger: _status == 'refusé',
+                      title: _status == 'refusé'
+                          ? 'Dossier refusé'
+                          : 'La coopérative demande un complément',
+                      text: _s(decision?['reason'] ?? decision?['comment'])
+                              .isNotEmpty
+                          ? _s(decision?['reason'] ?? decision?['comment'])
+                          : (history.isNotEmpty
+                              ? _s(history.last['comment'])
+                              : ''),
+                    ),
+                  ],
+                  if (_d?['possibleDuplicateOf'] != null) ...[
+                    const SizedBox(height: 10),
+                    const _Banner(
+                      icon: Symbols.content_copy_rounded,
+                      title: 'Doublon possible',
+                      text:
+                          'Une fiche proche existe déjà ; la coopérative tranchera.',
+                    ),
+                  ],
+                ]),
+          ),
           _Caption('Identité',
-              trailing: editable
-                  ? Pressable(
-                      onTap: _edit,
-                      child: Text('Modifier',
-                          style: jakarta(14,
-                              weight: FontWeight.w800,
-                              color: AppColors.forest)),
-                    )
-                  : null),
+              trailing: editable ? _LinkAction('Modifier', _edit) : null),
           _Card(
             child: Column(children: [
               _kv(
+                  Symbols.wc_rounded,
                   'Sexe',
                   switch (_s(draft['sex'])) {
                     'F' => 'Femme',
                     'H' => 'Homme',
                     _ => '—'
                   }),
-              _kv('Âge',
+              _kv(Symbols.cake_rounded, 'Âge',
                   _s(draft['age']).isEmpty ? '—' : '${_s(draft['age'])} ans'),
-              _kv('Téléphone', _s(draft['phone'])),
-              _kv('Village', _s(draft['village'])),
-              _kv('N° CNI', _s(draft['cni'])),
-              _kv('Membre à créer',
+              _kv(Symbols.call_rounded, 'Téléphone', _s(draft['phone'])),
+              _kv(Symbols.location_on_rounded, 'Village', _s(draft['village'])),
+              _kv(Symbols.id_card_rounded, 'N° CNI', _s(draft['cni'])),
+              _kv(Symbols.group_add_rounded, 'Membre à créer',
                   draft['createMember'] == true ? 'Oui' : 'Non',
                   last: true),
             ]),
           ),
           _Caption('Pièces jointes · ${docs.length}',
-              trailing: editable
-                  ? Pressable(
-                      onTap: _addDocument,
-                      child: Text('Ajouter',
-                          style: jakarta(14,
-                              weight: FontWeight.w800,
-                              color: AppColors.forest)),
-                    )
-                  : null),
+              trailing: editable ? _LinkAction('Ajouter', _addDocument) : null),
           if (docs.isEmpty)
             _Card(
               onTap: editable ? _addDocument : null,
@@ -569,20 +631,66 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
               ),
             )
           else
-            for (final (i, id) in docs.indexed)
-              _Card(
-                child: _Row(
-                  icon: Symbols.description_rounded,
-                  title: 'Pièce ${i + 1}',
-                  trailing: editable
-                      ? Pressable(
-                          onTap: () => _removeDocument(id, i + 1),
-                          child: const Sym(Symbols.delete_rounded,
-                              size: 22, color: AppColors.redInk),
-                        )
-                      : null,
-                ),
-              ),
+            Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+              decoration: BoxDecoration(
+                  color: Colors.white, borderRadius: BorderRadius.circular(24)),
+              child: Column(children: [
+                for (final (i, id) in docs.indexed)
+                  Builder(builder: (context) {
+                    final piece =
+                        _pieces.firstWhereOrNull((p) => _s(p['id']) == id);
+                    final (label, icon) = _pieceKinds[_s(piece?['kind'])] ??
+                        ('Pièce ${i + 1}', Symbols.description_rounded);
+                    return Pressable(
+                      onTap: () => _openPiece(id),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        decoration: BoxDecoration(
+                          border: i == docs.length - 1
+                              ? null
+                              : const Border(
+                                  bottom: BorderSide(color: AppColors.divider)),
+                        ),
+                        child: Row(children: [
+                          IconTile(icon,
+                              size: 40,
+                              radius: 13,
+                              bg: AppColors.sage,
+                              iconSize: 20),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(label,
+                                      style:
+                                          jakarta(14, weight: FontWeight.w800)),
+                                  Text(
+                                      _s(piece?['name']).isEmpty
+                                          ? 'Touchez pour voir'
+                                          : _s(piece?['name']),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: jakarta(11.5,
+                                          color: AppColors.muted)),
+                                ]),
+                          ),
+                          if (editable)
+                            SquareIconButton(
+                                size: 36,
+                                icon: Symbols.delete_rounded,
+                                onTap: () => _removeDocument(id, i + 1))
+                          else
+                            const Sym(Symbols.visibility_rounded,
+                                size: 20, color: AppColors.muted),
+                        ]),
+                      ),
+                    );
+                  }),
+              ]),
+            ),
           if (history.isNotEmpty) ...[
             const _Caption('Historique'),
             _Card(
@@ -619,7 +727,8 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
     );
   }
 
-  Widget _kv(String k, String v, {bool last = false}) => Container(
+  Widget _kv(IconData icon, String k, String v, {bool last = false}) =>
+      Container(
         padding: const EdgeInsets.symmetric(vertical: 11),
         decoration: BoxDecoration(
           border: last
@@ -627,18 +736,77 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
               : const Border(bottom: BorderSide(color: AppColors.divider)),
         ),
         child: Row(children: [
+          Sym(icon, size: 18, color: AppColors.forest),
+          const SizedBox(width: 10),
           Expanded(
               child: Text(k,
-                  style: jakarta(14,
+                  style: jakarta(13.5,
                       weight: FontWeight.w600, color: AppColors.muted))),
           Flexible(
             child: Text(v.isEmpty ? '—' : v,
                 textAlign: TextAlign.right,
-                style:
-                    jakarta(15, weight: FontWeight.w800, color: AppColors.ink)),
+                style: jakarta(14.5,
+                    weight: FontWeight.w800, color: AppColors.ink)),
           ),
         ]),
       );
+}
+
+/// Lien d'action d'une section (« Modifier », « Ajouter »).
+class _LinkAction extends StatelessWidget {
+  const _LinkAction(this.label, this.onTap);
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Pressable(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+              color: AppColors.sage, borderRadius: BorderRadius.circular(99)),
+          child: Text(label,
+              style: jakarta(13,
+                  weight: FontWeight.w800, color: AppColors.forest)),
+        ),
+      );
+}
+
+/// Bandeau d'information dans l'état du dossier (orange, ou rouge si refusé).
+class _Banner extends StatelessWidget {
+  const _Banner(
+      {required this.icon,
+      required this.title,
+      required this.text,
+      this.danger = false});
+  final IconData icon;
+  final String title;
+  final String text;
+  final bool danger;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = danger ? AppColors.redInk : AppColors.amberInk;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+          color: danger ? AppColors.redSoft : AppColors.amberIconBg,
+          borderRadius: BorderRadius.circular(18)),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Sym(icon, size: 20, color: ink),
+        const SizedBox(width: 10),
+        Expanded(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title,
+                style: jakarta(13.5, weight: FontWeight.w800, color: ink)),
+            if (text.isNotEmpty)
+              Text(text, style: jakarta(12.5, color: ink, height: 1.35)),
+          ]),
+        ),
+      ]),
+    );
+  }
 }
 
 /// Ligne d'historique avec pastille et trait vertical.
