@@ -26,4 +26,14 @@ void main() {
   test('sans point ni contour, rien à dessiner', () {
     expect(MapParcel.fromApi({'producerId': 'p1', 'contour': []}), isNull);
   });
+
+  test('sans contour relevé, un carré de la même surface est dessiné', () {
+    final parcel = MapParcel.fromApi({
+      'producerId': 'p1',
+      'areaHa': 1,
+      'centroid': {'lat': 15.1, 'lng': -16.9},
+    })!;
+    expect(parcel.contour, isEmpty);
+    expect(parcel.shape, hasLength(4));
+  });
 }

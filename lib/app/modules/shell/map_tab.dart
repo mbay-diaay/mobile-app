@@ -139,7 +139,6 @@ class MapTab extends GetView<MapController> {
                 controller.recenter();
               },
               layers: [
-                ParcelCircles(items),
                 ParcelLayer(items),
                 ParcelMarkers(items),
               ],

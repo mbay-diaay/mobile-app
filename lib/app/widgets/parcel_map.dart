@@ -49,8 +49,20 @@ class MapParcel {
   final String status;
   final List<String> photos;
 
-  /// Sans contour relevé, la carte dessine un cercle de cette surface.
+  /// Sans contour relevé, la carte dessine un carré de cette surface.
   final double areaHa;
+
+  /// Forme dessinée : le contour relevé, sinon un carré de même surface autour du point.
+  List<LatLng> get shape {
+    if (contour.isNotEmpty || areaHa <= 0) return contour;
+    final half = sqrt(areaHa * 10000) / 2;
+    final dLat = half / 110540;
+    final dLng = half / (111320 * cos(center.latitude * pi / 180));
+    return [
+      for (final (north, east) in const [(1, -1), (1, 1), (-1, 1), (-1, -1)])
+        LatLng(center.latitude + north * dLat, center.longitude + east * dLng)
+    ];
+  }
 
   /// `null` si la parcelle n'a ni point ni contour.
   static MapParcel? fromApi(Map<String, dynamic> row) {
@@ -177,36 +189,22 @@ class _ParcelLayerState extends State<ParcelLayer> {
         },
         child: PolygonLayer<MapParcel>(hitNotifier: _hit, polygons: [
           for (final parcel in widget.parcels)
-            if (parcel.contour.isNotEmpty)
+            if (parcel.shape.isNotEmpty)
               Polygon(
-                points: parcel.contour,
-                color: cropStyle(parcel.crop).color.withValues(alpha: .45),
+                points: parcel.shape,
+                // Forme indicative : teinte plus légère et bord en pointillés.
+                pattern: parcel.contour.isEmpty
+                    ? StrokePattern.dashed(segments: const [8, 6])
+                    : const StrokePattern.solid(),
+                color: cropStyle(parcel.crop)
+                    .color
+                    .withValues(alpha: parcel.contour.isEmpty ? .25 : .45),
                 borderColor: AppColors.forest,
                 borderStrokeWidth: 2,
                 hitValue: parcel,
               ),
         ]),
       );
-}
-
-/// Parcelle sans contour relevé : un cercle de même surface, à titre indicatif.
-class ParcelCircles extends StatelessWidget {
-  const ParcelCircles(this.parcels, {super.key});
-  final List<MapParcel> parcels;
-
-  @override
-  Widget build(BuildContext context) => CircleLayer(circles: [
-        for (final parcel in parcels)
-          if (parcel.contour.isEmpty && parcel.areaHa > 0)
-            CircleMarker(
-              point: parcel.center,
-              radius: sqrt(parcel.areaHa * 10000 / pi),
-              useRadiusInMeter: true,
-              color: cropStyle(parcel.crop).color.withValues(alpha: .35),
-              borderColor: AppColors.forest,
-              borderStrokeWidth: 1.5,
-            ),
-      ]);
 }
 
 /// Dessin de la culture au centre de chaque parcelle.
@@ -289,7 +287,7 @@ class _ParcelSheetState extends State<ParcelSheet> {
         producer?.name ?? (searching ? 'Chargement…' : 'Non disponible')
       ),
       ('Surface', parcel.area),
-      if (parcel.contour.isEmpty) ('Contour', 'Non relevé (cercle indicatif)'),
+      if (parcel.contour.isEmpty) ('Contour', 'Non relevé (forme indicative)'),
       (
         'Cultures',
         parcel.crops.isNotEmpty
