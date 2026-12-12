@@ -6,6 +6,7 @@ import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../services/account_service.dart';
 import '../../services/api_client.dart';
+import '../../services/api_config.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
 
@@ -485,6 +486,7 @@ String? _asUrl(dynamic v) {
   if (v == null) return null;
   final s = '$v'.trim();
   if (s.isEmpty || s == 'null') return null;
+  if (s.startsWith('/')) return ApiConfig.absolute(s);
   if (!s.startsWith('http://') && !s.startsWith('https://')) return null;
   return s;
 }

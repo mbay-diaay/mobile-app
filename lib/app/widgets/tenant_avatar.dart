@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/app_colors.dart';
 import '../core/app_text.dart';
+import '../services/api_config.dart';
 
 /// Logo d'une coopérative, sinon ses initiales (premier et dernier mot), comme
 /// sur le web.
@@ -40,7 +41,7 @@ class TenantAvatar extends StatelessWidget {
             // Hors ligne ou adresse expirée : les initiales.
             : ColoredBox(
                 color: Colors.white,
-                child: Image.network(url,
+                child: Image.network(ApiConfig.absolute(url),
                     fit: BoxFit.contain,
                     errorBuilder: (_, __, ___) => initials),
               ),
