@@ -83,6 +83,8 @@ class ProducersService extends GetxService {
   }
 
   Future<String?> _scoopId() async {
+    final active = _client.tenantId;
+    if (active != null) return active;
     try {
       final me = await _client.get('/me');
       if (me is Map && me['scoopId'] != null) return me['scoopId'].toString();

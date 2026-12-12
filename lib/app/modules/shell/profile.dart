@@ -11,6 +11,8 @@ import '../../data/legal_texts.dart';
 import '../../core/app_theme.dart';
 import '../../core/phone_sn.dart';
 import '../../routes/app_routes.dart';
+import '../../services/tenant_service.dart';
+import '../../widgets/choice_sheet.dart';
 import '../../services/auth_service.dart';
 import '../../services/api_client.dart';
 import '../../services/locale_service.dart';
@@ -113,6 +115,27 @@ class _ProfileTabState extends State<ProfileTab> {
     if (picked == null || picked == locale.code.value) return;
     await locale.setLocale(picked);
     showToast(locale.label, icon: Symbols.translate_rounded);
+  }
+
+  /// Choix de la coopérative active parmi celles liées au compte.
+  Future<void> _pickTenant() async {
+    final tenants = Get.find<TenantService>();
+    final session = Get.find<SessionService>();
+    final activeId = Get.find<ApiClient>().tenantId;
+    final picked = await showChoiceSheet(
+      title: 'Changer de coopérative',
+      items: [
+        for (final t in tenants.tenants)
+          ChoiceItem(id: t.id, label: t.name, subtitle: t.code),
+      ],
+      selectedId: activeId,
+    );
+    if (picked == null || picked == activeId) return;
+    final tenant = tenants.tenants.firstWhere((t) => t.id == picked);
+    await session.switchTenant(tenant);
+    // Reconstruit toute la coquille : chaque onglet relit la nouvelle coopérative.
+    Get.offAllNamed(Routes.shell);
+    showToast(tenant.name, icon: Symbols.apartment_rounded);
   }
 
   Future<void> _logout() async {
@@ -221,6 +244,16 @@ class _ProfileTabState extends State<ProfileTab> {
                 sub: 'Nom, téléphone, sexe, âge',
                 onTap: () => Get.toNamed(Routes.accountEdit),
               )),
+              if (!isProducer && Get.find<TenantService>().tenants.length > 1)
+                row(_Setting(
+                  icon: Symbols.apartment_rounded,
+                  title: 'Coopérative',
+                  subWidget: Obx(() => Text(
+                        s.profile.value?.scoopName ?? s.scoop,
+                        style: jakarta(13, color: AppColors.muted),
+                      )),
+                  onTap: _pickTenant,
+                )),
               if (Get.find<SessionService>().appRole.value == AppRole.producer)
                 row(_Setting(
                   icon: Symbols.badge_rounded,

@@ -47,13 +47,22 @@ class OutboxService extends GetxService {
     super.onClose();
   }
 
+  static const _kTenant = '_tenant';
+
+  /// Retient la coopérative de la saisie : l'envoi partira vers elle, même si
+  /// une autre est affichée au retour du réseau.
+  Map<String, dynamic> _tagged(Map<String, dynamic> payload) => {
+        if (_client.tenantId != null) _kTenant: _client.tenantId,
+        ...payload,
+      };
+
   Future<String> enqueueProducerCreate(Map<String, dynamic> payload) async {
     final id = _uuid.v4();
     await _db.enqueueOutbox(
       clientMutationId: id,
       entity: 'producer',
       operation: 'create',
-      payloadJson: jsonEncode(payload),
+      payloadJson: jsonEncode(_tagged(payload)),
     );
     return id;
   }
@@ -68,7 +77,7 @@ class OutboxService extends GetxService {
       clientMutationId: id,
       entity: entity,
       operation: operation,
-      payloadJson: jsonEncode(payload),
+      payloadJson: jsonEncode(_tagged(payload)),
     );
     return id;
   }
@@ -149,6 +158,11 @@ class OutboxService extends GetxService {
 
   Future<void> _dispatch(OutboxEntry entry) async {
     final payload = jsonDecode(entry.payloadJson) as Map<String, dynamic>;
+    final tenant = payload.remove(_kTenant) as String?;
+    await _client.inTenant(tenant, () => _send(entry, payload));
+  }
+
+  Future<void> _send(OutboxEntry entry, Map<String, dynamic> payload) async {
     if (entry.entity == 'producer' && entry.operation == 'create') {
       // Choix A : POST /dossiers (+ submit), jamais POST /producers.
       final svc = Get.find<ProducersService>();

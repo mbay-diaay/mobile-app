@@ -16,6 +16,9 @@ class LocalProducers extends Table {
   BoolColumn get archived => boolean().withDefault(const Constant(false))();
   DateTimeColumn get updatedAt => dateTime()();
 
+  /// Coopérative à laquelle la fiche appartient.
+  TextColumn get tenantId => text().withDefault(const Constant(''))();
+
   @override
   Set<Column> get primaryKey => {clientId};
 }
@@ -24,7 +27,8 @@ class LocalProducers extends Table {
 class OutboxEntries extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get clientMutationId => text()();
-  TextColumn get entity => text()(); // producer | plot | crop | commerce | correction
+  TextColumn get entity =>
+      text()(); // producer | plot | crop | commerce | correction
   TextColumn get operation => text()(); // create | update | validate
   TextColumn get payloadJson => text()();
   TextColumn get status =>
@@ -46,4 +50,7 @@ class LocalCommerce extends Table {
   TextColumn get unit => text().withDefault(const Constant(''))();
   TextColumn get category => text().withDefault(const Constant(''))();
   DateTimeColumn get at => dateTime()();
+
+  /// Coopérative dans laquelle l'écriture a été faite.
+  TextColumn get tenantId => text().withDefault(const Constant(''))();
 }

@@ -34,9 +34,14 @@ class ProducerRepository extends GetxService {
       (await fetchPage(q: q)).items;
 
   /// Fiches du cache local (lecture instantanée au démarrage).
+  /// Un cache par coopérative : jamais de fiches d'une autre à l'écran.
+  String _cacheKey(String? tenantId) =>
+      tenantId == null ? _kCache : '${_kCache}_$tenantId';
+
   Future<List<Producer>> cached() async {
     try {
-      final raw = (await SharedPreferences.getInstance()).getString(_kCache);
+      final raw = (await SharedPreferences.getInstance())
+          .getString(_cacheKey(Get.find<ApiClient>().tenantId));
       if (raw == null) return const [];
       return [
         for (final j in jsonDecode(raw) as List)
@@ -113,7 +118,7 @@ class ProducerRepository extends GetxService {
       } while (page <= pages && guard < 500);
       final list = [for (final j in items) fromApiJson(j, scoops: _scoops)];
       (await SharedPreferences.getInstance())
-          .setString(_kCache, jsonEncode(items));
+          .setString(_cacheKey(client.tenantId), jsonEncode(items));
       syncedAt.value = DateTime.now();
       return list;
     } on ApiException catch (e) {

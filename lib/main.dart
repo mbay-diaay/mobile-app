@@ -22,6 +22,7 @@ import 'app/services/producer_me_service.dart';
 import 'app/services/producer_repository.dart';
 import 'app/services/producers_service.dart';
 import 'app/services/session_service.dart';
+import 'app/services/tenant_service.dart';
 import 'app/services/technician_api_service.dart';
 
 Future<void> main() async {
@@ -34,6 +35,7 @@ Future<void> main() async {
   await Get.putAsync(() => SessionService().init(), permanent: true);
   await Get.putAsync(() => ApiClient().init(), permanent: true);
   Get.put(AuthService(), permanent: true);
+  Get.put(TenantService(), permanent: true);
   Get.put(LocalProducerAuth(), permanent: true);
   Get.put(ProducerRepository(), permanent: true);
   Get.put(ProducersService(), permanent: true);

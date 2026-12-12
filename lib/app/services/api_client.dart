@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'secure_storage.dart';
 import 'package:get/get.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 
 import 'api_config.dart';
@@ -36,6 +37,8 @@ class ApiException implements Exception {
   /// Message affichable à l'utilisateur, en français.
   String get userMessage => switch (code) {
         'NETWORK' => 'Pas de connexion. Vérifiez votre réseau et réessayez.',
+        'TENANT_FORBIDDEN' =>
+          'Cette coopérative n\'est plus liée à votre compte.',
         'INVALID_CREDENTIALS' => 'Identifiants incorrects.',
         'OTP_INVALID' => 'Code incorrect. Vérifiez et réessayez.',
         'OTP_EXPIRED' => 'Ce code a expiré. Demandez-en un nouveau.',
@@ -130,6 +133,30 @@ class ApiClient extends GetxService {
   /// Préfixe des jetons de session producteur locale (sans API).
   static const localTokenPrefix = 'local:';
 
+  static const _kTenant = 'active_tenant';
+  static const _zoneTenant = #activeTenant;
+  String? _tenantId;
+
+  /// Coopérative active : envoyée dans `X-Scoop-Id`, le serveur limite tout à elle.
+  /// [inTenant] l'emporte pour un envoi préparé dans une autre coopérative.
+  String? get tenantId => Zone.current[_zoneTenant] as String? ?? _tenantId;
+
+  /// Exécute [run] au nom de la coopérative [id], sans changer celle affichée.
+  Future<T> inTenant<T>(String? id, Future<T> Function() run) =>
+      id == null || id.isEmpty
+          ? run()
+          : runZoned(run, zoneValues: {_zoneTenant: id});
+
+  Future<void> setTenant(String? id) async {
+    _tenantId = id;
+    final prefs = await SharedPreferences.getInstance();
+    if (id == null) {
+      await prefs.remove(_kTenant);
+    } else {
+      await prefs.setString(_kTenant, id);
+    }
+  }
+
   String get baseUrl => _baseUrl;
   String? get accessToken => _accessToken;
   String? get refreshToken => _refreshToken;
@@ -159,6 +186,7 @@ class ApiClient extends GetxService {
     try {
       _accessToken = await _storage.read(key: _kAccess);
       _refreshToken = await _storage.read(key: _kRefresh);
+      _tenantId = (await SharedPreferences.getInstance()).getString(_kTenant);
     } catch (e) {
       debugPrint("[ERROR][ApiClient.init] $e");
     }
@@ -204,6 +232,7 @@ class ApiClient extends GetxService {
         'Accept': 'application/json',
         if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
         if (_installationId != null) 'X-Device-Id': _installationId!,
+        if (tenantId != null) 'X-Scoop-Id': tenantId!,
       };
 
   Uri _uri(String path, [Map<String, dynamic>? query]) {
@@ -313,6 +342,7 @@ class ApiClient extends GetxService {
       if (_installationId != null) {
         req.headers['X-Device-Id'] = _installationId!;
       }
+      if (tenantId != null) req.headers['X-Scoop-Id'] = tenantId!;
       try {
         final streamed = await req.send().timeout(ApiConfig.timeout * 3);
         return await http.Response.fromStream(streamed);

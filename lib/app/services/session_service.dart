@@ -18,6 +18,7 @@ import 'outbox_service.dart';
 import 'producer_repository.dart';
 import 'producers_service.dart';
 import 'secure_storage.dart';
+import 'tenant_service.dart';
 
 /// Profil choisi à l’ouverture de l’app (une seule appli, deux parcours).
 enum AppRole { technician, producer }
@@ -275,6 +276,10 @@ class SessionService extends GetxService {
     commerceLedger.clear();
     todoCount.value = 0;
     await clearPinLock();
+    if (Get.isRegistered<TenantService>()) {
+      await Get.find<TenantService>().clear();
+    }
+    _pendingByTenant.clear();
     await _prefs.remove(_kActivated);
     await _prefs.remove(_kDemoSeed);
     await _prefs.remove(_kAppRole);
@@ -381,6 +386,10 @@ class SessionService extends GetxService {
     final api = Get.find<ApiClient>();
     if (api.isLocalSession) {
       await api.clearTokens();
+    }
+    // Nouvelle connexion : la coopérative choisie avant ne doit pas suivre.
+    if (Get.isRegistered<TenantService>()) {
+      await Get.find<TenantService>().clear();
     }
     await clearDemoSeedFlag();
     if (account.value.email == seedTechEmail) {
@@ -580,7 +589,14 @@ class SessionService extends GetxService {
   /// Affiche et garde (chiffré) le profil renvoyé par `GET /me`. À appeler
   /// tout de suite après une connexion réussie.
   Future<void> saveProfile(AuthUser me) async {
-    final scoop = me.scoopName ??
+    // Technicien : le profil affiche la coopérative active, pas la première liée.
+    Tenant? active;
+    if (me.role == AuthUser.technicianRole &&
+        Get.isRegistered<TenantService>()) {
+      active = await Get.find<TenantService>().ensure(preferred: me.scoopId);
+    }
+    final scoop = active?.name ??
+        me.scoopName ??
         await _scoopNameOf(me.scoopId) ??
         profile.value?.scoopName ??
         account.value.scoop;
@@ -589,7 +605,7 @@ class SessionService extends GetxService {
       email: me.email,
       name: me.name,
       role: me.role,
-      scoopId: me.scoopId,
+      scoopId: active?.id ?? me.scoopId,
       scoopName: scoop.isEmpty ? null : scoop,
       permissions: me.permissions,
       phone: me.phone,
@@ -643,6 +659,45 @@ class SessionService extends GetxService {
     unawaited(loadProfile());
   }
 
+  String? get _activeTenantId =>
+      Get.isRegistered<ApiClient>() ? Get.find<ApiClient>().tenantId : null;
+
+  final _pendingByTenant = <String, List<PendingItem>>{};
+
+  /// Change de coopérative : vide tout ce qui est affiché puis recharge la
+  /// nouvelle. Les envois en attente restent liés à leur coopérative.
+  Future<void> switchTenant(Tenant tenant) async {
+    final previous = _activeTenantId;
+    if (previous == tenant.id) return;
+    if (previous != null) _pendingByTenant[previous] = pending.toList();
+    await Get.find<TenantService>().select(tenant);
+    producers.clear();
+    recent.clear();
+    plots.clear();
+    cropPlans.clear();
+    commerceLedger.clear();
+    toFix.clear();
+    pending.assignAll(_pendingByTenant[tenant.id] ?? const []);
+    todoCount.value = 0;
+    final me = profile.value;
+    if (me != null) {
+      await saveProfile(AuthUser(
+        id: me.id,
+        email: me.email,
+        name: me.name,
+        role: me.role,
+        scoopId: tenant.id,
+        scoopName: tenant.name,
+        permissions: me.permissions,
+        phone: me.phone,
+        sex: me.sex,
+        age: me.age,
+      ));
+    }
+    await _prefs.setString(_kScoop, tenant.name);
+    await restoreProducers();
+  }
+
   /// Annuaire du cache local (instantané, fonctionne hors ligne).
   Future<void> restoreProducers() async {
     applyServerProducers(await Get.find<ProducerRepository>().cached());
@@ -654,7 +709,8 @@ class SessionService extends GetxService {
   Future<void> hydrateCommerce() async {
     if (!Get.isRegistered<AppDatabase>()) return;
     try {
-      final rows = await Get.find<AppDatabase>().allCommerce();
+      final rows =
+          await Get.find<AppDatabase>().allCommerce(tenantId: _activeTenantId);
       commerceLedger.assignAll([
         for (final r in rows)
           CommerceEntry(
@@ -678,7 +734,8 @@ class SessionService extends GetxService {
   Future<void> hydrateLocalProducers() async {
     if (!Get.isRegistered<AppDatabase>()) return;
     try {
-      final rows = await Get.find<AppDatabase>().allProducers();
+      final rows =
+          await Get.find<AppDatabase>().allProducers(tenantId: _activeTenantId);
       for (final row in rows) {
         final idx = producers.indexWhere((p) =>
             p.code == row.code ||
@@ -730,7 +787,7 @@ class SessionService extends GetxService {
 
   /// Persiste une fiche dans Drift pour survivre au cold start.
   Future<void> persistLocalProducer(Producer p,
-      {required String first, required String last}) async {
+      {required String first, required String last, String? tenantId}) async {
     if (!Get.isRegistered<AppDatabase>()) return;
     try {
       await Get.find<AppDatabase>().upsertProducer(LocalProducersCompanion(
@@ -747,6 +804,7 @@ class SessionService extends GetxService {
         isNew: drift.Value(p.isNew),
         archived: drift.Value(p.archived),
         updatedAt: drift.Value(DateTime.now()),
+        tenantId: drift.Value(tenantId ?? _activeTenantId ?? ''),
       ));
     } catch (e) {
       debugPrint('[ERROR][SessionService.persistLocalProducer] $e');
@@ -773,7 +831,15 @@ class SessionService extends GetxService {
               .endsWith(phone.replaceAll(RegExp(r'\D'), ''));
       return sameName && (phone.isEmpty || samePhone) && p.isNew;
     });
-    if (match == null) return;
+    if (match == null) {
+      // Fiche d'une autre coopérative que celle affichée.
+      final localCode = payload['clientCode']?.toString();
+      if (localCode != null && Get.isRegistered<AppDatabase>()) {
+        unawaited(
+            Get.find<AppDatabase>().markProducerSent(localCode, remoteId));
+      }
+      return;
+    }
     final sent = match.copyWith(
       remoteId: remoteId,
       code: (code != null && code.isNotEmpty) ? code : match.code,
@@ -800,8 +866,18 @@ class SessionService extends GetxService {
             Get.find<ApiClient>().protectSeedSession)) {
       return null;
     }
+    // La coopérative doit être connue avant de lire, sinon les sources se mélangent.
+    if (appRole.value == AppRole.technician &&
+        Get.isRegistered<TenantService>()) {
+      await Get.find<TenantService>().ensure(preferred: profile.value?.scoopId);
+    }
+    final tenant = _activeTenantId;
     try {
-      applyServerProducers(await Get.find<ProducerRepository>().fetch());
+      final server = await Get.find<ApiClient>()
+          .inTenant(tenant, () => Get.find<ProducerRepository>().fetch());
+      // Changement de coopérative pendant la lecture : réponse ignorée.
+      if (tenant != _activeTenantId) return null;
+      applyServerProducers(server);
       await hydrateLocalProducers();
       await hydrateCommerce();
       return null;
@@ -979,15 +1055,19 @@ class SessionService extends GetxService {
       'status': 'recensé',
       'clientCode': p.code,
     };
+    final tenant = _activeTenantId;
+    if (tenant != null) payload['_tenant'] = tenant;
     try {
       final svc = Get.find<ProducersService>();
-      final data = await svc.create(
-        firstName: first,
-        lastName: last.isEmpty ? first : last,
-        village: p.village.isEmpty ? null : p.village,
-        phone: p.phone == '—' ? null : p.phone,
-        org: p.org.isEmpty ? null : p.org,
-      );
+      final data = await Get.find<ApiClient>().inTenant(
+          tenant,
+          () => svc.create(
+                firstName: first,
+                lastName: last.isEmpty ? first : last,
+                village: p.village.isEmpty ? null : p.village,
+                phone: p.phone == '—' ? null : p.phone,
+                org: p.org.isEmpty ? null : p.org,
+              ));
       final dossierId =
           data?['dossierId']?.toString() ?? data?['id']?.toString();
       final sent = p.copyWith(
@@ -995,7 +1075,8 @@ class SessionService extends GetxService {
         isNew: false,
       );
       _replace(p, sent);
-      await persistLocalProducer(sent, first: first, last: last);
+      await persistLocalProducer(sent,
+          first: first, last: last, tenantId: tenant);
       pending.removeWhere((x) =>
           x.label.endsWith('· ${p.name}') &&
           (x.label.startsWith('Nouvelle fiche')));
@@ -1360,6 +1441,7 @@ class SessionService extends GetxService {
         unit: drift.Value(entry.unit),
         category: drift.Value(entry.category),
         at: entry.at,
+        tenantId: drift.Value(_activeTenantId ?? ''),
       ));
     } catch (e) {
       debugPrint('[ERROR][SessionService._persistCommerce] $e');

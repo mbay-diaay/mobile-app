@@ -11,7 +11,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? driftDatabase(name: 'mbay_diaay_tech'));
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -19,6 +19,11 @@ class AppDatabase extends _$AppDatabase {
         onUpgrade: (m, from, to) async {
           if (from < 2) {
             await m.createTable(localCommerce);
+          } else if (from < 3) {
+            await m.addColumn(localCommerce, localCommerce.tenantId);
+          }
+          if (from < 3) {
+            await m.addColumn(localProducers, localProducers.tenantId);
           }
         },
       );
@@ -60,13 +65,36 @@ class AppDatabase extends _$AppDatabase {
   Future<void> upsertProducer(LocalProducersCompanion row) =>
       into(localProducers).insertOnConflictUpdate(row);
 
-  Future<List<LocalProducer>> allProducers() => select(localProducers).get();
+  /// Fiches de la coopérative [tenantId] (toutes si aucune n'est choisie).
+  Future<List<LocalProducer>> allProducers({String? tenantId}) {
+    final query = select(localProducers);
+    if (tenantId != null) query.where((t) => t.tenantId.equals(tenantId));
+    return query.get();
+  }
+
+  /// Rattache à [tenantId] ce qui a été saisi avant le choix d'une coopérative.
+  Future<void> adoptUntagged(String tenantId) async {
+    await (update(localProducers)..where((t) => t.tenantId.equals('')))
+        .write(LocalProducersCompanion(tenantId: Value(tenantId)));
+    await (update(localCommerce)..where((t) => t.tenantId.equals('')))
+        .write(LocalCommerceCompanion(tenantId: Value(tenantId)));
+  }
+
+  /// Fiche envoyée alors qu'une autre coopérative était affichée.
+  Future<void> markProducerSent(String code, String remoteId) =>
+      (update(localProducers)..where((t) => t.code.equals(code))).write(
+          LocalProducersCompanion(
+              remoteId: Value(remoteId), isNew: const Value(false)));
 
   Future<int> insertCommerce(LocalCommerceCompanion row) =>
       into(localCommerce).insert(row);
 
-  Future<List<LocalCommerceData>> allCommerce() =>
-      (select(localCommerce)..orderBy([(t) => OrderingTerm.desc(t.at)])).get();
+  Future<List<LocalCommerceData>> allCommerce({String? tenantId}) {
+    final query = select(localCommerce)
+      ..orderBy([(t) => OrderingTerm.desc(t.at)]);
+    if (tenantId != null) query.where((t) => t.tenantId.equals(tenantId));
+    return query.get();
+  }
 
   Future<void> clearAll() async {
     await delete(outboxEntries).go();

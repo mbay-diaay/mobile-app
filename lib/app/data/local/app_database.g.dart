@@ -99,6 +99,14 @@ class $LocalProducersTable extends LocalProducers
   late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
       'updated_at', aliasedName, false,
       type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  static const VerificationMeta _tenantIdMeta =
+      const VerificationMeta('tenantId');
+  @override
+  late final GeneratedColumn<String> tenantId = GeneratedColumn<String>(
+      'tenant_id', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
   @override
   List<GeneratedColumn> get $columns => [
         clientId,
@@ -113,7 +121,8 @@ class $LocalProducersTable extends LocalProducers
         age,
         isNew,
         archived,
-        updatedAt
+        updatedAt,
+        tenantId
       ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -187,6 +196,10 @@ class $LocalProducersTable extends LocalProducers
     } else if (isInserting) {
       context.missing(_updatedAtMeta);
     }
+    if (data.containsKey('tenant_id')) {
+      context.handle(_tenantIdMeta,
+          tenantId.isAcceptableOrUnknown(data['tenant_id']!, _tenantIdMeta));
+    }
     return context;
   }
 
@@ -222,6 +235,8 @@ class $LocalProducersTable extends LocalProducers
           .read(DriftSqlType.bool, data['${effectivePrefix}archived'])!,
       updatedAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}updated_at'])!,
+      tenantId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}tenant_id'])!,
     );
   }
 
@@ -245,6 +260,9 @@ class LocalProducer extends DataClass implements Insertable<LocalProducer> {
   final bool isNew;
   final bool archived;
   final DateTime updatedAt;
+
+  /// Coopérative à laquelle la fiche appartient.
+  final String tenantId;
   const LocalProducer(
       {required this.clientId,
       this.remoteId,
@@ -258,7 +276,8 @@ class LocalProducer extends DataClass implements Insertable<LocalProducer> {
       required this.age,
       required this.isNew,
       required this.archived,
-      required this.updatedAt});
+      required this.updatedAt,
+      required this.tenantId});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -277,6 +296,7 @@ class LocalProducer extends DataClass implements Insertable<LocalProducer> {
     map['is_new'] = Variable<bool>(isNew);
     map['archived'] = Variable<bool>(archived);
     map['updated_at'] = Variable<DateTime>(updatedAt);
+    map['tenant_id'] = Variable<String>(tenantId);
     return map;
   }
 
@@ -297,6 +317,7 @@ class LocalProducer extends DataClass implements Insertable<LocalProducer> {
       isNew: Value(isNew),
       archived: Value(archived),
       updatedAt: Value(updatedAt),
+      tenantId: Value(tenantId),
     );
   }
 
@@ -317,6 +338,7 @@ class LocalProducer extends DataClass implements Insertable<LocalProducer> {
       isNew: serializer.fromJson<bool>(json['isNew']),
       archived: serializer.fromJson<bool>(json['archived']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      tenantId: serializer.fromJson<String>(json['tenantId']),
     );
   }
   @override
@@ -336,6 +358,7 @@ class LocalProducer extends DataClass implements Insertable<LocalProducer> {
       'isNew': serializer.toJson<bool>(isNew),
       'archived': serializer.toJson<bool>(archived),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'tenantId': serializer.toJson<String>(tenantId),
     };
   }
 
@@ -352,7 +375,8 @@ class LocalProducer extends DataClass implements Insertable<LocalProducer> {
           int? age,
           bool? isNew,
           bool? archived,
-          DateTime? updatedAt}) =>
+          DateTime? updatedAt,
+          String? tenantId}) =>
       LocalProducer(
         clientId: clientId ?? this.clientId,
         remoteId: remoteId.present ? remoteId.value : this.remoteId,
@@ -367,6 +391,7 @@ class LocalProducer extends DataClass implements Insertable<LocalProducer> {
         isNew: isNew ?? this.isNew,
         archived: archived ?? this.archived,
         updatedAt: updatedAt ?? this.updatedAt,
+        tenantId: tenantId ?? this.tenantId,
       );
   LocalProducer copyWithCompanion(LocalProducersCompanion data) {
     return LocalProducer(
@@ -383,6 +408,7 @@ class LocalProducer extends DataClass implements Insertable<LocalProducer> {
       isNew: data.isNew.present ? data.isNew.value : this.isNew,
       archived: data.archived.present ? data.archived.value : this.archived,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      tenantId: data.tenantId.present ? data.tenantId.value : this.tenantId,
     );
   }
 
@@ -401,14 +427,15 @@ class LocalProducer extends DataClass implements Insertable<LocalProducer> {
           ..write('age: $age, ')
           ..write('isNew: $isNew, ')
           ..write('archived: $archived, ')
-          ..write('updatedAt: $updatedAt')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('tenantId: $tenantId')
           ..write(')'))
         .toString();
   }
 
   @override
   int get hashCode => Object.hash(clientId, remoteId, code, firstName, lastName,
-      village, phone, sex, org, age, isNew, archived, updatedAt);
+      village, phone, sex, org, age, isNew, archived, updatedAt, tenantId);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -425,7 +452,8 @@ class LocalProducer extends DataClass implements Insertable<LocalProducer> {
           other.age == this.age &&
           other.isNew == this.isNew &&
           other.archived == this.archived &&
-          other.updatedAt == this.updatedAt);
+          other.updatedAt == this.updatedAt &&
+          other.tenantId == this.tenantId);
 }
 
 class LocalProducersCompanion extends UpdateCompanion<LocalProducer> {
@@ -442,6 +470,7 @@ class LocalProducersCompanion extends UpdateCompanion<LocalProducer> {
   final Value<bool> isNew;
   final Value<bool> archived;
   final Value<DateTime> updatedAt;
+  final Value<String> tenantId;
   final Value<int> rowid;
   const LocalProducersCompanion({
     this.clientId = const Value.absent(),
@@ -457,6 +486,7 @@ class LocalProducersCompanion extends UpdateCompanion<LocalProducer> {
     this.isNew = const Value.absent(),
     this.archived = const Value.absent(),
     this.updatedAt = const Value.absent(),
+    this.tenantId = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   LocalProducersCompanion.insert({
@@ -473,6 +503,7 @@ class LocalProducersCompanion extends UpdateCompanion<LocalProducer> {
     this.isNew = const Value.absent(),
     this.archived = const Value.absent(),
     required DateTime updatedAt,
+    this.tenantId = const Value.absent(),
     this.rowid = const Value.absent(),
   })  : clientId = Value(clientId),
         code = Value(code),
@@ -493,6 +524,7 @@ class LocalProducersCompanion extends UpdateCompanion<LocalProducer> {
     Expression<bool>? isNew,
     Expression<bool>? archived,
     Expression<DateTime>? updatedAt,
+    Expression<String>? tenantId,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -509,6 +541,7 @@ class LocalProducersCompanion extends UpdateCompanion<LocalProducer> {
       if (isNew != null) 'is_new': isNew,
       if (archived != null) 'archived': archived,
       if (updatedAt != null) 'updated_at': updatedAt,
+      if (tenantId != null) 'tenant_id': tenantId,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -527,6 +560,7 @@ class LocalProducersCompanion extends UpdateCompanion<LocalProducer> {
       Value<bool>? isNew,
       Value<bool>? archived,
       Value<DateTime>? updatedAt,
+      Value<String>? tenantId,
       Value<int>? rowid}) {
     return LocalProducersCompanion(
       clientId: clientId ?? this.clientId,
@@ -542,6 +576,7 @@ class LocalProducersCompanion extends UpdateCompanion<LocalProducer> {
       isNew: isNew ?? this.isNew,
       archived: archived ?? this.archived,
       updatedAt: updatedAt ?? this.updatedAt,
+      tenantId: tenantId ?? this.tenantId,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -588,6 +623,9 @@ class LocalProducersCompanion extends UpdateCompanion<LocalProducer> {
     if (updatedAt.present) {
       map['updated_at'] = Variable<DateTime>(updatedAt.value);
     }
+    if (tenantId.present) {
+      map['tenant_id'] = Variable<String>(tenantId.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -610,6 +648,7 @@ class LocalProducersCompanion extends UpdateCompanion<LocalProducer> {
           ..write('isNew: $isNew, ')
           ..write('archived: $archived, ')
           ..write('updatedAt: $updatedAt, ')
+          ..write('tenantId: $tenantId, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -1151,6 +1190,14 @@ class $LocalCommerceTable extends LocalCommerce
   late final GeneratedColumn<DateTime> at = GeneratedColumn<DateTime>(
       'at', aliasedName, false,
       type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  static const VerificationMeta _tenantIdMeta =
+      const VerificationMeta('tenantId');
+  @override
+  late final GeneratedColumn<String> tenantId = GeneratedColumn<String>(
+      'tenant_id', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
   @override
   List<GeneratedColumn> get $columns => [
         id,
@@ -1162,7 +1209,8 @@ class $LocalCommerceTable extends LocalCommerce
         qty,
         unit,
         category,
-        at
+        at,
+        tenantId
       ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1224,6 +1272,10 @@ class $LocalCommerceTable extends LocalCommerce
     } else if (isInserting) {
       context.missing(_atMeta);
     }
+    if (data.containsKey('tenant_id')) {
+      context.handle(_tenantIdMeta,
+          tenantId.isAcceptableOrUnknown(data['tenant_id']!, _tenantIdMeta));
+    }
     return context;
   }
 
@@ -1253,6 +1305,8 @@ class $LocalCommerceTable extends LocalCommerce
           .read(DriftSqlType.string, data['${effectivePrefix}category'])!,
       at: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}at'])!,
+      tenantId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}tenant_id'])!,
     );
   }
 
@@ -1274,6 +1328,9 @@ class LocalCommerceData extends DataClass
   final String unit;
   final String category;
   final DateTime at;
+
+  /// Coopérative dans laquelle l'écriture a été faite.
+  final String tenantId;
   const LocalCommerceData(
       {required this.id,
       required this.kind,
@@ -1284,7 +1341,8 @@ class LocalCommerceData extends DataClass
       required this.qty,
       required this.unit,
       required this.category,
-      required this.at});
+      required this.at,
+      required this.tenantId});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -1298,6 +1356,7 @@ class LocalCommerceData extends DataClass
     map['unit'] = Variable<String>(unit);
     map['category'] = Variable<String>(category);
     map['at'] = Variable<DateTime>(at);
+    map['tenant_id'] = Variable<String>(tenantId);
     return map;
   }
 
@@ -1313,6 +1372,7 @@ class LocalCommerceData extends DataClass
       unit: Value(unit),
       category: Value(category),
       at: Value(at),
+      tenantId: Value(tenantId),
     );
   }
 
@@ -1330,6 +1390,7 @@ class LocalCommerceData extends DataClass
       unit: serializer.fromJson<String>(json['unit']),
       category: serializer.fromJson<String>(json['category']),
       at: serializer.fromJson<DateTime>(json['at']),
+      tenantId: serializer.fromJson<String>(json['tenantId']),
     );
   }
   @override
@@ -1346,6 +1407,7 @@ class LocalCommerceData extends DataClass
       'unit': serializer.toJson<String>(unit),
       'category': serializer.toJson<String>(category),
       'at': serializer.toJson<DateTime>(at),
+      'tenantId': serializer.toJson<String>(tenantId),
     };
   }
 
@@ -1359,7 +1421,8 @@ class LocalCommerceData extends DataClass
           double? qty,
           String? unit,
           String? category,
-          DateTime? at}) =>
+          DateTime? at,
+          String? tenantId}) =>
       LocalCommerceData(
         id: id ?? this.id,
         kind: kind ?? this.kind,
@@ -1371,6 +1434,7 @@ class LocalCommerceData extends DataClass
         unit: unit ?? this.unit,
         category: category ?? this.category,
         at: at ?? this.at,
+        tenantId: tenantId ?? this.tenantId,
       );
   LocalCommerceData copyWithCompanion(LocalCommerceCompanion data) {
     return LocalCommerceData(
@@ -1388,6 +1452,7 @@ class LocalCommerceData extends DataClass
       unit: data.unit.present ? data.unit.value : this.unit,
       category: data.category.present ? data.category.value : this.category,
       at: data.at.present ? data.at.value : this.at,
+      tenantId: data.tenantId.present ? data.tenantId.value : this.tenantId,
     );
   }
 
@@ -1403,14 +1468,15 @@ class LocalCommerceData extends DataClass
           ..write('qty: $qty, ')
           ..write('unit: $unit, ')
           ..write('category: $category, ')
-          ..write('at: $at')
+          ..write('at: $at, ')
+          ..write('tenantId: $tenantId')
           ..write(')'))
         .toString();
   }
 
   @override
   int get hashCode => Object.hash(id, kind, label, producerName, producerCode,
-      amount, qty, unit, category, at);
+      amount, qty, unit, category, at, tenantId);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -1424,7 +1490,8 @@ class LocalCommerceData extends DataClass
           other.qty == this.qty &&
           other.unit == this.unit &&
           other.category == this.category &&
-          other.at == this.at);
+          other.at == this.at &&
+          other.tenantId == this.tenantId);
 }
 
 class LocalCommerceCompanion extends UpdateCompanion<LocalCommerceData> {
@@ -1438,6 +1505,7 @@ class LocalCommerceCompanion extends UpdateCompanion<LocalCommerceData> {
   final Value<String> unit;
   final Value<String> category;
   final Value<DateTime> at;
+  final Value<String> tenantId;
   const LocalCommerceCompanion({
     this.id = const Value.absent(),
     this.kind = const Value.absent(),
@@ -1449,6 +1517,7 @@ class LocalCommerceCompanion extends UpdateCompanion<LocalCommerceData> {
     this.unit = const Value.absent(),
     this.category = const Value.absent(),
     this.at = const Value.absent(),
+    this.tenantId = const Value.absent(),
   });
   LocalCommerceCompanion.insert({
     this.id = const Value.absent(),
@@ -1461,6 +1530,7 @@ class LocalCommerceCompanion extends UpdateCompanion<LocalCommerceData> {
     this.unit = const Value.absent(),
     this.category = const Value.absent(),
     required DateTime at,
+    this.tenantId = const Value.absent(),
   })  : kind = Value(kind),
         label = Value(label),
         producerName = Value(producerName),
@@ -1476,6 +1546,7 @@ class LocalCommerceCompanion extends UpdateCompanion<LocalCommerceData> {
     Expression<String>? unit,
     Expression<String>? category,
     Expression<DateTime>? at,
+    Expression<String>? tenantId,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -1488,6 +1559,7 @@ class LocalCommerceCompanion extends UpdateCompanion<LocalCommerceData> {
       if (unit != null) 'unit': unit,
       if (category != null) 'category': category,
       if (at != null) 'at': at,
+      if (tenantId != null) 'tenant_id': tenantId,
     });
   }
 
@@ -1501,7 +1573,8 @@ class LocalCommerceCompanion extends UpdateCompanion<LocalCommerceData> {
       Value<double>? qty,
       Value<String>? unit,
       Value<String>? category,
-      Value<DateTime>? at}) {
+      Value<DateTime>? at,
+      Value<String>? tenantId}) {
     return LocalCommerceCompanion(
       id: id ?? this.id,
       kind: kind ?? this.kind,
@@ -1513,6 +1586,7 @@ class LocalCommerceCompanion extends UpdateCompanion<LocalCommerceData> {
       unit: unit ?? this.unit,
       category: category ?? this.category,
       at: at ?? this.at,
+      tenantId: tenantId ?? this.tenantId,
     );
   }
 
@@ -1549,6 +1623,9 @@ class LocalCommerceCompanion extends UpdateCompanion<LocalCommerceData> {
     if (at.present) {
       map['at'] = Variable<DateTime>(at.value);
     }
+    if (tenantId.present) {
+      map['tenant_id'] = Variable<String>(tenantId.value);
+    }
     return map;
   }
 
@@ -1564,7 +1641,8 @@ class LocalCommerceCompanion extends UpdateCompanion<LocalCommerceData> {
           ..write('qty: $qty, ')
           ..write('unit: $unit, ')
           ..write('category: $category, ')
-          ..write('at: $at')
+          ..write('at: $at, ')
+          ..write('tenantId: $tenantId')
           ..write(')'))
         .toString();
   }
@@ -1599,6 +1677,7 @@ typedef $$LocalProducersTableCreateCompanionBuilder = LocalProducersCompanion
   Value<bool> isNew,
   Value<bool> archived,
   required DateTime updatedAt,
+  Value<String> tenantId,
   Value<int> rowid,
 });
 typedef $$LocalProducersTableUpdateCompanionBuilder = LocalProducersCompanion
@@ -1616,6 +1695,7 @@ typedef $$LocalProducersTableUpdateCompanionBuilder = LocalProducersCompanion
   Value<bool> isNew,
   Value<bool> archived,
   Value<DateTime> updatedAt,
+  Value<String> tenantId,
   Value<int> rowid,
 });
 
@@ -1666,6 +1746,9 @@ class $$LocalProducersTableFilterComposer
 
   ColumnFilters<DateTime> get updatedAt => $composableBuilder(
       column: $table.updatedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get tenantId => $composableBuilder(
+      column: $table.tenantId, builder: (column) => ColumnFilters(column));
 }
 
 class $$LocalProducersTableOrderingComposer
@@ -1715,6 +1798,9 @@ class $$LocalProducersTableOrderingComposer
 
   ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
       column: $table.updatedAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get tenantId => $composableBuilder(
+      column: $table.tenantId, builder: (column) => ColumnOrderings(column));
 }
 
 class $$LocalProducersTableAnnotationComposer
@@ -1764,6 +1850,9 @@ class $$LocalProducersTableAnnotationComposer
 
   GeneratedColumn<DateTime> get updatedAt =>
       $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get tenantId =>
+      $composableBuilder(column: $table.tenantId, builder: (column) => column);
 }
 
 class $$LocalProducersTableTableManager extends RootTableManager<
@@ -1806,6 +1895,7 @@ class $$LocalProducersTableTableManager extends RootTableManager<
             Value<bool> isNew = const Value.absent(),
             Value<bool> archived = const Value.absent(),
             Value<DateTime> updatedAt = const Value.absent(),
+            Value<String> tenantId = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               LocalProducersCompanion(
@@ -1822,6 +1912,7 @@ class $$LocalProducersTableTableManager extends RootTableManager<
             isNew: isNew,
             archived: archived,
             updatedAt: updatedAt,
+            tenantId: tenantId,
             rowid: rowid,
           ),
           createCompanionCallback: ({
@@ -1838,6 +1929,7 @@ class $$LocalProducersTableTableManager extends RootTableManager<
             Value<bool> isNew = const Value.absent(),
             Value<bool> archived = const Value.absent(),
             required DateTime updatedAt,
+            Value<String> tenantId = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               LocalProducersCompanion.insert(
@@ -1854,6 +1946,7 @@ class $$LocalProducersTableTableManager extends RootTableManager<
             isNew: isNew,
             archived: archived,
             updatedAt: updatedAt,
+            tenantId: tenantId,
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
@@ -2119,6 +2212,7 @@ typedef $$LocalCommerceTableCreateCompanionBuilder = LocalCommerceCompanion
   Value<String> unit,
   Value<String> category,
   required DateTime at,
+  Value<String> tenantId,
 });
 typedef $$LocalCommerceTableUpdateCompanionBuilder = LocalCommerceCompanion
     Function({
@@ -2132,6 +2226,7 @@ typedef $$LocalCommerceTableUpdateCompanionBuilder = LocalCommerceCompanion
   Value<String> unit,
   Value<String> category,
   Value<DateTime> at,
+  Value<String> tenantId,
 });
 
 class $$LocalCommerceTableFilterComposer
@@ -2172,6 +2267,9 @@ class $$LocalCommerceTableFilterComposer
 
   ColumnFilters<DateTime> get at => $composableBuilder(
       column: $table.at, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get tenantId => $composableBuilder(
+      column: $table.tenantId, builder: (column) => ColumnFilters(column));
 }
 
 class $$LocalCommerceTableOrderingComposer
@@ -2214,6 +2312,9 @@ class $$LocalCommerceTableOrderingComposer
 
   ColumnOrderings<DateTime> get at => $composableBuilder(
       column: $table.at, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get tenantId => $composableBuilder(
+      column: $table.tenantId, builder: (column) => ColumnOrderings(column));
 }
 
 class $$LocalCommerceTableAnnotationComposer
@@ -2254,6 +2355,9 @@ class $$LocalCommerceTableAnnotationComposer
 
   GeneratedColumn<DateTime> get at =>
       $composableBuilder(column: $table.at, builder: (column) => column);
+
+  GeneratedColumn<String> get tenantId =>
+      $composableBuilder(column: $table.tenantId, builder: (column) => column);
 }
 
 class $$LocalCommerceTableTableManager extends RootTableManager<
@@ -2292,6 +2396,7 @@ class $$LocalCommerceTableTableManager extends RootTableManager<
             Value<String> unit = const Value.absent(),
             Value<String> category = const Value.absent(),
             Value<DateTime> at = const Value.absent(),
+            Value<String> tenantId = const Value.absent(),
           }) =>
               LocalCommerceCompanion(
             id: id,
@@ -2304,6 +2409,7 @@ class $$LocalCommerceTableTableManager extends RootTableManager<
             unit: unit,
             category: category,
             at: at,
+            tenantId: tenantId,
           ),
           createCompanionCallback: ({
             Value<int> id = const Value.absent(),
@@ -2316,6 +2422,7 @@ class $$LocalCommerceTableTableManager extends RootTableManager<
             Value<String> unit = const Value.absent(),
             Value<String> category = const Value.absent(),
             required DateTime at,
+            Value<String> tenantId = const Value.absent(),
           }) =>
               LocalCommerceCompanion.insert(
             id: id,
@@ -2328,6 +2435,7 @@ class $$LocalCommerceTableTableManager extends RootTableManager<
             unit: unit,
             category: category,
             at: at,
+            tenantId: tenantId,
           ),
           withReferenceMapper: (p0) => p0
               .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
