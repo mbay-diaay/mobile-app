@@ -3,7 +3,8 @@ part of 'tech_field_pages.dart';
 // ───────────────────────────── Dossiers de recensement
 // GET /dossiers · GET /dossiers/:id · PUT /dossiers/:id
 // POST /dossiers/:id/documents · DELETE …/documents/:documentId · POST :id/submit
-// La création passe par l'écran « Nouveau producteur » (formulaire complet).
+// Le bouton du haut complète la fiche d'un producteur déjà enregistré
+// (`complete_record_sheet.dart`) ; le recensement reste sur « Nouveau producteur ».
 
 const _dossierStatuses = [
   'brouillon',
@@ -69,7 +70,7 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
         : _items.where((d) => _s(d['status']) == _filter).toList();
     return _ToolPage(
       title: 'Dossiers',
-      sub: 'Les producteurs que vous recensez, jusqu\'à leur validation.',
+      sub: 'Les dossiers des producteurs et leur état de validation.',
       onRefresh: _load,
       stats: [
         _HeadStat(_loading ? null : _count(_editable), 'à compléter',
@@ -83,10 +84,10 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
       children: [
         FadeSlideIn(
           child: SwipeCta.dark(
-            label: 'Glissez pour recenser un producteur',
-            icon: Symbols.person_add_rounded,
+            label: 'Glissez pour remplir une fiche',
+            icon: Symbols.edit_note_rounded,
             onConfirm: () async {
-              await Get.toNamed(Routes.newProducer);
+              await completeProducerRecord();
               await _load();
             },
           ),
@@ -128,7 +129,7 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
           const _Message(
             icon: Symbols.folder_open_rounded,
             title: 'Aucun dossier',
-            sub: 'Recensez un producteur pour créer son dossier.',
+            sub: 'Les dossiers de vos recensements apparaîtront ici.',
           )
         else
           for (final (i, d) in shown.indexed)

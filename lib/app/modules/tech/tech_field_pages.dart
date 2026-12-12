@@ -25,6 +25,7 @@ import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/confirm_sheet.dart';
 import '../../widgets/layout.dart';
+import 'complete_record_sheet.dart';
 
 part 'tech_kit.dart';
 part 'tech_prices.dart';

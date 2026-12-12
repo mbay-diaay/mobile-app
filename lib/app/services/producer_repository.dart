@@ -58,17 +58,21 @@ class ProducerRepository extends GetxService {
     int page = 1,
     int limit = defaultLimit,
     String? q,
+    bool incomplete = false,
   }) async {
     final client = Get.find<ApiClient>();
     final query = <String, String>{
       'page': '$page',
       'limit': '$limit',
       if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
+      if (incomplete) 'incomplete': 'true',
+      if (incomplete) 'hideMerged': 'true',
     };
     final data =
         await client.get('/producers', query: query) as Map<String, dynamic>;
     final t = data['total'];
-    if (t is num) total.value = t.toInt();
+    // Le total de l'annuaire ne doit pas être remplacé par celui d'un filtre.
+    if (t is num && !incomplete) total.value = t.toInt();
     final batch = data['items'] as List? ?? const [];
     final items = [
       for (final j in batch)

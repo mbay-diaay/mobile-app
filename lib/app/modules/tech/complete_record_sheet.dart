@@ -1,0 +1,188 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:get/get.dart';
+import 'package:material_symbols_icons/symbols.dart';
+
+import '../../core/app_colors.dart';
+import '../../core/app_text.dart';
+import '../../data/mock_data.dart';
+import '../../routes/app_routes.dart';
+import '../../services/api_client.dart';
+import '../../services/producer_repository.dart';
+import '../../widgets/buttons.dart';
+
+/// Ce qui manque à une fiche, d'après la liste des producteurs (CNI et téléphone masqués).
+List<String> missingRecordFields(Map<String, dynamic> row) {
+  bool empty(String key) => (row[key] ?? '').toString().trim().isEmpty;
+  return [
+    if (empty('cniMasked')) 'CNI',
+    if (empty('phoneMasked')) 'téléphone',
+    if (empty('village')) 'village',
+    if (row['age'] == null && empty('birthDate')) 'âge',
+  ];
+}
+
+/// Choisit un producteur déjà enregistré dont la fiche n'est pas remplie, ouvre le
+/// formulaire de sa fiche, puis la fiche elle-même pour ajouter les photos de la CNI.
+/// Aucun second producteur n'est créé.
+Future<void> completeProducerRecord() async {
+  final picked = await Get.bottomSheet<Producer>(
+    const _IncompleteRecordsSheet(),
+    isScrollControlled: true,
+    barrierColor: const Color(0x8C0A140F),
+    enterBottomSheetDuration: const Duration(milliseconds: 380),
+  );
+  if (picked == null) return;
+  final updated = await Get.toNamed(Routes.newProducer, arguments: picked);
+  if (updated is Producer) {
+    await Get.toNamed(Routes.producer, arguments: updated);
+  }
+}
+
+class _IncompleteRecordsSheet extends StatefulWidget {
+  const _IncompleteRecordsSheet();
+
+  @override
+  State<_IncompleteRecordsSheet> createState() =>
+      _IncompleteRecordsSheetState();
+}
+
+class _IncompleteRecordsSheetState extends State<_IncompleteRecordsSheet> {
+  final _rows = <(Producer, List<String>)>[];
+  Timer? _typing;
+  String _query = '';
+  String? _error;
+  int _page = 0;
+  bool _hasMore = true;
+  bool _loading = false;
+
+  /// Numéro de la recherche en cours : une réponse plus ancienne est ignorée.
+  int _search = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadNext();
+  }
+
+  @override
+  void dispose() {
+    _typing?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadNext() async {
+    final search = _search;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final result = await Get.find<ProducerRepository>()
+          .fetchPage(page: _page + 1, limit: 20, q: _query, incomplete: true);
+      if (!mounted || search != _search) return;
+      setState(() {
+        for (final (index, producer) in result.items.indexed) {
+          _rows.add((producer, missingRecordFields(result.rawItems[index])));
+        }
+        _page = result.page;
+        _hasMore = result.hasMore;
+        _loading = false;
+      });
+    } on ApiException catch (error) {
+      if (!mounted || search != _search) return;
+      setState(() {
+        _error = error.userMessage;
+        _loading = false;
+      });
+    }
+  }
+
+  void _onQuery(String value) {
+    _typing?.cancel();
+    _typing = Timer(const Duration(milliseconds: 400), () {
+      _search++;
+      _query = value.trim();
+      _page = 0;
+      _rows.clear();
+      _loadNext();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Container(
+        height: MediaQuery.sizeOf(context).height * .8,
+        decoration: const BoxDecoration(
+            color: AppColors.cream,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+        padding: EdgeInsets.fromLTRB(
+            16, 20, 16, MediaQuery.viewInsetsOf(context).bottom),
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('Quelle fiche remplir ?', style: display(20)),
+          Text('Producteurs enregistrés dont il manque des informations.',
+              style: jakarta(13, color: AppColors.muted)),
+          const SizedBox(height: 12),
+          TextField(
+            onChanged: _onQuery,
+            decoration: InputDecoration(
+                hintText: 'Nom ou code',
+                prefixIcon: const Sym(Symbols.search_rounded, size: 22),
+                filled: true,
+                fillColor: Colors.white,
+                border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    borderSide: BorderSide.none)),
+          ),
+          const SizedBox(height: 10),
+          Expanded(
+            child: ListView(
+              padding:
+                  EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
+              children: [
+                for (final (producer, missing) in _rows)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Material(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(18),
+                      child: ListTile(
+                        title: Text(producer.name,
+                            style: jakarta(15, weight: FontWeight.w800)),
+                        subtitle: Text(
+                            missing.isEmpty
+                                ? 'À vérifier'
+                                : 'Manque : ${missing.join(', ')}',
+                            style: jakarta(12.5, color: AppColors.muted)),
+                        trailing: const Sym(Symbols.chevron_right_rounded,
+                            size: 22, color: AppColors.faint),
+                        onTap: () => Get.back(result: producer),
+                      ),
+                    ),
+                  ),
+                if (_loading)
+                  const Padding(
+                    padding: EdgeInsets.all(20),
+                    child: Center(
+                        child:
+                            CircularProgressIndicator(color: AppColors.forest)),
+                  )
+                else if (_error != null)
+                  FlatButton(
+                      label: '$_error · Réessayer', onTap: () => _loadNext())
+                else if (_rows.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Text('Aucune fiche à remplir.',
+                        textAlign: TextAlign.center,
+                        style: jakarta(13, color: AppColors.muted)),
+                  )
+                else if (_hasMore)
+                  FlatButton(label: 'Voir plus', onTap: _loadNext),
+              ],
+            ),
+          ),
+        ]),
+      );
+}
