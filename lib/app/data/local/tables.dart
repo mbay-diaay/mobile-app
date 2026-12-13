@@ -38,6 +38,32 @@ class OutboxEntries extends Table {
   DateTimeColumn get updatedAt => dateTime()();
 }
 
+/// Parcelles relevées hors ligne (contour GPS inclus) — survivre au kill app.
+class LocalPlots extends Table {
+  TextColumn get clientId => text()();
+  TextColumn get ownerClientId => text()();
+  TextColumn get ownerRemoteId => text().nullable()();
+  TextColumn get remoteId => text().nullable()();
+  TextColumn get code => text()();
+  RealColumn get areaHa => real().withDefault(const Constant(0.0))();
+  RealColumn get lat => real().nullable()();
+  RealColumn get lng => real().nullable()();
+  TextColumn get contourJson => text().withDefault(const Constant('[]'))();
+  TextColumn get status => text().withDefault(const Constant(''))();
+  IntColumn get statusBg => integer().withDefault(const Constant(0))();
+  IntColumn get statusInk => integer().withDefault(const Constant(0))();
+  TextColumn get crops => text().withDefault(const Constant(''))();
+  TextColumn get label => text().nullable()();
+  /// pending | syncing | synced | error
+  TextColumn get syncStatus =>
+      text().withDefault(const Constant('pending'))();
+  TextColumn get tenantId => text().withDefault(const Constant(''))();
+  DateTimeColumn get updatedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {clientId};
+}
+
 /// Journal local ventes / charges / récoltes / destinations (MO production).
 class LocalCommerce extends Table {
   IntColumn get id => integer().autoIncrement()();

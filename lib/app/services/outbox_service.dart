@@ -71,8 +71,9 @@ class OutboxService extends GetxService {
     required String entity,
     required String operation,
     required Map<String, dynamic> payload,
+    String? clientMutationId,
   }) async {
-    final id = _uuid.v4();
+    final id = clientMutationId ?? _uuid.v4();
     await _db.enqueueOutbox(
       clientMutationId: id,
       entity: entity,
@@ -110,6 +111,18 @@ class OutboxService extends GetxService {
     var ok = 0;
     try {
       final pending = await _db.pendingOutbox();
+      // Producteurs d'abord (les plots dépendent de ownerRemoteId).
+      pending.sort((a, b) {
+        int rank(OutboxEntry e) {
+          if (e.entity == 'producer' && e.operation == 'create') return 0;
+          if (e.entity == 'plot' && e.operation == 'create') return 1;
+          if (e.entity == 'plot' && e.operation == 'validate') return 2;
+          return 3;
+        }
+
+        final c = rank(a).compareTo(rank(b));
+        return c != 0 ? c : a.createdAt.compareTo(b.createdAt);
+      });
       for (final entry in pending) {
         final attempts = _attemptsOf(entry);
         if (attempts >= maxAttempts) {
@@ -241,6 +254,17 @@ class OutboxService extends GetxService {
           kind: payload['kind'] as String? ?? 'cni');
       return;
     }
+    if (entry.entity == 'plot' && entry.operation == 'create') {
+      await _sendPlotCreate(payload);
+      return;
+    }
+    if (entry.entity == 'plot' && entry.operation == 'validate') {
+      final path = payload['path'] as String?;
+      if (path == null) throw StateError('Validate plot sans path');
+      await _client.post(path,
+          body: payload['body'] as Map<String, dynamic>? ?? const {});
+      return;
+    }
     final path = payload['path'] as String?;
     if (path != null) {
       await _client.post(path,
@@ -249,5 +273,48 @@ class OutboxService extends GetxService {
     }
     throw StateError(
         'Mutation non supportée : ${entry.entity}/${entry.operation}');
+  }
+
+  /// Résout ownerRemoteId si besoin, POST plot, reconcile remoteId local.
+  Future<void> _sendPlotCreate(Map<String, dynamic> payload) async {
+    var path = payload['path'] as String?;
+    final ownerClientId = payload['ownerClientId'] as String?;
+    var ownerRemoteId = payload['ownerRemoteId'] as String?;
+    final clientId = payload['clientId'] as String?;
+    final body = Map<String, dynamic>.from(
+        payload['body'] as Map? ?? const <String, dynamic>{});
+
+    if (path == null && ownerClientId == 'MOI') {
+      path = '/me/plots';
+    }
+    if ((path == null || ownerRemoteId == null) &&
+        ownerClientId != null &&
+        ownerClientId != 'MOI' &&
+        Get.isRegistered<SessionService>()) {
+      final owner = Get.find<SessionService>()
+          .producers
+          .firstWhereOrNull((p) => p.code == ownerClientId);
+      ownerRemoteId ??= owner?.remoteId;
+      if (ownerRemoteId != null) {
+        path ??= '/producers/$ownerRemoteId/plots';
+        await _db.setPlotOwnerRemote(ownerClientId, ownerRemoteId);
+      }
+    }
+    if (path == null) {
+      // Fiche pas encore sync : on reporte (reste pending).
+      throw StateError(
+          'Plot en attente de fiche producteur ($ownerClientId)');
+    }
+    if (!body.containsKey('clientMutationId')) {
+      body['clientMutationId'] = payload['clientMutationId'] ?? clientId;
+    }
+    final data = await _client.post(path, body: body);
+    final remoteId = data is Map ? data['id']?.toString() : null;
+    if (remoteId != null &&
+        clientId != null &&
+        Get.isRegistered<SessionService>()) {
+      Get.find<SessionService>()
+          .reconcilePlotCreate(clientId: clientId, remoteId: remoteId);
+    }
   }
 }

@@ -14,6 +14,7 @@ import '../../core/app_theme.dart';
 import '../../core/phone_sn.dart';
 import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
+import '../../data/local/app_database.dart';
 import '../../services/api_client.dart';
 import '../../services/network_service.dart';
 import '../../services/outbox_service.dart';
@@ -425,17 +426,6 @@ class NewProducerController extends GetxController {
     final producersApi = Get.find<ProducersService>();
     var photoFailed = false;
     final sexApi = sex.value == 0 ? 'F' : 'H';
-    final createPayload = <String, dynamic>{
-      'firstName': firstName,
-      'lastName': lastName,
-      'sex': sexApi,
-      'age': ageValue,
-      if (birthDateIso != null) 'birthDate': birthDateIso,
-      'village': village.value,
-      'phone': phone.text,
-      'org': orgId,
-      'cni': cni.text.trim(),
-    };
     Future<Map<String, dynamic>?> createDraft() => producersApi.create(
           firstName: firstName,
           lastName: lastName,
@@ -477,16 +467,58 @@ class NewProducerController extends GetxController {
       }
     }
 
-    Future<void> enqueueLocal() async {
-      if (Get.isRegistered<OutboxService>()) {
-        await Get.find<OutboxService>().enqueueProducerCreate({
-          ...createPayload,
-          if (frontPath != null) 'cniFrontPath': frontPath,
-          if (backPath != null) 'cniBackPath': backPath,
-          if (portraitPath != null) 'portraitPath': portraitPath,
-          if (terrainPath != null) 'terrainPath': terrainPath,
-        });
+    // Local-first : fiche Drift + outbox avant tout réseau.
+    final session = Get.find<SessionService>();
+    var p = session.addProducer(
+      first: firstName,
+      last: lastName,
+      village: village.value,
+      org: org.value,
+      sex: sex.value == 0 ? 'Femme' : 'Homme',
+      age: ageValue,
+      phone: phone.text,
+      cniPhotos: hasCni,
+      queueRemote: false,
+    );
+    final clientCode = p.code;
+    final createPayload = <String, dynamic>{
+      'firstName': firstName,
+      'lastName': lastName,
+      'sex': sexApi,
+      'age': ageValue,
+      if (birthDateIso != null) 'birthDate': birthDateIso,
+      'village': village.value,
+      'phone': phone.text,
+      'org': orgId,
+      'cni': cni.text.trim(),
+      'clientCode': clientCode,
+    };
+
+    String? outboxMutationId;
+    if (Get.isRegistered<OutboxService>()) {
+      outboxMutationId =
+          await Get.find<OutboxService>().enqueueProducerCreate({
+        ...createPayload,
+        if (frontPath != null) 'cniFrontPath': frontPath,
+        if (backPath != null) 'cniBackPath': backPath,
+        if (portraitPath != null) 'portraitPath': portraitPath,
+        if (terrainPath != null) 'terrainPath': terrainPath,
+      });
+    }
+
+    Future<void> markOutboxSent() async {
+      if (outboxMutationId == null || !Get.isRegistered<AppDatabase>()) {
+        return;
       }
+      try {
+        final pending = await Get.find<AppDatabase>().pendingOutbox();
+        for (final e in pending) {
+          if (e.clientMutationId == outboxMutationId) {
+            await Get.find<AppDatabase>().markOutbox(e.id, status: 'sent');
+            break;
+          }
+        }
+      } catch (_) {}
     }
 
     if (producersApi.canReachServer) {
@@ -494,22 +526,44 @@ class NewProducerController extends GetxController {
       try {
         remote = await createDraft();
       } on ApiException catch (e) {
-        if (e.isNetwork || e.code == 'NETWORK') {
-          await enqueueLocal();
-        } else {
+        if (!(e.isNetwork || e.code == 'NETWORK')) {
           final created = await runWithRetry(() async {
             remote = await createDraft();
-          }, title: 'Dossier non enregistré');
-          if (!created) {
+          }, title: 'Dossier non enregistré', acceptNetworkAsSuccess: true);
+          if (!created && remote == null) {
             saving.value = false;
+            Get.offNamed(Routes.success, arguments: {
+              'title': 'Fiche enregistrée',
+              'sub':
+                  '${p.name} · ${p.code}.\nGardée sur le téléphone, envoi dès le réseau.',
+              'cta': 'Voir la fiche',
+              'route': Routes.producer,
+              'args': p,
+            });
             return;
           }
         }
+        // NETWORK : outbox déjà en file — succès local.
       }
       if (remote != null) {
         synced = true;
         serverCode = remote!['code'] as String?;
         serverId = (remote!['dossierId'] ?? remote!['id']) as String?;
+        // Garde le dossierId même si submit échoue ensuite.
+        if (serverId != null) {
+          final withDossier = p.copyWith(
+            remoteId: serverId,
+            isNew: false,
+            code: (serverCode != null && serverCode.isNotEmpty)
+                ? serverCode
+                : p.code,
+          );
+          final i = session.producers.indexWhere((x) => x.code == p.code);
+          if (i >= 0) session.producers[i] = withDossier;
+          p = withDossier;
+          await session.persistLocalProducer(p,
+              first: firstName, last: lastName);
+        }
         for (final (path, kind) in [
           (frontPath ?? cniFront.value, 'cni'),
           (backPath ?? cniBack.value, 'cni'),
@@ -520,7 +574,8 @@ class NewProducerController extends GetxController {
           final sent = await runWithRetry(
               () => producersApi.uploadDossierDocument(serverId!, path,
                   kind: kind),
-              title: 'Pièce non envoyée');
+              title: 'Pièce non envoyée',
+              acceptNetworkAsSuccess: true);
           if (!sent) {
             photoFailed = true;
             if (Get.isRegistered<OutboxService>()) {
@@ -532,35 +587,31 @@ class NewProducerController extends GetxController {
             }
           }
         }
-        // Le serveur exige au moins une pièce : on soumet après les photos.
         if (serverId != null) {
           try {
             producerId = await producersApi.submit(serverId);
+            await markOutboxSent();
           } on ApiException catch (e) {
             submitProblem = e.userMessage;
+            // Draft conservé : outbox rejouera submit via create complet,
+            // ou l'utilisateur termine dans « Dossiers ».
+            if (e.isNetwork || e.code == 'NETWORK') {
+              submitProblem =
+                  'Réseau coupé : dossier en brouillon, finalisation au retour.';
+            }
           }
         }
+        if (producerId != null) {
+          final linked = p.copyWith(remoteId: producerId, isNew: false);
+          final i = session.producers.indexWhere((x) => x.code == p.code);
+          if (i >= 0) session.producers[i] = linked;
+          p = linked;
+          await session.persistLocalProducer(p,
+              first: firstName, last: lastName);
+          await markOutboxSent();
+        }
       }
-    } else {
-      await enqueueLocal();
     }
-
-    final p = Get.find<SessionService>().addProducer(
-      first: firstName,
-      last: lastName,
-      village: village.value,
-      org: org.value,
-      sex: sex.value == 0 ? 'Femme' : 'Homme',
-      age: ageValue,
-      phone: phone.text,
-      cniPhotos: hasCni,
-      code: serverCode,
-      // Pas de fiche serveur tant que le dossier n'est pas validé.
-      remoteId: producerId,
-      synced: synced,
-      // API ou outbox déjà gérés ci-dessus — pas de second POST.
-      queueRemote: false,
-    );
     saving.value = false;
     Get.offNamed(Routes.success, arguments: {
       'title': !synced

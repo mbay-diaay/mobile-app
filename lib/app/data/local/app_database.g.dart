@@ -1648,18 +1648,810 @@ class LocalCommerceCompanion extends UpdateCompanion<LocalCommerceData> {
   }
 }
 
+class $LocalPlotsTable extends LocalPlots
+    with TableInfo<$LocalPlotsTable, LocalPlot> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $LocalPlotsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _clientIdMeta =
+      const VerificationMeta('clientId');
+  @override
+  late final GeneratedColumn<String> clientId = GeneratedColumn<String>(
+      'client_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _ownerClientIdMeta =
+      const VerificationMeta('ownerClientId');
+  @override
+  late final GeneratedColumn<String> ownerClientId = GeneratedColumn<String>(
+      'owner_client_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _ownerRemoteIdMeta =
+      const VerificationMeta('ownerRemoteId');
+  @override
+  late final GeneratedColumn<String> ownerRemoteId = GeneratedColumn<String>(
+      'owner_remote_id', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _remoteIdMeta =
+      const VerificationMeta('remoteId');
+  @override
+  late final GeneratedColumn<String> remoteId = GeneratedColumn<String>(
+      'remote_id', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _codeMeta = const VerificationMeta('code');
+  @override
+  late final GeneratedColumn<String> code = GeneratedColumn<String>(
+      'code', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _areaHaMeta = const VerificationMeta('areaHa');
+  @override
+  late final GeneratedColumn<double> areaHa = GeneratedColumn<double>(
+      'area_ha', aliasedName, false,
+      type: DriftSqlType.double,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0.0));
+  static const VerificationMeta _latMeta = const VerificationMeta('lat');
+  @override
+  late final GeneratedColumn<double> lat = GeneratedColumn<double>(
+      'lat', aliasedName, true,
+      type: DriftSqlType.double, requiredDuringInsert: false);
+  static const VerificationMeta _lngMeta = const VerificationMeta('lng');
+  @override
+  late final GeneratedColumn<double> lng = GeneratedColumn<double>(
+      'lng', aliasedName, true,
+      type: DriftSqlType.double, requiredDuringInsert: false);
+  static const VerificationMeta _contourJsonMeta =
+      const VerificationMeta('contourJson');
+  @override
+  late final GeneratedColumn<String> contourJson = GeneratedColumn<String>(
+      'contour_json', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('[]'));
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+      'status', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
+  static const VerificationMeta _statusBgMeta =
+      const VerificationMeta('statusBg');
+  @override
+  late final GeneratedColumn<int> statusBg = GeneratedColumn<int>(
+      'status_bg', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _statusInkMeta =
+      const VerificationMeta('statusInk');
+  @override
+  late final GeneratedColumn<int> statusInk = GeneratedColumn<int>(
+      'status_ink', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _cropsMeta = const VerificationMeta('crops');
+  @override
+  late final GeneratedColumn<String> crops = GeneratedColumn<String>(
+      'crops', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
+  static const VerificationMeta _labelMeta = const VerificationMeta('label');
+  @override
+  late final GeneratedColumn<String> label = GeneratedColumn<String>(
+      'label', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _syncStatusMeta =
+      const VerificationMeta('syncStatus');
+  @override
+  late final GeneratedColumn<String> syncStatus = GeneratedColumn<String>(
+      'sync_status', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('pending'));
+  static const VerificationMeta _tenantIdMeta =
+      const VerificationMeta('tenantId');
+  @override
+  late final GeneratedColumn<String> tenantId = GeneratedColumn<String>(
+      'tenant_id', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
+  static const VerificationMeta _updatedAtMeta =
+      const VerificationMeta('updatedAt');
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+      'updated_at', aliasedName, false,
+      type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  @override
+  List<GeneratedColumn> get $columns => [
+        clientId,
+        ownerClientId,
+        ownerRemoteId,
+        remoteId,
+        code,
+        areaHa,
+        lat,
+        lng,
+        contourJson,
+        status,
+        statusBg,
+        statusInk,
+        crops,
+        label,
+        syncStatus,
+        tenantId,
+        updatedAt
+      ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'local_plots';
+  @override
+  VerificationContext validateIntegrity(Insertable<LocalPlot> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('client_id')) {
+      context.handle(_clientIdMeta,
+          clientId.isAcceptableOrUnknown(data['client_id']!, _clientIdMeta));
+    } else if (isInserting) {
+      context.missing(_clientIdMeta);
+    }
+    if (data.containsKey('owner_client_id')) {
+      context.handle(
+          _ownerClientIdMeta,
+          ownerClientId.isAcceptableOrUnknown(
+              data['owner_client_id']!, _ownerClientIdMeta));
+    } else if (isInserting) {
+      context.missing(_ownerClientIdMeta);
+    }
+    if (data.containsKey('owner_remote_id')) {
+      context.handle(
+          _ownerRemoteIdMeta,
+          ownerRemoteId.isAcceptableOrUnknown(
+              data['owner_remote_id']!, _ownerRemoteIdMeta));
+    }
+    if (data.containsKey('remote_id')) {
+      context.handle(_remoteIdMeta,
+          remoteId.isAcceptableOrUnknown(data['remote_id']!, _remoteIdMeta));
+    }
+    if (data.containsKey('code')) {
+      context.handle(
+          _codeMeta, code.isAcceptableOrUnknown(data['code']!, _codeMeta));
+    } else if (isInserting) {
+      context.missing(_codeMeta);
+    }
+    if (data.containsKey('area_ha')) {
+      context.handle(_areaHaMeta,
+          areaHa.isAcceptableOrUnknown(data['area_ha']!, _areaHaMeta));
+    }
+    if (data.containsKey('lat')) {
+      context.handle(
+          _latMeta, lat.isAcceptableOrUnknown(data['lat']!, _latMeta));
+    }
+    if (data.containsKey('lng')) {
+      context.handle(
+          _lngMeta, lng.isAcceptableOrUnknown(data['lng']!, _lngMeta));
+    }
+    if (data.containsKey('contour_json')) {
+      context.handle(
+          _contourJsonMeta,
+          contourJson.isAcceptableOrUnknown(
+              data['contour_json']!, _contourJsonMeta));
+    }
+    if (data.containsKey('status')) {
+      context.handle(_statusMeta,
+          status.isAcceptableOrUnknown(data['status']!, _statusMeta));
+    }
+    if (data.containsKey('status_bg')) {
+      context.handle(_statusBgMeta,
+          statusBg.isAcceptableOrUnknown(data['status_bg']!, _statusBgMeta));
+    }
+    if (data.containsKey('status_ink')) {
+      context.handle(_statusInkMeta,
+          statusInk.isAcceptableOrUnknown(data['status_ink']!, _statusInkMeta));
+    }
+    if (data.containsKey('crops')) {
+      context.handle(
+          _cropsMeta, crops.isAcceptableOrUnknown(data['crops']!, _cropsMeta));
+    }
+    if (data.containsKey('label')) {
+      context.handle(
+          _labelMeta, label.isAcceptableOrUnknown(data['label']!, _labelMeta));
+    }
+    if (data.containsKey('sync_status')) {
+      context.handle(
+          _syncStatusMeta,
+          syncStatus.isAcceptableOrUnknown(
+              data['sync_status']!, _syncStatusMeta));
+    }
+    if (data.containsKey('tenant_id')) {
+      context.handle(_tenantIdMeta,
+          tenantId.isAcceptableOrUnknown(data['tenant_id']!, _tenantIdMeta));
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(_updatedAtMeta,
+          updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta));
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {clientId};
+  @override
+  LocalPlot map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return LocalPlot(
+      clientId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}client_id'])!,
+      ownerClientId: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}owner_client_id'])!,
+      ownerRemoteId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}owner_remote_id']),
+      remoteId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}remote_id']),
+      code: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}code'])!,
+      areaHa: attachedDatabase.typeMapping
+          .read(DriftSqlType.double, data['${effectivePrefix}area_ha'])!,
+      lat: attachedDatabase.typeMapping
+          .read(DriftSqlType.double, data['${effectivePrefix}lat']),
+      lng: attachedDatabase.typeMapping
+          .read(DriftSqlType.double, data['${effectivePrefix}lng']),
+      contourJson: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}contour_json'])!,
+      status: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}status'])!,
+      statusBg: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}status_bg'])!,
+      statusInk: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}status_ink'])!,
+      crops: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}crops'])!,
+      label: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}label']),
+      syncStatus: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}sync_status'])!,
+      tenantId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}tenant_id'])!,
+      updatedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}updated_at'])!,
+    );
+  }
+
+  @override
+  $LocalPlotsTable createAlias(String alias) {
+    return $LocalPlotsTable(attachedDatabase, alias);
+  }
+}
+
+class LocalPlot extends DataClass implements Insertable<LocalPlot> {
+  final String clientId;
+  final String ownerClientId;
+  final String? ownerRemoteId;
+  final String? remoteId;
+  final String code;
+  final double areaHa;
+  final double? lat;
+  final double? lng;
+  final String contourJson;
+  final String status;
+  final int statusBg;
+  final int statusInk;
+  final String crops;
+  final String? label;
+
+  /// pending | syncing | synced | error
+  final String syncStatus;
+  final String tenantId;
+  final DateTime updatedAt;
+  const LocalPlot(
+      {required this.clientId,
+      required this.ownerClientId,
+      this.ownerRemoteId,
+      this.remoteId,
+      required this.code,
+      required this.areaHa,
+      this.lat,
+      this.lng,
+      required this.contourJson,
+      required this.status,
+      required this.statusBg,
+      required this.statusInk,
+      required this.crops,
+      this.label,
+      required this.syncStatus,
+      required this.tenantId,
+      required this.updatedAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['client_id'] = Variable<String>(clientId);
+    map['owner_client_id'] = Variable<String>(ownerClientId);
+    if (!nullToAbsent || ownerRemoteId != null) {
+      map['owner_remote_id'] = Variable<String>(ownerRemoteId);
+    }
+    if (!nullToAbsent || remoteId != null) {
+      map['remote_id'] = Variable<String>(remoteId);
+    }
+    map['code'] = Variable<String>(code);
+    map['area_ha'] = Variable<double>(areaHa);
+    if (!nullToAbsent || lat != null) {
+      map['lat'] = Variable<double>(lat);
+    }
+    if (!nullToAbsent || lng != null) {
+      map['lng'] = Variable<double>(lng);
+    }
+    map['contour_json'] = Variable<String>(contourJson);
+    map['status'] = Variable<String>(status);
+    map['status_bg'] = Variable<int>(statusBg);
+    map['status_ink'] = Variable<int>(statusInk);
+    map['crops'] = Variable<String>(crops);
+    if (!nullToAbsent || label != null) {
+      map['label'] = Variable<String>(label);
+    }
+    map['sync_status'] = Variable<String>(syncStatus);
+    map['tenant_id'] = Variable<String>(tenantId);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  LocalPlotsCompanion toCompanion(bool nullToAbsent) {
+    return LocalPlotsCompanion(
+      clientId: Value(clientId),
+      ownerClientId: Value(ownerClientId),
+      ownerRemoteId: ownerRemoteId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(ownerRemoteId),
+      remoteId: remoteId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(remoteId),
+      code: Value(code),
+      areaHa: Value(areaHa),
+      lat: lat == null && nullToAbsent ? const Value.absent() : Value(lat),
+      lng: lng == null && nullToAbsent ? const Value.absent() : Value(lng),
+      contourJson: Value(contourJson),
+      status: Value(status),
+      statusBg: Value(statusBg),
+      statusInk: Value(statusInk),
+      crops: Value(crops),
+      label:
+          label == null && nullToAbsent ? const Value.absent() : Value(label),
+      syncStatus: Value(syncStatus),
+      tenantId: Value(tenantId),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory LocalPlot.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return LocalPlot(
+      clientId: serializer.fromJson<String>(json['clientId']),
+      ownerClientId: serializer.fromJson<String>(json['ownerClientId']),
+      ownerRemoteId: serializer.fromJson<String?>(json['ownerRemoteId']),
+      remoteId: serializer.fromJson<String?>(json['remoteId']),
+      code: serializer.fromJson<String>(json['code']),
+      areaHa: serializer.fromJson<double>(json['areaHa']),
+      lat: serializer.fromJson<double?>(json['lat']),
+      lng: serializer.fromJson<double?>(json['lng']),
+      contourJson: serializer.fromJson<String>(json['contourJson']),
+      status: serializer.fromJson<String>(json['status']),
+      statusBg: serializer.fromJson<int>(json['statusBg']),
+      statusInk: serializer.fromJson<int>(json['statusInk']),
+      crops: serializer.fromJson<String>(json['crops']),
+      label: serializer.fromJson<String?>(json['label']),
+      syncStatus: serializer.fromJson<String>(json['syncStatus']),
+      tenantId: serializer.fromJson<String>(json['tenantId']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'clientId': serializer.toJson<String>(clientId),
+      'ownerClientId': serializer.toJson<String>(ownerClientId),
+      'ownerRemoteId': serializer.toJson<String?>(ownerRemoteId),
+      'remoteId': serializer.toJson<String?>(remoteId),
+      'code': serializer.toJson<String>(code),
+      'areaHa': serializer.toJson<double>(areaHa),
+      'lat': serializer.toJson<double?>(lat),
+      'lng': serializer.toJson<double?>(lng),
+      'contourJson': serializer.toJson<String>(contourJson),
+      'status': serializer.toJson<String>(status),
+      'statusBg': serializer.toJson<int>(statusBg),
+      'statusInk': serializer.toJson<int>(statusInk),
+      'crops': serializer.toJson<String>(crops),
+      'label': serializer.toJson<String?>(label),
+      'syncStatus': serializer.toJson<String>(syncStatus),
+      'tenantId': serializer.toJson<String>(tenantId),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  LocalPlot copyWith(
+          {String? clientId,
+          String? ownerClientId,
+          Value<String?> ownerRemoteId = const Value.absent(),
+          Value<String?> remoteId = const Value.absent(),
+          String? code,
+          double? areaHa,
+          Value<double?> lat = const Value.absent(),
+          Value<double?> lng = const Value.absent(),
+          String? contourJson,
+          String? status,
+          int? statusBg,
+          int? statusInk,
+          String? crops,
+          Value<String?> label = const Value.absent(),
+          String? syncStatus,
+          String? tenantId,
+          DateTime? updatedAt}) =>
+      LocalPlot(
+        clientId: clientId ?? this.clientId,
+        ownerClientId: ownerClientId ?? this.ownerClientId,
+        ownerRemoteId:
+            ownerRemoteId.present ? ownerRemoteId.value : this.ownerRemoteId,
+        remoteId: remoteId.present ? remoteId.value : this.remoteId,
+        code: code ?? this.code,
+        areaHa: areaHa ?? this.areaHa,
+        lat: lat.present ? lat.value : this.lat,
+        lng: lng.present ? lng.value : this.lng,
+        contourJson: contourJson ?? this.contourJson,
+        status: status ?? this.status,
+        statusBg: statusBg ?? this.statusBg,
+        statusInk: statusInk ?? this.statusInk,
+        crops: crops ?? this.crops,
+        label: label.present ? label.value : this.label,
+        syncStatus: syncStatus ?? this.syncStatus,
+        tenantId: tenantId ?? this.tenantId,
+        updatedAt: updatedAt ?? this.updatedAt,
+      );
+  LocalPlot copyWithCompanion(LocalPlotsCompanion data) {
+    return LocalPlot(
+      clientId: data.clientId.present ? data.clientId.value : this.clientId,
+      ownerClientId: data.ownerClientId.present
+          ? data.ownerClientId.value
+          : this.ownerClientId,
+      ownerRemoteId: data.ownerRemoteId.present
+          ? data.ownerRemoteId.value
+          : this.ownerRemoteId,
+      remoteId: data.remoteId.present ? data.remoteId.value : this.remoteId,
+      code: data.code.present ? data.code.value : this.code,
+      areaHa: data.areaHa.present ? data.areaHa.value : this.areaHa,
+      lat: data.lat.present ? data.lat.value : this.lat,
+      lng: data.lng.present ? data.lng.value : this.lng,
+      contourJson:
+          data.contourJson.present ? data.contourJson.value : this.contourJson,
+      status: data.status.present ? data.status.value : this.status,
+      statusBg: data.statusBg.present ? data.statusBg.value : this.statusBg,
+      statusInk: data.statusInk.present ? data.statusInk.value : this.statusInk,
+      crops: data.crops.present ? data.crops.value : this.crops,
+      label: data.label.present ? data.label.value : this.label,
+      syncStatus:
+          data.syncStatus.present ? data.syncStatus.value : this.syncStatus,
+      tenantId: data.tenantId.present ? data.tenantId.value : this.tenantId,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LocalPlot(')
+          ..write('clientId: $clientId, ')
+          ..write('ownerClientId: $ownerClientId, ')
+          ..write('ownerRemoteId: $ownerRemoteId, ')
+          ..write('remoteId: $remoteId, ')
+          ..write('code: $code, ')
+          ..write('areaHa: $areaHa, ')
+          ..write('lat: $lat, ')
+          ..write('lng: $lng, ')
+          ..write('contourJson: $contourJson, ')
+          ..write('status: $status, ')
+          ..write('statusBg: $statusBg, ')
+          ..write('statusInk: $statusInk, ')
+          ..write('crops: $crops, ')
+          ..write('label: $label, ')
+          ..write('syncStatus: $syncStatus, ')
+          ..write('tenantId: $tenantId, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+      clientId,
+      ownerClientId,
+      ownerRemoteId,
+      remoteId,
+      code,
+      areaHa,
+      lat,
+      lng,
+      contourJson,
+      status,
+      statusBg,
+      statusInk,
+      crops,
+      label,
+      syncStatus,
+      tenantId,
+      updatedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LocalPlot &&
+          other.clientId == this.clientId &&
+          other.ownerClientId == this.ownerClientId &&
+          other.ownerRemoteId == this.ownerRemoteId &&
+          other.remoteId == this.remoteId &&
+          other.code == this.code &&
+          other.areaHa == this.areaHa &&
+          other.lat == this.lat &&
+          other.lng == this.lng &&
+          other.contourJson == this.contourJson &&
+          other.status == this.status &&
+          other.statusBg == this.statusBg &&
+          other.statusInk == this.statusInk &&
+          other.crops == this.crops &&
+          other.label == this.label &&
+          other.syncStatus == this.syncStatus &&
+          other.tenantId == this.tenantId &&
+          other.updatedAt == this.updatedAt);
+}
+
+class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
+  final Value<String> clientId;
+  final Value<String> ownerClientId;
+  final Value<String?> ownerRemoteId;
+  final Value<String?> remoteId;
+  final Value<String> code;
+  final Value<double> areaHa;
+  final Value<double?> lat;
+  final Value<double?> lng;
+  final Value<String> contourJson;
+  final Value<String> status;
+  final Value<int> statusBg;
+  final Value<int> statusInk;
+  final Value<String> crops;
+  final Value<String?> label;
+  final Value<String> syncStatus;
+  final Value<String> tenantId;
+  final Value<DateTime> updatedAt;
+  final Value<int> rowid;
+  const LocalPlotsCompanion({
+    this.clientId = const Value.absent(),
+    this.ownerClientId = const Value.absent(),
+    this.ownerRemoteId = const Value.absent(),
+    this.remoteId = const Value.absent(),
+    this.code = const Value.absent(),
+    this.areaHa = const Value.absent(),
+    this.lat = const Value.absent(),
+    this.lng = const Value.absent(),
+    this.contourJson = const Value.absent(),
+    this.status = const Value.absent(),
+    this.statusBg = const Value.absent(),
+    this.statusInk = const Value.absent(),
+    this.crops = const Value.absent(),
+    this.label = const Value.absent(),
+    this.syncStatus = const Value.absent(),
+    this.tenantId = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  LocalPlotsCompanion.insert({
+    required String clientId,
+    required String ownerClientId,
+    this.ownerRemoteId = const Value.absent(),
+    this.remoteId = const Value.absent(),
+    required String code,
+    this.areaHa = const Value.absent(),
+    this.lat = const Value.absent(),
+    this.lng = const Value.absent(),
+    this.contourJson = const Value.absent(),
+    this.status = const Value.absent(),
+    this.statusBg = const Value.absent(),
+    this.statusInk = const Value.absent(),
+    this.crops = const Value.absent(),
+    this.label = const Value.absent(),
+    this.syncStatus = const Value.absent(),
+    this.tenantId = const Value.absent(),
+    required DateTime updatedAt,
+    this.rowid = const Value.absent(),
+  })  : clientId = Value(clientId),
+        ownerClientId = Value(ownerClientId),
+        code = Value(code),
+        updatedAt = Value(updatedAt);
+  static Insertable<LocalPlot> custom({
+    Expression<String>? clientId,
+    Expression<String>? ownerClientId,
+    Expression<String>? ownerRemoteId,
+    Expression<String>? remoteId,
+    Expression<String>? code,
+    Expression<double>? areaHa,
+    Expression<double>? lat,
+    Expression<double>? lng,
+    Expression<String>? contourJson,
+    Expression<String>? status,
+    Expression<int>? statusBg,
+    Expression<int>? statusInk,
+    Expression<String>? crops,
+    Expression<String>? label,
+    Expression<String>? syncStatus,
+    Expression<String>? tenantId,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (clientId != null) 'client_id': clientId,
+      if (ownerClientId != null) 'owner_client_id': ownerClientId,
+      if (ownerRemoteId != null) 'owner_remote_id': ownerRemoteId,
+      if (remoteId != null) 'remote_id': remoteId,
+      if (code != null) 'code': code,
+      if (areaHa != null) 'area_ha': areaHa,
+      if (lat != null) 'lat': lat,
+      if (lng != null) 'lng': lng,
+      if (contourJson != null) 'contour_json': contourJson,
+      if (status != null) 'status': status,
+      if (statusBg != null) 'status_bg': statusBg,
+      if (statusInk != null) 'status_ink': statusInk,
+      if (crops != null) 'crops': crops,
+      if (label != null) 'label': label,
+      if (syncStatus != null) 'sync_status': syncStatus,
+      if (tenantId != null) 'tenant_id': tenantId,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  LocalPlotsCompanion copyWith(
+      {Value<String>? clientId,
+      Value<String>? ownerClientId,
+      Value<String?>? ownerRemoteId,
+      Value<String?>? remoteId,
+      Value<String>? code,
+      Value<double>? areaHa,
+      Value<double?>? lat,
+      Value<double?>? lng,
+      Value<String>? contourJson,
+      Value<String>? status,
+      Value<int>? statusBg,
+      Value<int>? statusInk,
+      Value<String>? crops,
+      Value<String?>? label,
+      Value<String>? syncStatus,
+      Value<String>? tenantId,
+      Value<DateTime>? updatedAt,
+      Value<int>? rowid}) {
+    return LocalPlotsCompanion(
+      clientId: clientId ?? this.clientId,
+      ownerClientId: ownerClientId ?? this.ownerClientId,
+      ownerRemoteId: ownerRemoteId ?? this.ownerRemoteId,
+      remoteId: remoteId ?? this.remoteId,
+      code: code ?? this.code,
+      areaHa: areaHa ?? this.areaHa,
+      lat: lat ?? this.lat,
+      lng: lng ?? this.lng,
+      contourJson: contourJson ?? this.contourJson,
+      status: status ?? this.status,
+      statusBg: statusBg ?? this.statusBg,
+      statusInk: statusInk ?? this.statusInk,
+      crops: crops ?? this.crops,
+      label: label ?? this.label,
+      syncStatus: syncStatus ?? this.syncStatus,
+      tenantId: tenantId ?? this.tenantId,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (clientId.present) {
+      map['client_id'] = Variable<String>(clientId.value);
+    }
+    if (ownerClientId.present) {
+      map['owner_client_id'] = Variable<String>(ownerClientId.value);
+    }
+    if (ownerRemoteId.present) {
+      map['owner_remote_id'] = Variable<String>(ownerRemoteId.value);
+    }
+    if (remoteId.present) {
+      map['remote_id'] = Variable<String>(remoteId.value);
+    }
+    if (code.present) {
+      map['code'] = Variable<String>(code.value);
+    }
+    if (areaHa.present) {
+      map['area_ha'] = Variable<double>(areaHa.value);
+    }
+    if (lat.present) {
+      map['lat'] = Variable<double>(lat.value);
+    }
+    if (lng.present) {
+      map['lng'] = Variable<double>(lng.value);
+    }
+    if (contourJson.present) {
+      map['contour_json'] = Variable<String>(contourJson.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (statusBg.present) {
+      map['status_bg'] = Variable<int>(statusBg.value);
+    }
+    if (statusInk.present) {
+      map['status_ink'] = Variable<int>(statusInk.value);
+    }
+    if (crops.present) {
+      map['crops'] = Variable<String>(crops.value);
+    }
+    if (label.present) {
+      map['label'] = Variable<String>(label.value);
+    }
+    if (syncStatus.present) {
+      map['sync_status'] = Variable<String>(syncStatus.value);
+    }
+    if (tenantId.present) {
+      map['tenant_id'] = Variable<String>(tenantId.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LocalPlotsCompanion(')
+          ..write('clientId: $clientId, ')
+          ..write('ownerClientId: $ownerClientId, ')
+          ..write('ownerRemoteId: $ownerRemoteId, ')
+          ..write('remoteId: $remoteId, ')
+          ..write('code: $code, ')
+          ..write('areaHa: $areaHa, ')
+          ..write('lat: $lat, ')
+          ..write('lng: $lng, ')
+          ..write('contourJson: $contourJson, ')
+          ..write('status: $status, ')
+          ..write('statusBg: $statusBg, ')
+          ..write('statusInk: $statusInk, ')
+          ..write('crops: $crops, ')
+          ..write('label: $label, ')
+          ..write('syncStatus: $syncStatus, ')
+          ..write('tenantId: $tenantId, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
   late final $LocalProducersTable localProducers = $LocalProducersTable(this);
   late final $OutboxEntriesTable outboxEntries = $OutboxEntriesTable(this);
   late final $LocalCommerceTable localCommerce = $LocalCommerceTable(this);
+  late final $LocalPlotsTable localPlots = $LocalPlotsTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
   @override
   List<DatabaseSchemaEntity> get allSchemaEntities =>
-      [localProducers, outboxEntries, localCommerce];
+      [localProducers, outboxEntries, localCommerce, localPlots];
 }
 
 typedef $$LocalProducersTableCreateCompanionBuilder = LocalProducersCompanion
@@ -2459,6 +3251,353 @@ typedef $$LocalCommerceTableProcessedTableManager = ProcessedTableManager<
     ),
     LocalCommerceData,
     PrefetchHooks Function()>;
+typedef $$LocalPlotsTableCreateCompanionBuilder = LocalPlotsCompanion Function({
+  required String clientId,
+  required String ownerClientId,
+  Value<String?> ownerRemoteId,
+  Value<String?> remoteId,
+  required String code,
+  Value<double> areaHa,
+  Value<double?> lat,
+  Value<double?> lng,
+  Value<String> contourJson,
+  Value<String> status,
+  Value<int> statusBg,
+  Value<int> statusInk,
+  Value<String> crops,
+  Value<String?> label,
+  Value<String> syncStatus,
+  Value<String> tenantId,
+  required DateTime updatedAt,
+  Value<int> rowid,
+});
+typedef $$LocalPlotsTableUpdateCompanionBuilder = LocalPlotsCompanion Function({
+  Value<String> clientId,
+  Value<String> ownerClientId,
+  Value<String?> ownerRemoteId,
+  Value<String?> remoteId,
+  Value<String> code,
+  Value<double> areaHa,
+  Value<double?> lat,
+  Value<double?> lng,
+  Value<String> contourJson,
+  Value<String> status,
+  Value<int> statusBg,
+  Value<int> statusInk,
+  Value<String> crops,
+  Value<String?> label,
+  Value<String> syncStatus,
+  Value<String> tenantId,
+  Value<DateTime> updatedAt,
+  Value<int> rowid,
+});
+
+class $$LocalPlotsTableFilterComposer
+    extends Composer<_$AppDatabase, $LocalPlotsTable> {
+  $$LocalPlotsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get clientId => $composableBuilder(
+      column: $table.clientId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get ownerClientId => $composableBuilder(
+      column: $table.ownerClientId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get ownerRemoteId => $composableBuilder(
+      column: $table.ownerRemoteId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get remoteId => $composableBuilder(
+      column: $table.remoteId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get code => $composableBuilder(
+      column: $table.code, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<double> get areaHa => $composableBuilder(
+      column: $table.areaHa, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<double> get lat => $composableBuilder(
+      column: $table.lat, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<double> get lng => $composableBuilder(
+      column: $table.lng, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get contourJson => $composableBuilder(
+      column: $table.contourJson, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get status => $composableBuilder(
+      column: $table.status, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get statusBg => $composableBuilder(
+      column: $table.statusBg, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get statusInk => $composableBuilder(
+      column: $table.statusInk, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get crops => $composableBuilder(
+      column: $table.crops, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get label => $composableBuilder(
+      column: $table.label, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get syncStatus => $composableBuilder(
+      column: $table.syncStatus, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get tenantId => $composableBuilder(
+      column: $table.tenantId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+      column: $table.updatedAt, builder: (column) => ColumnFilters(column));
+}
+
+class $$LocalPlotsTableOrderingComposer
+    extends Composer<_$AppDatabase, $LocalPlotsTable> {
+  $$LocalPlotsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get clientId => $composableBuilder(
+      column: $table.clientId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get ownerClientId => $composableBuilder(
+      column: $table.ownerClientId,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get ownerRemoteId => $composableBuilder(
+      column: $table.ownerRemoteId,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get remoteId => $composableBuilder(
+      column: $table.remoteId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get code => $composableBuilder(
+      column: $table.code, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<double> get areaHa => $composableBuilder(
+      column: $table.areaHa, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<double> get lat => $composableBuilder(
+      column: $table.lat, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<double> get lng => $composableBuilder(
+      column: $table.lng, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get contourJson => $composableBuilder(
+      column: $table.contourJson, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get status => $composableBuilder(
+      column: $table.status, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get statusBg => $composableBuilder(
+      column: $table.statusBg, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get statusInk => $composableBuilder(
+      column: $table.statusInk, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get crops => $composableBuilder(
+      column: $table.crops, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get label => $composableBuilder(
+      column: $table.label, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get syncStatus => $composableBuilder(
+      column: $table.syncStatus, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get tenantId => $composableBuilder(
+      column: $table.tenantId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+      column: $table.updatedAt, builder: (column) => ColumnOrderings(column));
+}
+
+class $$LocalPlotsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $LocalPlotsTable> {
+  $$LocalPlotsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get clientId =>
+      $composableBuilder(column: $table.clientId, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerClientId => $composableBuilder(
+      column: $table.ownerClientId, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerRemoteId => $composableBuilder(
+      column: $table.ownerRemoteId, builder: (column) => column);
+
+  GeneratedColumn<String> get remoteId =>
+      $composableBuilder(column: $table.remoteId, builder: (column) => column);
+
+  GeneratedColumn<String> get code =>
+      $composableBuilder(column: $table.code, builder: (column) => column);
+
+  GeneratedColumn<double> get areaHa =>
+      $composableBuilder(column: $table.areaHa, builder: (column) => column);
+
+  GeneratedColumn<double> get lat =>
+      $composableBuilder(column: $table.lat, builder: (column) => column);
+
+  GeneratedColumn<double> get lng =>
+      $composableBuilder(column: $table.lng, builder: (column) => column);
+
+  GeneratedColumn<String> get contourJson => $composableBuilder(
+      column: $table.contourJson, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<int> get statusBg =>
+      $composableBuilder(column: $table.statusBg, builder: (column) => column);
+
+  GeneratedColumn<int> get statusInk =>
+      $composableBuilder(column: $table.statusInk, builder: (column) => column);
+
+  GeneratedColumn<String> get crops =>
+      $composableBuilder(column: $table.crops, builder: (column) => column);
+
+  GeneratedColumn<String> get label =>
+      $composableBuilder(column: $table.label, builder: (column) => column);
+
+  GeneratedColumn<String> get syncStatus => $composableBuilder(
+      column: $table.syncStatus, builder: (column) => column);
+
+  GeneratedColumn<String> get tenantId =>
+      $composableBuilder(column: $table.tenantId, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$LocalPlotsTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $LocalPlotsTable,
+    LocalPlot,
+    $$LocalPlotsTableFilterComposer,
+    $$LocalPlotsTableOrderingComposer,
+    $$LocalPlotsTableAnnotationComposer,
+    $$LocalPlotsTableCreateCompanionBuilder,
+    $$LocalPlotsTableUpdateCompanionBuilder,
+    (LocalPlot, BaseReferences<_$AppDatabase, $LocalPlotsTable, LocalPlot>),
+    LocalPlot,
+    PrefetchHooks Function()> {
+  $$LocalPlotsTableTableManager(_$AppDatabase db, $LocalPlotsTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$LocalPlotsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$LocalPlotsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$LocalPlotsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> clientId = const Value.absent(),
+            Value<String> ownerClientId = const Value.absent(),
+            Value<String?> ownerRemoteId = const Value.absent(),
+            Value<String?> remoteId = const Value.absent(),
+            Value<String> code = const Value.absent(),
+            Value<double> areaHa = const Value.absent(),
+            Value<double?> lat = const Value.absent(),
+            Value<double?> lng = const Value.absent(),
+            Value<String> contourJson = const Value.absent(),
+            Value<String> status = const Value.absent(),
+            Value<int> statusBg = const Value.absent(),
+            Value<int> statusInk = const Value.absent(),
+            Value<String> crops = const Value.absent(),
+            Value<String?> label = const Value.absent(),
+            Value<String> syncStatus = const Value.absent(),
+            Value<String> tenantId = const Value.absent(),
+            Value<DateTime> updatedAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              LocalPlotsCompanion(
+            clientId: clientId,
+            ownerClientId: ownerClientId,
+            ownerRemoteId: ownerRemoteId,
+            remoteId: remoteId,
+            code: code,
+            areaHa: areaHa,
+            lat: lat,
+            lng: lng,
+            contourJson: contourJson,
+            status: status,
+            statusBg: statusBg,
+            statusInk: statusInk,
+            crops: crops,
+            label: label,
+            syncStatus: syncStatus,
+            tenantId: tenantId,
+            updatedAt: updatedAt,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String clientId,
+            required String ownerClientId,
+            Value<String?> ownerRemoteId = const Value.absent(),
+            Value<String?> remoteId = const Value.absent(),
+            required String code,
+            Value<double> areaHa = const Value.absent(),
+            Value<double?> lat = const Value.absent(),
+            Value<double?> lng = const Value.absent(),
+            Value<String> contourJson = const Value.absent(),
+            Value<String> status = const Value.absent(),
+            Value<int> statusBg = const Value.absent(),
+            Value<int> statusInk = const Value.absent(),
+            Value<String> crops = const Value.absent(),
+            Value<String?> label = const Value.absent(),
+            Value<String> syncStatus = const Value.absent(),
+            Value<String> tenantId = const Value.absent(),
+            required DateTime updatedAt,
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              LocalPlotsCompanion.insert(
+            clientId: clientId,
+            ownerClientId: ownerClientId,
+            ownerRemoteId: ownerRemoteId,
+            remoteId: remoteId,
+            code: code,
+            areaHa: areaHa,
+            lat: lat,
+            lng: lng,
+            contourJson: contourJson,
+            status: status,
+            statusBg: statusBg,
+            statusInk: statusInk,
+            crops: crops,
+            label: label,
+            syncStatus: syncStatus,
+            tenantId: tenantId,
+            updatedAt: updatedAt,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$LocalPlotsTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $LocalPlotsTable,
+    LocalPlot,
+    $$LocalPlotsTableFilterComposer,
+    $$LocalPlotsTableOrderingComposer,
+    $$LocalPlotsTableAnnotationComposer,
+    $$LocalPlotsTableCreateCompanionBuilder,
+    $$LocalPlotsTableUpdateCompanionBuilder,
+    (LocalPlot, BaseReferences<_$AppDatabase, $LocalPlotsTable, LocalPlot>),
+    LocalPlot,
+    PrefetchHooks Function()>;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -2469,4 +3608,6 @@ class $AppDatabaseManager {
       $$OutboxEntriesTableTableManager(_db, _db.outboxEntries);
   $$LocalCommerceTableTableManager get localCommerce =>
       $$LocalCommerceTableTableManager(_db, _db.localCommerce);
+  $$LocalPlotsTableTableManager get localPlots =>
+      $$LocalPlotsTableTableManager(_db, _db.localPlots);
 }

@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 
 import '../core/app_colors.dart';
 import '../data/commerce_catalog.dart';
@@ -801,6 +802,7 @@ class SessionService extends GetxService {
         '[SESSION] restoreProducers n=${cached.length} online=$online tenant=$_activeTenantId');
     applyServerProducers(cached);
     await hydrateLocalProducers();
+    await hydrateLocalPlots();
     await hydrateCommerce();
   }
 
@@ -946,6 +948,11 @@ class SessionService extends GetxService {
     );
     _replace(match, sent);
     unawaited(persistLocalProducer(sent, first: first, last: last));
+    // Les parcelles locales en attente pourront résoudre ownerRemoteId au flush.
+    if (Get.isRegistered<AppDatabase>()) {
+      unawaited(
+          Get.find<AppDatabase>().setPlotOwnerRemote(match.code, remoteId));
+    }
     pending.removeWhere((x) =>
         x.label.endsWith('· ${match.name}') &&
         x.label.startsWith('Nouvelle fiche'));
@@ -1326,6 +1333,7 @@ class SessionService extends GetxService {
     return Plot(pl.code, pl.area, names.join(', '), pl.status, pl.statusBg,
         pl.statusInk,
         remoteId: pl.remoteId,
+        clientId: pl.clientId,
         areaHa: pl.areaHa,
         lat: pl.lat,
         lng: pl.lng,
@@ -1341,9 +1349,13 @@ class SessionService extends GetxService {
 
   /// Lit les parcelles via `GET /plots?producerId=` (OpenAPI prod) et hydrate
   /// les cultures depuis `PlotDto.crops`. Lève une [ApiException] en cas d'échec.
+  /// Merge-safe : les parcelles locales `pending` ne sont jamais écrasées.
   Future<void> loadPlots(Producer p) async {
     final id = p.remoteId;
-    if (id == null) return; // fiche pas encore créée sur le serveur
+    if (id == null) {
+      await _applyLocalPlotsForOwner(p.code);
+      return;
+    }
     final api = Get.find<ApiClient>();
     final data = await api.get('/plots', query: {
       'producerId': id,
@@ -1351,14 +1363,163 @@ class SessionService extends GetxService {
       'page': 1,
     }) as Map<String, dynamic>;
     final items = data['items'] as List? ?? const [];
-    final list = <Plot>[];
+    final server = <Plot>[];
     for (final j in items) {
       final m = j as Map<String, dynamic>;
       final plot = _plotFromApi(m);
       _hydrateCropsFromPlot(m, plot.code);
-      list.add(_withCrops(plot));
+      server.add(_withCrops(plot));
     }
-    plots[p.code] = list;
+    final localPending = await _localPendingPlots(p.code);
+    final serverIds = {
+      for (final pl in server)
+        if (pl.remoteId != null) pl.remoteId!
+    };
+    final serverCodes = {for (final pl in server) pl.code};
+    final merged = [
+      ...server,
+      for (final pl in localPending)
+        if ((pl.remoteId == null || !serverIds.contains(pl.remoteId)) &&
+            !serverCodes.contains(pl.code))
+          _withCrops(pl),
+    ];
+    plots[p.code] = merged;
+    refreshTodoCount();
+  }
+
+  Future<List<Plot>> _localPendingPlots(String ownerClientId) async {
+    if (!Get.isRegistered<AppDatabase>()) return const [];
+    try {
+      final rows = await Get.find<AppDatabase>()
+          .plotsForOwner(ownerClientId, tenantId: _activeTenantId);
+      return [
+        for (final r in rows)
+          if (r.syncStatus != 'synced' || r.remoteId == null) _plotFromLocal(r)
+      ];
+    } catch (e) {
+      debugPrint('[ERROR][SessionService._localPendingPlots] $e');
+      return const [];
+    }
+  }
+
+  Future<void> _applyLocalPlotsForOwner(String ownerClientId) async {
+    if (!Get.isRegistered<AppDatabase>()) return;
+    try {
+      final rows = await Get.find<AppDatabase>()
+          .plotsForOwner(ownerClientId, tenantId: _activeTenantId);
+      if (rows.isEmpty) return;
+      plots[ownerClientId] = [for (final r in rows) _withCrops(_plotFromLocal(r))];
+      refreshTodoCount();
+    } catch (e) {
+      debugPrint('[ERROR][SessionService._applyLocalPlotsForOwner] $e');
+    }
+  }
+
+  /// Réinjecte toutes les parcelles Drift au boot (cold start hors ligne).
+  Future<void> hydrateLocalPlots() async {
+    if (!Get.isRegistered<AppDatabase>()) return;
+    try {
+      final rows =
+          await Get.find<AppDatabase>().allPlots(tenantId: _activeTenantId);
+      if (rows.isEmpty) return;
+      final byOwner = <String, List<Plot>>{};
+      for (final r in rows) {
+        (byOwner[r.ownerClientId] ??= []).add(_plotFromLocal(r));
+      }
+      for (final e in byOwner.entries) {
+        final existing = plots[e.key] ?? const <Plot>[];
+        final existingCodes = {for (final p in existing) p.code};
+        final existingRemote = {
+          for (final p in existing)
+            if (p.remoteId != null) p.remoteId!
+        };
+        final extras = [
+          for (final pl in e.value)
+            if (!existingCodes.contains(pl.code) &&
+                (pl.remoteId == null || !existingRemote.contains(pl.remoteId)))
+              _withCrops(pl)
+        ];
+        if (extras.isEmpty && existing.isNotEmpty) continue;
+        plots[e.key] = [...extras, ...existing];
+      }
+      refreshTodoCount();
+      debugPrint('[SESSION] hydrateLocalPlots owners=${byOwner.length}');
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.hydrateLocalPlots] $e');
+    }
+  }
+
+  Plot _plotFromLocal(LocalPlot r) {
+    return Plot(
+      r.code,
+      '${r.areaHa.toStringAsFixed(2).replaceAll('.', ',')} ha',
+      r.crops.isEmpty ? 'Cultures à déclarer' : r.crops,
+      r.status.isEmpty ? 'Relevée' : r.status,
+      Color(r.statusBg == 0 ? AppColors.blueSoft.toARGB32() : r.statusBg),
+      Color(r.statusInk == 0 ? AppColors.blueInk.toARGB32() : r.statusInk),
+      remoteId: r.remoteId,
+      clientId: r.clientId,
+      areaHa: r.areaHa,
+      lat: r.lat,
+      lng: r.lng,
+      label: r.label,
+    );
+  }
+
+  /// Persiste la parcelle + contour en Drift (avant tout réseau).
+  Future<void> persistLocalPlot(
+    Producer owner,
+    Plot plot, {
+    List<List<double>>? contour,
+    String syncStatus = 'pending',
+  }) async {
+    if (!Get.isRegistered<AppDatabase>()) return;
+    try {
+      await Get.find<AppDatabase>().upsertPlot(LocalPlotsCompanion(
+        clientId: drift.Value(plot.localId),
+        ownerClientId: drift.Value(owner.code),
+        ownerRemoteId: drift.Value(owner.remoteId),
+        remoteId: drift.Value(plot.remoteId),
+        code: drift.Value(plot.code),
+        areaHa: drift.Value(plot.areaHa),
+        lat: drift.Value(plot.lat),
+        lng: drift.Value(plot.lng),
+        contourJson: drift.Value(jsonEncode(contour ?? const [])),
+        status: drift.Value(plot.status),
+        statusBg: drift.Value(plot.statusBg.toARGB32()),
+        statusInk: drift.Value(plot.statusInk.toARGB32()),
+        crops: drift.Value(plot.crops),
+        label: drift.Value(plot.label),
+        syncStatus: drift.Value(syncStatus),
+        tenantId: drift.Value(_activeTenantId ?? ''),
+        updatedAt: drift.Value(DateTime.now()),
+      ));
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.persistLocalPlot] $e');
+    }
+  }
+
+  /// Après flush outbox plot : rattache `remoteId` Drift + mémoire.
+  void reconcilePlotCreate({
+    required String clientId,
+    required String remoteId,
+  }) {
+    if (Get.isRegistered<AppDatabase>()) {
+      unawaited(Get.find<AppDatabase>().markPlotSent(clientId, remoteId));
+    }
+    for (final entry in plots.entries.toList()) {
+      final list = entry.value;
+      final i =
+          list.indexWhere((p) => p.localId == clientId || p.code == clientId);
+      if (i < 0) continue;
+      final updated = list[i].withRemoteId(remoteId);
+      plots[entry.key] = [
+        for (var k = 0; k < list.length; k++) k == i ? updated : list[k]
+      ];
+      pending.removeWhere((x) =>
+          x.label.contains(list[i].code) && x.label.startsWith('Parcelle'));
+      break;
+    }
     refreshTodoCount();
   }
 
@@ -1445,100 +1606,197 @@ class SessionService extends GetxService {
       ..remoteId = c['id']?.toString();
   }
 
-  /// Tente l’envoi parcelle (route write absente en prod). Renvoie l’id serveur ou null.
-  /// Sur `NOT_FOUND`, enqueue outbox et ne lève pas — la parcelle reste locale.
+  /// Local-first : Drift + outbox puis tentative réseau.
+  /// Renvoie l’id serveur ou null (parcelle déjà sur le téléphone).
   Future<String?> sendPlot(Producer owner, Plot plot,
       {List<List<double>>? contour}) async {
-    // Parcelle du producteur connecté (fiche « MOI », cf. `MyPlots.ownerCode`) :
-    // `POST /me/plots`, sa fiche et sa coopérative sont déduites du compte.
-    if (owner.code == 'MOI') return _sendOwnPlot(plot, contour);
-    final pid = owner.remoteId;
-    if (pid == null) return null;
-    final body = {
-      'name': 'Parcelle ${plot.code}',
-      'areaHa': double.parse(plot.areaHa.toStringAsFixed(4)),
-      if (owner.village.isNotEmpty) 'village': owner.village,
-      if (plot.lat != null) 'lat': plot.lat,
-      if (plot.lng != null) 'lng': plot.lng,
-      if (contour != null && contour.length >= 3) 'contour': contour,
+    final stored = plot.clientId == null
+        ? plot.copyWith(clientId: plot.code)
+        : plot;
+    await persistLocalPlot(owner, stored,
+        contour: contour, syncStatus: 'pending');
+
+    final mutationId = const Uuid().v4();
+    final isOwn = owner.code == 'MOI';
+    final body = isOwn
+        ? <String, dynamic>{
+            'mode':
+                contour != null && contour.length >= 3 ? 'gps' : 'declaree',
+            'areaHa':
+                double.parse(stored.areaHa.clamp(0.01, 1000).toStringAsFixed(4)),
+            if (stored.lat != null && stored.lng != null)
+              'centroid': {'lat': stored.lat, 'lng': stored.lng},
+            if (contour != null && contour.length >= 3) 'contour': contour,
+            'clientMutationId': mutationId,
+            'clientId': stored.localId,
+          }
+        : <String, dynamic>{
+            'name': 'Parcelle ${stored.code}',
+            'areaHa': double.parse(stored.areaHa.toStringAsFixed(4)),
+            if (owner.village.isNotEmpty) 'village': owner.village,
+            if (stored.lat != null) 'lat': stored.lat,
+            if (stored.lng != null) 'lng': stored.lng,
+            if (contour != null && contour.length >= 3) 'contour': contour,
+            'clientMutationId': mutationId,
+            'clientId': stored.localId,
+          };
+    final path = isOwn
+        ? '/me/plots'
+        : (owner.remoteId != null
+            ? '/producers/${owner.remoteId}/plots'
+            : null);
+    final payload = <String, dynamic>{
+      'clientId': stored.localId,
+      'ownerClientId': owner.code,
+      if (owner.remoteId != null) 'ownerRemoteId': owner.remoteId,
+      if (path != null) 'path': path,
+      'body': body,
     };
+
+    // Outbox systématique (même online) — flush dédoublonne via clientMutationId.
+    if (Get.isRegistered<OutboxService>()) {
+      await Get.find<OutboxService>().enqueueGeneric(
+        entity: 'plot',
+        operation: 'create',
+        payload: payload,
+        clientMutationId: mutationId,
+      );
+    }
+
+    final online = !Get.isRegistered<NetworkService>() ||
+        Get.find<NetworkService>().online.value;
+    if (!online || path == null) {
+      lastSyncError.value = path == null
+          ? 'Fiche pas encore synchronisée : parcelle gardée, envoi dès que la fiche aura un id.'
+          : 'Pas de réseau : la parcelle est gardée sur le téléphone.';
+      return null;
+    }
+
     try {
-      final data = await Get.find<ApiClient>()
-          .post('/producers/$pid/plots', body: body) as Map<String, dynamic>;
-      return data['id']?.toString();
+      if (Get.isRegistered<AppDatabase>()) {
+        await Get.find<AppDatabase>()
+            .setPlotSyncStatus(stored.localId, 'syncing');
+      }
+      final data =
+          await Get.find<ApiClient>().post(path, body: body);
+      final id = data is Map ? data['id']?.toString() : null;
+      if (id != null) {
+        reconcilePlotCreate(clientId: stored.localId, remoteId: id);
+        // Marque l’entrée outbox fraîche comme envoyée (évite double POST).
+        await _markLatestPlotOutboxSent(mutationId);
+      }
+      return id;
     } on ApiException catch (e) {
       debugPrint('[ERROR][SessionService.sendPlot] $e');
+      if (Get.isRegistered<AppDatabase>()) {
+        await Get.find<AppDatabase>().setPlotSyncStatus(
+            stored.localId, e.isNetwork ? 'pending' : 'error');
+      }
       lastSyncError.value = e.code == 'NOT_FOUND'
           ? 'Envoi parcelle pas encore disponible sur le serveur. Gardée en local.'
-          : e.userMessage;
-      if (Get.isRegistered<OutboxService>()) {
-        await Get.find<OutboxService>().enqueueGeneric(
-          entity: 'plot',
-          operation: 'create',
-          payload: {'path': '/producers/$pid/plots', 'body': body},
-        );
+          : e.isNetwork
+              ? 'Pas de réseau : la parcelle est gardée sur le téléphone.'
+              : e.userMessage;
+      if (!e.isNetwork && e.code != 'NOT_FOUND' && e.code != 'NETWORK') {
+        rethrow;
       }
-      if (e.code != 'NOT_FOUND' && e.code != 'NETWORK') rethrow;
       return null;
     }
   }
 
-  Future<String?> _sendOwnPlot(Plot plot, List<List<double>>? contour) async {
-    final body = {
-      'mode': contour != null && contour.length >= 3 ? 'gps' : 'declaree',
-      'areaHa': double.parse(plot.areaHa.clamp(0.01, 1000).toStringAsFixed(4)),
-      if (plot.lat != null && plot.lng != null)
-        'centroid': {'lat': plot.lat, 'lng': plot.lng},
-      if (contour != null && contour.length >= 3) 'contour': contour,
-    };
+  Future<void> _markLatestPlotOutboxSent(String mutationId) async {
+    if (!Get.isRegistered<AppDatabase>()) return;
     try {
-      final data = await Get.find<ApiClient>().post('/me/plots', body: body);
-      return data is Map ? data['id']?.toString() : null;
+      final pending = await Get.find<AppDatabase>().pendingOutbox();
+      for (final e in pending) {
+        if (e.clientMutationId == mutationId) {
+          await Get.find<AppDatabase>().markOutbox(e.id, status: 'sent');
+          break;
+        }
+      }
+    } catch (e) {
+      debugPrint('[ERROR][SessionService._markLatestPlotOutboxSent] $e');
+    }
+  }
+
+  /// Ajoute la parcelle à la fiche (mémoire). Drift déjà fait dans [sendPlot].
+  void addPlot(Producer owner, Plot plot, double area) {
+    final stored =
+        plot.clientId == null ? plot.copyWith(clientId: plot.code) : plot;
+    final existing = plots[owner.code] ?? const <Plot>[];
+    plots[owner.code] = [
+      stored,
+      for (final p in existing)
+        if (p.localId != stored.localId && p.code != stored.code) p
+    ];
+    surveyedToday.value++;
+    if (stored.remoteId == null) {
+      pending.add(PendingItem(
+          Symbols.pentagon_rounded, 'Parcelle relevée · ${stored.code}'));
+    }
+    unawaited(persistLocalPlot(owner, stored, syncStatus: 'pending'));
+  }
+
+  /// Valide la géométrie localement ; serveur seulement si remoteId connus.
+  Future<void> validatePlot(Producer owner, Plot plot) async {
+    final updated = plot.copyWith(
+      status: 'Validée',
+      statusBg: AppColors.sage,
+      statusInk: AppColors.forest,
+    );
+    plots[owner.code] = [
+      for (final other in plotsOf(owner))
+        other.code == plot.code ? updated : other
+    ];
+    unawaited(persistLocalPlot(owner, updated,
+        syncStatus: plot.remoteId == null ? 'pending' : 'synced'));
+
+    if (owner.remoteId == null || plot.remoteId == null) {
+      // Pas encore sur le serveur : file validate pour plus tard.
+      if (Get.isRegistered<OutboxService>() && plot.remoteId == null) {
+        // Rien à POST validate sans remoteId — create plot d’abord.
+        return;
+      }
+      return;
+    }
+    final online = !Get.isRegistered<NetworkService>() ||
+        Get.find<NetworkService>().online.value;
+    if (!online) {
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().enqueueGeneric(
+          entity: 'plot',
+          operation: 'validate',
+          payload: {
+            'path':
+                '/producers/${owner.remoteId}/plots/${plot.remoteId}/validate',
+            'body': <String, dynamic>{},
+            'clientId': plot.localId,
+          },
+        );
+      }
+      return;
+    }
+    try {
+      await Get.find<ApiClient>().post(
+          '/producers/${owner.remoteId}/plots/${plot.remoteId}/validate');
     } on ApiException catch (e) {
-      debugPrint('[ERROR][SessionService._sendOwnPlot] $e');
-      // Hors ligne : gardée sur le téléphone, renvoyée plus tard.
-      if (e.code == 'NETWORK') {
-        lastSyncError.value =
-            'Pas de réseau : la parcelle est gardée sur le téléphone.';
+      if (e.isNetwork || e.code == 'NETWORK') {
         if (Get.isRegistered<OutboxService>()) {
           await Get.find<OutboxService>().enqueueGeneric(
             entity: 'plot',
-            operation: 'create',
-            payload: {'path': '/me/plots', 'body': body},
+            operation: 'validate',
+            payload: {
+              'path':
+                  '/producers/${owner.remoteId}/plots/${plot.remoteId}/validate',
+              'body': <String, dynamic>{},
+              'clientId': plot.localId,
+            },
           );
         }
-        return null;
+        return;
       }
       rethrow;
     }
-  }
-
-  /// Ajoute la parcelle à la fiche, une fois enregistrée (ou sans envoi pour une fiche de démonstration).
-  void addPlot(Producer owner, Plot plot, double area) {
-    plots[owner.code] = [plot, ...plotsOf(owner)];
-    surveyedToday.value++;
-    if (plot.remoteId == null) {
-      pending.add(PendingItem(
-          Symbols.pentagon_rounded, 'Parcelle relevée · ${plot.code}'));
-    }
-  }
-
-  /// MO-25 : valide ou renvoie une géométrie (nouvelle version logique côté client).
-  /// Valide la géométrie sur le serveur (s'il connaît la parcelle), puis sur la fiche.
-  Future<void> validatePlot(Producer owner, Plot plot) async {
-    if (owner.remoteId != null && plot.remoteId != null) {
-      await Get.find<ApiClient>()
-          .post('/producers/${owner.remoteId}/plots/${plot.remoteId}/validate');
-    }
-    plots[owner.code] = [
-      for (final other in plotsOf(owner))
-        other.code == plot.code
-            ? other.copyWith(
-                status: 'Validée',
-                statusBg: AppColors.sage,
-                statusInk: AppColors.forest)
-            : other
-    ];
   }
 
   /// File d'attente locale : vente ou charge (M2/M3, saisie rapide).

@@ -5,13 +5,14 @@ import 'tables.dart';
 
 part 'app_database.g.dart';
 
-@DriftDatabase(tables: [LocalProducers, OutboxEntries, LocalCommerce])
+@DriftDatabase(
+    tables: [LocalProducers, OutboxEntries, LocalCommerce, LocalPlots])
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor])
       : super(executor ?? driftDatabase(name: 'mbay_diaay_tech'));
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -24,6 +25,9 @@ class AppDatabase extends _$AppDatabase {
           }
           if (from < 3) {
             await m.addColumn(localProducers, localProducers.tenantId);
+          }
+          if (from < 4) {
+            await m.createTable(localPlots);
           }
         },
       );
@@ -78,6 +82,8 @@ class AppDatabase extends _$AppDatabase {
         .write(LocalProducersCompanion(tenantId: Value(tenantId)));
     await (update(localCommerce)..where((t) => t.tenantId.equals('')))
         .write(LocalCommerceCompanion(tenantId: Value(tenantId)));
+    await (update(localPlots)..where((t) => t.tenantId.equals('')))
+        .write(LocalPlotsCompanion(tenantId: Value(tenantId)));
   }
 
   /// Fiche envoyée alors qu'une autre coopérative était affichée.
@@ -96,9 +102,58 @@ class AppDatabase extends _$AppDatabase {
     return query.get();
   }
 
+  Future<void> upsertPlot(LocalPlotsCompanion row) =>
+      into(localPlots).insertOnConflictUpdate(row);
+
+  Future<List<LocalPlot>> allPlots({String? tenantId}) {
+    final query = select(localPlots)
+      ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)]);
+    if (tenantId != null) query.where((t) => t.tenantId.equals(tenantId));
+    return query.get();
+  }
+
+  Future<List<LocalPlot>> plotsForOwner(String ownerClientId,
+      {String? tenantId}) {
+    final query = select(localPlots)
+      ..where((t) => t.ownerClientId.equals(ownerClientId))
+      ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)]);
+    if (tenantId != null) query.where((t) => t.tenantId.equals(tenantId));
+    return query.get();
+  }
+
+  Future<LocalPlot?> plotByClientId(String clientId) =>
+      (select(localPlots)..where((t) => t.clientId.equals(clientId)))
+          .getSingleOrNull();
+
+  Future<void> markPlotSent(String clientId, String remoteId) =>
+      (update(localPlots)..where((t) => t.clientId.equals(clientId))).write(
+        LocalPlotsCompanion(
+          remoteId: Value(remoteId),
+          syncStatus: const Value('synced'),
+          updatedAt: Value(DateTime.now()),
+        ),
+      );
+
+  Future<void> setPlotSyncStatus(String clientId, String status) =>
+      (update(localPlots)..where((t) => t.clientId.equals(clientId))).write(
+        LocalPlotsCompanion(
+          syncStatus: Value(status),
+          updatedAt: Value(DateTime.now()),
+        ),
+      );
+
+  Future<void> setPlotOwnerRemote(String ownerClientId, String ownerRemoteId) =>
+      (update(localPlots)
+            ..where((t) => t.ownerClientId.equals(ownerClientId)))
+          .write(LocalPlotsCompanion(
+            ownerRemoteId: Value(ownerRemoteId),
+            updatedAt: Value(DateTime.now()),
+          ));
+
   Future<void> clearAll() async {
     await delete(outboxEntries).go();
     await delete(localProducers).go();
     await delete(localCommerce).go();
+    await delete(localPlots).go();
   }
 }

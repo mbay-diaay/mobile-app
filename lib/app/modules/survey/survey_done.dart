@@ -111,16 +111,20 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
                       [point.latitude, point.longitude]
                   ]
                 : null);
-        final stored = id == null ? plot : plot.withRemoteId(id);
+        final stored = (id == null ? plot : plot.withRemoteId(id))
+            .copyWith(clientId: plot.clientId ?? plot.code);
         session.addPlot(owner, stored, stored.areaHa);
         _saved = stored;
-      }, title: 'Parcelle non enregistrée');
+      },
+          title: 'Parcelle non enregistrée',
+          acceptNetworkAsSuccess: true);
       if (!sent) return;
     }
     if (hasContour && !isProducer) {
       final validated = await runWithRetry(
           () => session.validatePlot(owner, _saved!),
-          title: 'Géométrie non validée');
+          title: 'Géométrie non validée',
+          acceptNetworkAsSuccess: true);
       if (!validated) return;
     }
     final title =

@@ -151,7 +151,12 @@ class PendingItem {
 class Plot {
   const Plot(this.code, this.area, this.crops, this.status, this.statusBg,
       this.statusInk,
-      {this.remoteId, this.areaHa = 0, this.lat, this.lng, this.label});
+      {this.remoteId,
+      this.clientId,
+      this.areaHa = 0,
+      this.lat,
+      this.lng,
+      this.label});
   final String code;
   final String area;
   final String crops;
@@ -161,6 +166,10 @@ class Plot {
 
   /// Identifiant côté API (null tant que la parcelle n'est pas envoyée).
   final String? remoteId;
+
+  /// Identifiant local Drift (défaut = [code]) pour survive kill + reconcile.
+  final String? clientId;
+  String get localId => clientId ?? code;
 
   /// Surface en hectares et point central (l'API ne garde pas le contour).
   final double areaHa;
@@ -173,7 +182,12 @@ class Plot {
 
   Plot withRemoteId(String id) =>
       Plot(code, area, crops, status, statusBg, statusInk,
-          remoteId: id, areaHa: areaHa, lat: lat, lng: lng, label: label);
+          remoteId: id,
+          clientId: clientId,
+          areaHa: areaHa,
+          lat: lat,
+          lng: lng,
+          label: label);
 
   Plot copyWith({
     String? area,
@@ -182,6 +196,7 @@ class Plot {
     Color? statusBg,
     Color? statusInk,
     String? remoteId,
+    String? clientId,
     double? areaHa,
     double? lat,
     double? lng,
@@ -195,6 +210,7 @@ class Plot {
         statusBg ?? this.statusBg,
         statusInk ?? this.statusInk,
         remoteId: remoteId ?? this.remoteId,
+        clientId: clientId ?? this.clientId,
         areaHa: areaHa ?? this.areaHa,
         lat: lat ?? this.lat,
         lng: lng ?? this.lng,
