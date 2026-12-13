@@ -105,7 +105,7 @@ class ProducersTab extends GetView<ProducersController> {
         DarkHeader(
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Producteurs', style: display(26, color: Colors.white)),
+            Text('producers.title'.tr, style: display(26, color: Colors.white)),
             const SizedBox(height: 12),
             Container(
               height: 50,
@@ -122,7 +122,7 @@ class ProducersTab extends GetView<ProducersController> {
                     decoration: InputDecoration(
                       border: InputBorder.none,
                       isCollapsed: true,
-                      hintText: 'Nom, village ou téléphone',
+                      hintText: 'producers.search'.tr,
                       hintStyle: jakarta(14, color: AppColors.muted),
                     ),
                   ),
@@ -131,7 +131,7 @@ class ProducersTab extends GetView<ProducersController> {
             ),
             const SizedBox(height: 12),
             Obx(() => controller.showArchived.value
-                ? Text('Fiches archivées · touchez une fiche pour la restaurer',
+                ? Text('producers.archived'.tr,
                     style: jakarta(11,
                         weight: FontWeight.w600, color: AppColors.white(.65)))
                 : Text.rich(TextSpan(
@@ -142,7 +142,9 @@ class ProducersTab extends GetView<ProducersController> {
                             style: jakarta(11,
                                 weight: FontWeight.w800,
                                 color: AppColors.lime)),
-                        TextSpan(text: ' producteurs · SCOOP ${s.scoop}'),
+                        TextSpan(
+                            text: 'producers.countTail'
+                                .trParams({'scoop': s.scoop})),
                       ]))),
             // Raccourcis sous le décompte : fiches à corriger, et accès aux fiches archivées
             // (seulement s'il y en a, ou si on les consulte).
@@ -156,12 +158,14 @@ class ProducersTab extends GetView<ProducersController> {
                 child: Wrap(spacing: 6, runSpacing: 6, children: [
                   if (fix > 0)
                     Chip2(
-                        label: '$fix à corriger',
+                        label: 'producers.fix'.trParams({'count': '$fix'}),
                         icon: Symbols.error_rounded,
                         onTap: () => Get.toNamed(Routes.sync)),
                   if (n > 0 || on)
                     Chip2(
-                      label: on ? 'Retour aux fiches' : 'Archivées · $n',
+                      label: on
+                          ? 'producers.backList'.tr
+                          : 'producers.archivedChip'.trParams({'count': '$n'}),
                       icon: on
                           ? Symbols.arrow_back_rounded
                           : Symbols.inventory_2_rounded,
@@ -201,16 +205,15 @@ class ProducersTab extends GetView<ProducersController> {
                           const SizedBox(height: 12),
                           Text(
                               controller.showArchived.value
-                                  ? 'Aucune fiche archivée'
+                                  ? 'producers.noneArchived'.tr
                                   : searching
-                                      ? 'Recherche sur le serveur…'
-                                      : 'Aucun producteur trouvé',
+                                      ? 'producers.searching'.tr
+                                      : 'producers.empty'.tr,
                               style: jakarta(15, weight: FontWeight.w800)),
                           Text(
                               controller.showArchived.value
-                                  ? 'Les fiches archivées apparaissent ici.'
-                                  : error ??
-                                      'Vérifiez l\'orthographe ou créez une fiche.',
+                                  ? 'producers.noneArchivedHint'.tr
+                                  : error ?? 'producers.emptyHint'.tr,
                               textAlign: TextAlign.center,
                               style: jakarta(12, color: AppColors.muted)),
                         ]),
@@ -231,7 +234,7 @@ class ProducersTab extends GetView<ProducersController> {
                     ? Padding(
                         padding: const EdgeInsets.all(12),
                         child: Center(
-                          child: Text('Recherche sur le serveur…',
+                          child: Text('producers.searching'.tr,
                               style: jakarta(12, color: AppColors.muted)),
                         ),
                       )
@@ -339,10 +342,10 @@ class ProducerRow extends StatelessWidget {
                   ]),
             ),
             if (p.archived)
-              const InfoTag(Symbols.inventory_2_rounded, 'Archivée',
+              InfoTag(Symbols.inventory_2_rounded, 'producers.chipArchived'.tr,
                   bg: AppColors.sand, fg: AppColors.muted)
             else if (p.isNew)
-              const InfoTag(Symbols.fiber_new_rounded, 'Nouveau',
+              InfoTag(Symbols.fiber_new_rounded, 'producers.chipNew'.tr,
                   bg: AppColors.lime, fg: AppColors.forest),
             if (trailing != null)
               Padding(padding: const EdgeInsets.only(left: 6), child: trailing),

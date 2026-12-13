@@ -259,11 +259,11 @@ class _PreferencesSection extends StatelessWidget {
   final Map<String, dynamic>? prefs;
   final ValueChanged<String> onLocaleChanged;
 
-  static const _localeLabels = {
-    'fr': 'Français',
-    'en': 'English',
-    'wo': 'Wolof',
-  };
+  Map<String, String> get _localeLabels => {
+        'fr': 'locale.fr'.tr,
+        'en': 'English',
+        'wo': 'locale.wo'.tr,
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -297,7 +297,7 @@ class _PreferencesSection extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Langue',
+          Text('profile.language'.tr,
               style:
                   jakarta(12, color: AppColors.muted, weight: FontWeight.w600)),
           const SizedBox(height: 6),

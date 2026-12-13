@@ -313,8 +313,11 @@ class SyncView extends GetView<SyncController> {
                     _SectionTitle(
                         count: pending.length,
                         label: pending.length > pendPage.pageSize
-                            ? "En attente d'envoi · ${visiblePending.length}/${pending.length}"
-                            : "En attente d'envoi",
+                            ? 'sync.pendingCount'.trParams({
+                                'shown': '${visiblePending.length}',
+                                'total': '${pending.length}',
+                              })
+                            : 'sync.pendingShort'.tr,
                         bg: AppColors.amberSoft,
                         fg: AppColors.amberInk),
                     const SizedBox(height: 8),

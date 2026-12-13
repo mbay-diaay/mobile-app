@@ -101,7 +101,7 @@ class _TaskSheet extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(tasks.first.producer!.name, style: display(20)),
-                        Text('Que voulez-vous compléter ?',
+                        Text('todo.pick'.tr,
                             style: jakarta(13, color: AppColors.muted)),
                       ]),
                 ),
@@ -188,17 +188,17 @@ class TodoTab extends GetView<TodoController> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Expanded(
-                child: Text('À compléter',
+                child: Text('todo.title'.tr,
                     style: display(26, color: Colors.white))),
             Obx(() => s.toFix.isEmpty
                 ? const SizedBox.shrink()
                 : Chip2(
-                    label: '${s.toFix.length} à corriger',
+                    label: 'producers.fix'.trParams({'count': '${s.toFix.length}'}),
                     icon: Symbols.error_rounded,
                     onTap: () => Get.toNamed(Routes.sync))),
           ]),
           const SizedBox(height: 8),
-          Text('Touchez un producteur pour choisir quoi compléter.',
+          Text('todo.lead'.tr,
               style: jakarta(12, color: AppColors.white(.7))),
           const SizedBox(height: 12),
           Obx(() {
@@ -230,9 +230,9 @@ class TodoTab extends GetView<TodoController> {
                   const IconTile(Symbols.task_alt_rounded,
                       size: 56, radius: 18, bg: AppColors.sage, iconSize: 28),
                   const SizedBox(height: 12),
-                  Text('Rien à compléter',
+                  Text('todo.empty'.tr,
                       style: jakarta(15, weight: FontWeight.w800)),
-                  Text('Les fiches incomplètes apparaîtront ici.',
+                  Text('todo.emptyHint'.tr,
                       textAlign: TextAlign.center,
                       style: jakarta(12, color: AppColors.muted)),
                 ]),

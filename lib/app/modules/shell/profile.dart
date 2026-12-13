@@ -295,14 +295,14 @@ class _ProfileTabState extends State<ProfileTab> {
                 if (!isProducer)
                   row(_Setting(
                     icon: Symbols.pin_rounded,
-                    title: 'Changer mon code PIN',
+                    title: 'profile.pin'.tr,
                     sub: '4 chiffres',
                     onTap: () =>
                         Get.toNamed(Routes.pinCreate, arguments: 'change'),
                   )),
                 row(_Setting(
                   icon: Symbols.translate_rounded,
-                  title: 'Langue',
+                  title: 'profile.language'.tr,
                   subWidget: Obx(() => Text(
                         locale.label,
                         style: jakarta(13, color: AppColors.muted),
@@ -553,17 +553,17 @@ class _LanguageSheetState extends State<_LanguageSheet> {
               ),
             ),
             const SizedBox(height: 18),
-            Text('Choisir la langue', style: display(24, color: AppColors.ink)),
+            Text('locale.pickTitle'.tr, style: display(24, color: AppColors.ink)),
             const SizedBox(height: 4),
-            Text('Tànnal sa làkk',
+            Text('locale.pickSub'.tr,
                 style: jakarta(14,
                     weight: FontWeight.w600, color: AppColors.muted)),
             const SizedBox(height: 18),
             FadeSlideIn(
               child: _LanguageCard(
                 flag: const _FranceFlag(width: 52),
-                title: 'Français',
-                sub: 'Langue complète',
+                title: 'locale.fr'.tr,
+                sub: 'locale.frSub'.tr,
                 selected: _code == 'fr',
                 onTap: () => _choose('fr'),
               ),
@@ -573,8 +573,8 @@ class _LanguageSheetState extends State<_LanguageSheet> {
               delay: Motion.stagger(1),
               child: _LanguageCard(
                 flag: const SenegalFlag(width: 52),
-                title: 'Wolof',
-                sub: 'Traduction en cours',
+                title: 'locale.wo'.tr,
+                sub: 'locale.woSub'.tr,
                 selected: _code == 'wo',
                 onTap: () => _choose('wo'),
               ),

@@ -24,6 +24,8 @@ class LocaleService extends GetxService {
     if (next != 'fr' && next != 'wo') return;
     code.value = next;
     await Get.updateLocale(locale);
+    // Force le rebuild des écrans déjà montés (shell, listes…).
+    Get.forceAppUpdate();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kLocale, next);
   }

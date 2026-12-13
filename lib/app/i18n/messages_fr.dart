@@ -241,6 +241,27 @@ const Map<String, String> messagesFr = {
   'offline.toastOn': 'Réseau rétabli',
   'sync.pending': 'En attente d\'envoi',
 
-  // Cultures
+  // Accueil (stats / pending) + langue + todo / carte / sync
+  'home.searchSub': 'un producteur',
+  'home.statFilled': 'dossier rempli',
+  'home.statSurveyed': 'parcelle relevée',
+  'home.statCropped': 'culture déclarée',
+  'home.pendingCount': '@count éléments en attente d\'envoi',
+  'home.today': 'Aujourd\'hui',
+  'home.todosCount': '@count fiches',
+  'locale.pickTitle': 'Choisir la langue',
+  'locale.pickSub': 'Tànnal sa làkk',
+  'locale.frSub': 'Langue complète',
+  'locale.woSub': 'Traduction disponible',
+  'producers.searching': 'Recherche sur le serveur…',
+  'producers.countTail': ' producteurs · SCOOP @scoop',
+  'todo.title': 'À compléter',
+  'todo.lead': 'Touchez un producteur pour choisir quoi compléter.',
+  'todo.empty': 'Rien à compléter',
+  'todo.emptyHint': 'Les fiches incomplètes apparaîtront ici.',
+  'todo.pick': 'Que voulez-vous compléter ?',
+  'map.title': 'Carte des producteurs',
+  'sync.pendingCount': 'En attente d\'envoi · @shown/@total',
+  'sync.pendingShort': 'En attente d\'envoi',
   'crops.save': 'Glissez pour enregistrer',
 };

@@ -93,7 +93,7 @@ class _HomeOffline extends StatelessWidget {
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Bonjour',
+                    Text('home.hello'.tr,
                         style: jakarta(11, color: AppColors.white(.6))),
                     Text(s.technician,
                         style: jakarta(16,
@@ -103,7 +103,7 @@ class _HomeOffline extends StatelessWidget {
                   ]),
             ),
             Chip2(
-              label: 'Hors ligne',
+              label: 'home.offline'.tr,
               bg: AppColors.white(.1),
               fg: Colors.white,
               dot: const PulseDot(color: AppColors.orange, size: 7),
@@ -145,12 +145,12 @@ class _HomeOffline extends StatelessWidget {
                           child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('éléments à corriger',
+                                Text('home.fix'.tr,
                                     style: jakarta(16,
                                         weight: FontWeight.w800,
                                         color: AppColors.maroon)),
                                 const SizedBox(height: 2),
-                                Text('Touchez pour voir et corriger.',
+                                Text('home.fixHint'.tr,
                                     style:
                                         jakarta(12.5, color: AppColors.maroon)),
                               ]),
@@ -175,9 +175,9 @@ class _HomeOffline extends StatelessWidget {
                 child: FadeSlideIn(
                   delay: Motion.stagger(0, base: 200),
                   offset: const Offset(-30, 30),
-                  child: const _BigTile(
+                  child: _BigTile(
                     icon: Symbols.person_add_rounded,
-                    title: 'Nouveau producteur',
+                    title: 'home.newProducer'.tr,
                     height: 172,
                     variant: _TileVariant.lime,
                     route: Routes.newProducer,
@@ -189,9 +189,9 @@ class _HomeOffline extends StatelessWidget {
                 child: FadeSlideIn(
                   delay: Motion.stagger(1, base: 200),
                   offset: const Offset(30, 30),
-                  child: const _BigTile(
+                  child: _BigTile(
                     icon: Symbols.location_on_rounded,
-                    title: 'Relever une parcelle',
+                    title: 'home.survey'.tr,
                     height: 172,
                     variant: _TileVariant.forest,
                     route: Routes.survey,
@@ -208,8 +208,8 @@ class _HomeOffline extends StatelessWidget {
                     icon: Symbols.checklist_rounded,
                     bg: AppColors.amberIconBg,
                     fg: AppColors.amberIcon,
-                    title: 'À faire',
-                    sub: '${s.todoCount.value} fiches',
+                    title: 'home.todo'.tr,
+                    sub: 'home.todosCount'.trParams({'count': '${s.todoCount.value}'}),
                     onTap: () => _goTab(3),
                   ),
                 ),
@@ -222,8 +222,8 @@ class _HomeOffline extends StatelessWidget {
                     icon: Symbols.search_rounded,
                     bg: AppColors.sage,
                     fg: AppColors.forest,
-                    title: 'Chercher',
-                    sub: 'un producteur',
+                    title: 'home.search'.tr,
+                    sub: 'home.searchSub'.tr,
                     onTap: () => _goTab(1),
                   ),
                 ),
@@ -234,12 +234,12 @@ class _HomeOffline extends StatelessWidget {
               delay: Motion.stagger(4, base: 200),
               child: Row(children: [
                 Expanded(
-                    child: Text('Vus récemment',
+                    child: Text('home.recent'.tr,
                         style: jakarta(16,
                             weight: FontWeight.w800, tracking: -.01))),
                 GestureDetector(
                   onTap: () => _goTab(1),
-                  child: Text('Tout voir',
+                  child: Text('home.seeAll'.tr,
                       style: jakarta(12,
                           weight: FontWeight.w700, color: AppColors.forest)),
                 ),
@@ -289,7 +289,7 @@ class _HomeOnline extends StatelessWidget {
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Bonjour ${s.technician}',
+                    Text('${'home.hello'.tr} ${s.technician}',
                         style: jakarta(16,
                             weight: FontWeight.w800,
                             color: Colors.white,
@@ -311,17 +311,17 @@ class _HomeOnline extends StatelessWidget {
                     children: [
                       _Stat(
                           value: s.createdToday.value,
-                          label: 'dossier rempli',
+                          label: 'home.statFilled'.tr,
                           i: 0),
                       const SizedBox(width: 6),
                       _Stat(
                           value: s.surveyedToday.value,
-                          label: 'parcelle relevée',
+                          label: 'home.statSurveyed'.tr,
                           i: 1),
                       const SizedBox(width: 6),
                       _Stat(
                           value: s.cropsToday.value,
-                          label: 'culture déclarée',
+                          label: 'home.statCropped'.tr,
                           i: 2),
                     ]),
               )),
@@ -346,25 +346,25 @@ class _HomeOnline extends StatelessWidget {
                 mainAxisExtent: 160,
               ),
               children: [
-                for (final (i, t) in const [
+                for (final (i, t) in [
                   _BigTile(
                       icon: Symbols.groups_rounded,
-                      title: 'Liste des producteurs',
+                      title: 'home.producersList'.tr,
                       variant: _TileVariant.lime,
                       tab: 1),
                   _BigTile(
                       icon: Symbols.location_on_rounded,
-                      title: 'Relever une parcelle',
+                      title: 'home.survey'.tr,
                       variant: _TileVariant.forest,
                       route: Routes.survey),
                   _BigTile(
                       icon: Symbols.person_add_rounded,
-                      title: 'Nouveau producteur',
+                      title: 'home.newProducer'.tr,
                       variant: _TileVariant.white,
                       route: Routes.newProducer),
                   _BigTile(
                       icon: Symbols.checklist_rounded,
-                      title: 'Liste des tâches à effectuer',
+                      title: 'home.todoList'.tr,
                       variant: _TileVariant.amber,
                       tab: 3,
                       badge: true),
@@ -403,12 +403,12 @@ class _HomeOnline extends StatelessWidget {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                      "${s.pending.length} éléments en attente d'envoi",
+                                      'home.pendingCount'.trParams({'count': '${s.pending.length}'}),
                                       style: jakarta(15,
                                           weight: FontWeight.w800,
                                           color: AppColors.amberInk)),
                                   const SizedBox(height: 2),
-                                  Text('Envoi automatique en cours de route.',
+                                  Text('home.autoSend'.tr,
                                       style: jakarta(12.5,
                                           color: AppColors.amberInk)),
                                 ]),
@@ -443,8 +443,8 @@ class _History extends StatelessWidget {
     final now = DateTime.now();
     final day = DateTime(d.year, d.month, d.day);
     final diff = DateTime(now.year, now.month, now.day).difference(day).inDays;
-    if (diff == 0) return "Aujourd'hui";
-    if (diff == 1) return 'Hier';
+    if (diff == 0) return 'home.today'.tr;
+    if (diff == 1) return 'home.yesterday'.tr;
     final s = _frenchDate(d);
     return '${s[0].toUpperCase()}${s.substring(1)}';
   }
@@ -469,7 +469,7 @@ class _History extends StatelessWidget {
         FadeSlideIn(
           delay: const Duration(milliseconds: 600),
           child: Row(children: [
-            Text('Producteurs enregistrés',
+            Text('home.registered'.tr,
                 style: jakarta(16, weight: FontWeight.w800, tracking: -.01)),
             const SizedBox(width: 8),
             Chip2(
@@ -482,7 +482,7 @@ class _History extends StatelessWidget {
             const Spacer(),
             GestureDetector(
               onTap: () => _goTab(1),
-              child: Text('Tout voir',
+              child: Text('home.seeAll'.tr,
                   style: jakarta(13,
                       weight: FontWeight.w700, color: AppColors.forest)),
             ),
@@ -662,9 +662,11 @@ class _BigTile extends StatelessWidget {
                     color: fg,
                     tracking: -.02,
                     height: 1.1)),
-            const SizedBox(height: 3),
-            Text('Wolof · à traduire',
-                style: jakarta(11, style: FontStyle.italic, color: sub)),
+            if ('locale.hint'.tr.isNotEmpty) ...[
+              const SizedBox(height: 3),
+              Text('locale.hint'.tr,
+                  style: jakarta(11, style: FontStyle.italic, color: sub)),
+            ],
           ]),
           if (badge)
             Positioned(

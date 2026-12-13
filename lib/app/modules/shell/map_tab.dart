@@ -222,7 +222,7 @@ class MapTab extends GetView<MapController> {
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text('Carte des producteurs',
+                                  Text('map.title'.tr,
                                       style: jakarta(11,
                                           weight: FontWeight.w700,
                                           color: AppColors.lime)),
