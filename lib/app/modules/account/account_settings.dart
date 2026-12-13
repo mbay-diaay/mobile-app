@@ -6,7 +6,6 @@ import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../services/account_service.dart';
 import '../../services/api_client.dart';
-import '../../services/api_config.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
 
@@ -351,8 +350,6 @@ class _BrandingSection extends StatelessWidget {
       );
     }
 
-    final logoUrl = _asUrl(map['logoUrl']);
-    final logoInverseUrl = _asUrl(map['logoInverseUrl']);
     final custom = map['custom'];
     final customMap = custom is Map ? Map<String, dynamic>.from(custom) : null;
     final updatedAt = map['updatedAt'];
@@ -363,60 +360,19 @@ class _BrandingSection extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (logoUrl != null) ...[
-            Text('Logo',
-                style: jakarta(12,
-                    color: AppColors.muted, weight: FontWeight.w600)),
-            const SizedBox(height: 8),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Container(
-                color: AppColors.sage,
-                padding: const EdgeInsets.all(12),
-                child: Image.network(
-                  logoUrl,
-                  height: 56,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => Row(
-                    children: [
-                      const Icon(Symbols.broken_image_rounded,
-                          color: AppColors.muted, size: 22),
-                      const SizedBox(width: 8),
-                      Text('Logo indisponible',
-                          style: jakarta(13, color: AppColors.muted)),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-          ] else
-            const Padding(
-              padding: EdgeInsets.only(bottom: 8),
-              child: _EmptyHint('Aucun logo'),
-            ),
-          if (logoInverseUrl != null) ...[
-            Text('Logo inversé',
-                style: jakarta(12,
-                    color: AppColors.muted, weight: FontWeight.w600)),
-            const SizedBox(height: 8),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Container(
-                color: AppColors.forest,
-                padding: const EdgeInsets.all(12),
-                child: Image.network(
-                  logoInverseUrl,
-                  height: 48,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => Text(
-                      'Logo inversé indisponible',
-                      style: jakarta(13, color: AppColors.white(.7))),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-          ],
+          // Placeholder : logo non transmis (pas d’Image.network branding).
+          Text('Logo',
+              style:
+                  jakarta(12, color: AppColors.muted, weight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          const _LogoPlaceholder(height: 56, dark: false),
+          const SizedBox(height: 12),
+          Text('Logo inversé',
+              style:
+                  jakarta(12, color: AppColors.muted, weight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          const _LogoPlaceholder(height: 48, dark: true),
+          const SizedBox(height: 12),
           if (customMap != null) ...[
             _InfoRow(
               label: 'Couleur perso.',
@@ -482,13 +438,50 @@ class _PublicSettingsSection extends StatelessWidget {
   }
 }
 
-String? _asUrl(dynamic v) {
-  if (v == null) return null;
-  final s = '$v'.trim();
-  if (s.isEmpty || s == 'null') return null;
-  if (s.startsWith('/')) return ApiConfig.absolute(s);
-  if (!s.startsWith('http://') && !s.startsWith('https://')) return null;
-  return s;
+/// Placeholder logo (hauteur stable) — en attendant transmission du logo.
+class _LogoPlaceholder extends StatelessWidget {
+  const _LogoPlaceholder({required this.height, required this.dark});
+
+  final double height;
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        width: double.infinity,
+        height: height + 24,
+        alignment: Alignment.center,
+        color: dark ? AppColors.forest : AppColors.sage,
+        padding: const EdgeInsets.all(12),
+        child: Container(
+          height: height,
+          width: height * 1.6,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: dark
+                ? AppColors.white(.12)
+                : AppColors.forest.withValues(alpha: .08),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: dark
+                  ? AppColors.white(.35)
+                  : AppColors.forest.withValues(alpha: .25),
+            ),
+          ),
+          child: Text(
+            'Logo',
+            style: jakarta(
+              13,
+              weight: FontWeight.w700,
+              color: dark ? AppColors.white(.85) : AppColors.forest,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 String _humanKey(String key) {

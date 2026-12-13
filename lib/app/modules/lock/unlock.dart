@@ -115,10 +115,11 @@ class UnlockView extends GetView<UnlockController> {
                                       key: ValueKey('o'),
                                       size: 34,
                                       color: AppColors.forest)
-                                  : Text('MD',
+                                  // Placeholder logo — en attendant transmission.
+                                  : Text('Logo',
                                       key: const ValueKey('m'),
-                                      style: jakarta(26,
-                                          weight: FontWeight.w800,
+                                      style: jakarta(16,
+                                          weight: FontWeight.w700,
                                           color: AppColors.forest,
                                           tracking: -.02)),
                             ),

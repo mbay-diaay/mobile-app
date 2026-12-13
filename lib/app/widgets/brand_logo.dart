@@ -1,14 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 
 import '../core/app_colors.dart';
 import '../core/app_text.dart';
 
-/// Logo officiel Mbay Diaay (charte V2 web) — symbole SVG + logotype optionnel.
+/// Placeholder logo (en attendant transmission du logo officiel).
 ///
-/// Variantes alignées sur le front Angular (`ui-brand-logo`) :
-/// - [BrandLogoVariant.color] : fonds crème / blanc
-/// - [BrandLogoVariant.inverse] : fond forêt uniquement
+/// Conserve les mêmes tailles / variantes que l’ancien `BrandLogo` (splash,
+/// choix de rôle) pour ne pas casser le layout.
 enum BrandLogoVariant { color, inverse }
 
 class BrandLogo extends StatelessWidget {
@@ -21,7 +19,7 @@ class BrandLogo extends StatelessWidget {
     this.asTile = false,
   });
 
-  /// Pastille citron avec le symbole couleur (splash / tuiles).
+  /// Pastille citron avec un placeholder (splash / tuiles).
   const BrandLogo.tile({
     super.key,
     this.size = 56,
@@ -35,12 +33,6 @@ class BrandLogo extends StatelessWidget {
   final bool wordmark;
   final bool signature;
   final bool asTile;
-
-  static const _colorAsset = 'assets/brand/mbay-diaay_symbole_couleur.svg';
-  static const _inverseAsset = 'assets/brand/mbay-diaay_symbole_inverse.svg';
-
-  String get _asset =>
-      variant == BrandLogoVariant.inverse ? _inverseAsset : _colorAsset;
 
   Color get _first => variant == BrandLogoVariant.inverse
       ? Colors.white
@@ -58,7 +50,7 @@ class BrandLogo extends StatelessWidget {
       return Container(
         width: size,
         height: size,
-        padding: EdgeInsets.all(size * 0.14),
+        alignment: Alignment.center,
         decoration: BoxDecoration(
           color: AppColors.lime,
           borderRadius: BorderRadius.circular(size * 0.28),
@@ -70,19 +62,26 @@ class BrandLogo extends StatelessWidget {
             ),
           ],
         ),
-        child: SvgPicture.asset(
-          _colorAsset,
-          fit: BoxFit.contain,
-          semanticsLabel: 'Mbay Diaay',
+        child: _PlaceholderMark(
+          size: size * 0.72,
+          fill: AppColors.forest.withValues(alpha: .12),
+          border: AppColors.forest.withValues(alpha: .35),
+          labelColor: AppColors.forest,
         ),
       );
     }
 
-    final symbol = SvgPicture.asset(
-      _asset,
-      height: size,
-      fit: BoxFit.contain,
-      semanticsLabel: wordmark ? null : 'Mbay Diaay',
+    final symbol = _PlaceholderMark(
+      size: size,
+      fill: variant == BrandLogoVariant.inverse
+          ? AppColors.white(.12)
+          : AppColors.sage,
+      border: variant == BrandLogoVariant.inverse
+          ? AppColors.white(.35)
+          : AppColors.forest.withValues(alpha: .25),
+      labelColor: variant == BrandLogoVariant.inverse
+          ? AppColors.white(.85)
+          : AppColors.forest,
     );
 
     if (!wordmark) return symbol;
@@ -133,6 +132,48 @@ class BrandLogo extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+/// Rectangle placeholder clairement labellisé (pas un faux logo).
+class _PlaceholderMark extends StatelessWidget {
+  const _PlaceholderMark({
+    required this.size,
+    required this.fill,
+    required this.border,
+    required this.labelColor,
+  });
+
+  final double size;
+  final Color fill;
+  final Color border;
+  final Color labelColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: 'Logo placeholder — en attente de transmission',
+      child: Container(
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: fill,
+          borderRadius: BorderRadius.circular(size * 0.18),
+          border: Border.all(color: border, width: 1.5),
+        ),
+        child: Text(
+          'Logo',
+          style: TextStyle(
+            fontFamily: 'PlusJakartaSans',
+            fontWeight: FontWeight.w700,
+            fontSize: (size * 0.22).clamp(9, 16),
+            letterSpacing: 0.02 * size * 0.22,
+            color: labelColor,
+          ),
+        ),
+      ),
     );
   }
 }

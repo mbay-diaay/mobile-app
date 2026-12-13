@@ -572,9 +572,10 @@ class _Avatar extends StatelessWidget {
           decoration: BoxDecoration(
               color: AppColors.lime, borderRadius: BorderRadius.circular(13)),
           alignment: Alignment.center,
-          child: Text('MD',
-              style: jakarta(13,
-                  weight: FontWeight.w800, color: AppColors.forest)),
+          // Placeholder (ex-monogramme logo) — en attendant transmission.
+          child: Text('Logo',
+              style: jakarta(10,
+                  weight: FontWeight.w700, color: AppColors.forest)),
         ),
       );
 }
