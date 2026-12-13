@@ -82,13 +82,16 @@ const Map<String, String> messagesFr = {
   'auth.prod.hintLogin':
       'Téléphone et code à 5 chiffres choisis à l’inscription.',
 
-  // Shell technicien
+  // Shell technicien + nav producteur
   'shell.home': 'Accueil',
   'shell.producers': 'Producteurs',
   'shell.map': 'Carte',
   'shell.production': 'Production',
   'shell.todo': 'À compléter',
   'shell.profile': 'Profil',
+  'shell.finance': 'Finance',
+  'shell.plots': 'Parcelles',
+  'shell.campaigns': 'Campagnes',
   // shell.map conservé pour compat ; l’onglet 2 = Production
 
   // Producteurs (liste)
@@ -140,6 +143,14 @@ const Map<String, String> messagesFr = {
       'Ici : vos parcelles, la campagne en cours, et ce que votre SCOOP attend de vous.',
   'prod.home.correction': 'Demander une correction',
   'prod.home.correctionSub': 'Signaler une erreur sur votre fiche',
+  'prod.home.salesPaid': 'F encaissés',
+  'prod.home.charges': 'F de charges',
+  'prod.home.salePending': 'vente à valider',
+  'prod.home.salesPending': 'ventes à valider',
+  'prod.home.tileSale': 'Déclarer une vente',
+  'prod.home.tileExpense': 'Noter une charge',
+  'prod.home.tileSurvey': 'Relever une parcelle',
+  'prod.home.tileMoney': 'Mes ventes et crédits',
   'prod.home.tilePlots': 'Mes parcelles',
   'prod.home.tileFix': 'Correction',
   'prod.home.tileFixSub': 'Signaler',
@@ -221,10 +232,41 @@ const Map<String, String> messagesFr = {
   'pin.changed': 'Code PIN modifié.',
   'pin.mismatch': 'Les deux codes ne correspondent pas.',
 
-  // Profil
+  // Profil (technicien + producteur — même écran ProfileTab)
   'profile.language': 'Langue',
   'profile.languageSub': '@current',
   'profile.pin': 'Changer mon code PIN',
+  'profile.pinSub': '4 chiffres',
+  'profile.edit': 'Modifier mes informations',
+  'profile.editSub': 'Nom, téléphone, sexe, âge',
+  'profile.fiche': 'Ma fiche producteur',
+  'profile.ficheSub': 'Voir ma fiche, demander une correction',
+  'profile.helpContact': 'Aide et contact',
+  'profile.helpContactSub':
+      'Une question ? Écrivez ou appelez le CRADESC',
+  'profile.legal': 'Légal',
+  'profile.legalSub':
+      'Confidentialité, conditions, supprimer mon compte',
+  'profile.refresh': 'Actualiser mes données',
+  'profile.refreshSubProducer': 'Recharger mon profil depuis le serveur',
+  'profile.refreshSubTech': '@count fiches sur ce téléphone',
+  'profile.refreshBusy': 'Mise à jour en cours…',
+  'profile.refreshDone': 'Données à jour',
+  'profile.coop': 'Coopérative',
+  'profile.coopPick': 'Changer de coopérative',
+  'profile.perimeter': 'Mon périmètre',
+  'profile.perimeterSub': 'Coopératives et GIE',
+  'profile.lock': 'Verrouiller',
+  'profile.lockSub': 'Retour au code PIN',
+  'profile.sync': 'Synchronisation',
+  'profile.syncAllSent': '@net · tout est envoyé',
+  'profile.syncPending': '@net · @n en attente d\'envoi',
+  'profile.online': 'En ligne',
+  'profile.offline': 'Hors ligne',
+  'profile.helpTitle': 'Besoin d\'aide ?',
+  'profile.helpLead': 'Le CRADESC vous répond, du lundi au vendredi.',
+  'profile.helpCall': 'Appeler',
+  'profile.helpMail': 'Écrire un e-mail',
   'profile.network': 'Réseau (simulation)',
   'profile.networkOn': 'Connecté · touchez pour couper',
   'profile.networkOff': 'Coupé · touchez pour rétablir',

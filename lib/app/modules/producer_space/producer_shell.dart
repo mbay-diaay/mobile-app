@@ -119,108 +119,119 @@ class _ProducerNavBar extends StatelessWidget {
   final ValueChanged<int> onTap;
   final int pending;
 
-  static const _items = [
-    (Symbols.home_rounded, 'Accueil'),
-    (Symbols.payments_rounded, 'Finance'),
-    (Symbols.pentagon_rounded, 'Parcelles'),
-    (Symbols.event_available_rounded, 'Campagnes'),
-    (Symbols.person_rounded, 'Profil'),
+  static const _icons = [
+    Symbols.home_rounded,
+    Symbols.payments_rounded,
+    Symbols.pentagon_rounded,
+    Symbols.event_available_rounded,
+    Symbols.person_rounded,
+  ];
+
+  static const _labelKeys = [
+    'shell.home',
+    'shell.finance',
+    'shell.plots',
+    'shell.campaigns',
+    'shell.profile',
   ];
 
   @override
-  Widget build(BuildContext context) => FadeSlideIn(
-        offset: const Offset(0, 90),
-        delay: Motion.stagger(2, base: 180, step: 40),
-        duration: Motion.slow,
-        child: Container(
-          height: 74,
-          padding: const EdgeInsets.all(6),
-          decoration: BoxDecoration(
-            color: AppColors.ink,
-            borderRadius: BorderRadius.circular(28),
-            boxShadow: [
-              BoxShadow(
-                  color: AppColors.ink.withValues(alpha: .35),
-                  blurRadius: 24,
-                  offset: const Offset(0, 10)),
-            ],
-          ),
-          child: LayoutBuilder(builder: (_, c) {
-            final w = c.maxWidth / _items.length;
-            return Stack(children: [
-              AnimatedPositioned(
-                duration: Motion.medium,
-                curve: Curves.easeOutBack,
-                left: w * index,
-                width: w,
-                top: 0,
-                bottom: 0,
-                child: Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                  decoration: BoxDecoration(
-                    color: AppColors.lime,
-                    borderRadius: BorderRadius.circular(22),
-                  ),
+  Widget build(BuildContext context) {
+    final labels = [for (final k in _labelKeys) k.tr];
+    return FadeSlideIn(
+      offset: const Offset(0, 90),
+      delay: Motion.stagger(2, base: 180, step: 40),
+      duration: Motion.slow,
+      child: Container(
+        height: 74,
+        padding: const EdgeInsets.all(6),
+        decoration: BoxDecoration(
+          color: AppColors.ink,
+          borderRadius: BorderRadius.circular(28),
+          boxShadow: [
+            BoxShadow(
+                color: AppColors.ink.withValues(alpha: .35),
+                blurRadius: 24,
+                offset: const Offset(0, 10)),
+          ],
+        ),
+        child: LayoutBuilder(builder: (_, c) {
+          final w = c.maxWidth / _icons.length;
+          return Stack(children: [
+            AnimatedPositioned(
+              duration: Motion.medium,
+              curve: Curves.easeOutBack,
+              left: w * index,
+              width: w,
+              top: 0,
+              bottom: 0,
+              child: Container(
+                margin: const EdgeInsets.symmetric(horizontal: 3),
+                decoration: BoxDecoration(
+                  color: AppColors.lime,
+                  borderRadius: BorderRadius.circular(22),
                 ),
               ),
-              Row(children: [
-                for (var i = 0; i < _items.length; i++)
-                  Expanded(
-                    child: Semantics(
-                      button: true,
-                      selected: i == index,
-                      label: _items[i].$2,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => onTap(i),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Stack(clipBehavior: Clip.none, children: [
-                              Sym(_items[i].$1,
-                                  size: 24,
-                                  fill: i == index,
+            ),
+            Row(children: [
+              for (var i = 0; i < _icons.length; i++)
+                Expanded(
+                  child: Semantics(
+                    button: true,
+                    selected: i == index,
+                    label: labels[i],
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => onTap(i),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Stack(clipBehavior: Clip.none, children: [
+                            Sym(_icons[i],
+                                size: 24,
+                                fill: i == index,
+                                color: i == index
+                                    ? AppColors.forest
+                                    : AppColors.white(.7)),
+                            if (i == 1 && pending > 0)
+                              Positioned(
+                                right: -9,
+                                top: -5,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 5, vertical: 1),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.orange,
+                                    borderRadius: BorderRadius.circular(99),
+                                    border: Border.all(
+                                        color: AppColors.ink, width: 2),
+                                  ),
+                                  child: Text('$pending',
+                                      style: jakarta(10,
+                                          weight: FontWeight.w800,
+                                          color: AppColors.ink)),
+                                ),
+                              ),
+                          ]),
+                          const SizedBox(height: 3),
+                          Text(labels[i],
+                              maxLines: 1,
+                              overflow: TextOverflow.fade,
+                              softWrap: false,
+                              style: jakarta(10.5,
+                                  weight: FontWeight.w800,
                                   color: i == index
                                       ? AppColors.forest
-                                      : AppColors.white(.7)),
-                              if (i == 1 && pending > 0)
-                                Positioned(
-                                  right: -9,
-                                  top: -5,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 5, vertical: 1),
-                                    decoration: BoxDecoration(
-                                      color: AppColors.orange,
-                                      borderRadius: BorderRadius.circular(99),
-                                      border: Border.all(
-                                          color: AppColors.ink, width: 2),
-                                    ),
-                                    child: Text('$pending',
-                                        style: jakarta(10,
-                                            weight: FontWeight.w800,
-                                            color: AppColors.ink)),
-                                  ),
-                                ),
-                            ]),
-                            const SizedBox(height: 3),
-                            Text(_items[i].$2,
-                                maxLines: 1,
-                                overflow: TextOverflow.fade,
-                                softWrap: false,
-                                style: jakarta(10.5,
-                                    weight: FontWeight.w800,
-                                    color: i == index
-                                        ? AppColors.forest
-                                        : AppColors.white(.7))),
-                          ],
-                        ),
+                                      : AppColors.white(.7))),
+                        ],
                       ),
                     ),
                   ),
-              ]),
-            ]);
-          }),
-        ),
-      );
+                ),
+            ]),
+          ]);
+        }),
+      ),
+    );
+  }
 }

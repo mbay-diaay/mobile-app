@@ -78,7 +78,8 @@ class _ProfileTabState extends State<ProfileTab> {
         if (s.appRole.value != AppRole.producer) await s.refreshProducers(),
       ].whereType<ApiException>().toList();
       if (errors.isEmpty) {
-        showToast('Données à jour', icon: Symbols.check_circle_rounded);
+        showToast('profile.refreshDone'.tr,
+            icon: Symbols.check_circle_rounded);
       } else {
         showToast(errors.first.userMessage, icon: Symbols.cloud_off_rounded);
       }
@@ -90,8 +91,9 @@ class _ProfileTabState extends State<ProfileTab> {
   /// Aide : e-mail (avec version et rôle préremplis) ou appel au CRADESC.
   Future<void> _openHelp() async {
     final s = Get.find<SessionService>();
-    final role =
-        s.appRole.value == AppRole.producer ? 'Producteur' : 'Technicien';
+    final role = s.appRole.value == AppRole.producer
+        ? 'role.producer'.tr
+        : 'role.tech'.tr;
     final body = Uri.encodeComponent(
         '\n\nMbay Diaay v0.1.0 · $role · ${s.profile.value?.name ?? ''}');
     await Get.bottomSheet<void>(
@@ -136,7 +138,7 @@ class _ProfileTabState extends State<ProfileTab> {
     await tenants.refresh();
     final activeId = Get.find<ApiClient>().tenantId;
     final picked = await showChoiceSheet(
-      title: 'Changer de coopérative',
+      title: 'profile.coopPick'.tr,
       items: [
         for (final t in tenants.tenants)
           ChoiceItem(
@@ -157,10 +159,9 @@ class _ProfileTabState extends State<ProfileTab> {
 
   Future<void> _logout() async {
     final ok = await confirmSheet(
-      title: 'Se déconnecter ?',
-      message:
-          'La session et les données enregistrées sur ce téléphone seront effacées. Vous devrez vous reconnecter.',
-      confirmLabel: 'Se déconnecter',
+      title: 'prod.logoutConfirm'.tr,
+      message: 'prod.logoutConfirmSub'.tr,
+      confirmLabel: 'prod.logoutConfirmCta'.tr,
       icon: Symbols.logout_rounded,
       destructive: true,
     );
@@ -200,7 +201,7 @@ class _ProfileTabState extends State<ProfileTab> {
             ? me!.name.trim()
             : s.technicianFull;
         final coop = me?.scoopName ?? s.scoop;
-        final role = isProducer ? 'Producteur' : 'Technicien';
+        final role = isProducer ? 'role.producer'.tr : 'role.tech'.tr;
         final phone = _phone(me?.phone);
         return DarkHeader(
           child: Row(children: [
@@ -262,15 +263,15 @@ class _ProfileTabState extends State<ProfileTab> {
               _Group(children: [
                 row(_Setting(
                   icon: Symbols.edit_rounded,
-                  title: 'Modifier mes informations',
-                  sub: 'Nom, téléphone, sexe, âge',
+                  title: 'profile.edit'.tr,
+                  sub: 'profile.editSub'.tr,
                   onTap: () => Get.toNamed(Routes.accountEdit),
                 )),
                 if (canSwitch)
                   row(_Setting(
                     icon: Symbols.apartment_rounded,
                     leading: _activeTenantAvatar(),
-                    title: 'Coopérative',
+                    title: 'profile.coop'.tr,
                     subWidget: Obx(() => Text(
                           s.profile.value?.scoopName ?? s.scoop,
                           style: jakarta(13, color: AppColors.muted),
@@ -280,23 +281,23 @@ class _ProfileTabState extends State<ProfileTab> {
                 if (!isProducer)
                   row(_Setting(
                     icon: Symbols.hub_rounded,
-                    title: 'Mon périmètre',
-                    sub: 'Coopératives et GIE',
+                    title: 'profile.perimeter'.tr,
+                    sub: 'profile.perimeterSub'.tr,
                     onTap: () => Get.toNamed(Routes.techPerimeter),
                   )),
                 if (Get.find<SessionService>().appRole.value ==
                     AppRole.producer)
                   row(_Setting(
                     icon: Symbols.badge_rounded,
-                    title: 'Ma fiche producteur',
-                    sub: 'Voir ma fiche, demander une correction',
+                    title: 'profile.fiche'.tr,
+                    sub: 'profile.ficheSub'.tr,
                     onTap: () => Get.toNamed(Routes.accountFiche),
                   )),
                 if (!isProducer)
                   row(_Setting(
                     icon: Symbols.pin_rounded,
                     title: 'profile.pin'.tr,
-                    sub: '4 chiffres',
+                    sub: 'profile.pinSub'.tr,
                     onTap: () =>
                         Get.toNamed(Routes.pinCreate, arguments: 'change'),
                   )),
@@ -313,14 +314,17 @@ class _ProfileTabState extends State<ProfileTab> {
                 if (!isProducer)
                   row(_Setting(
                     icon: Symbols.sync_rounded,
-                    title: 'Synchronisation',
+                    title: 'profile.sync'.tr,
                     subWidget: Obx(() {
                       final n = s.pending.length;
-                      final net0 = net.online.value ? 'En ligne' : 'Hors ligne';
+                      final net0 = net.online.value
+                          ? 'profile.online'.tr
+                          : 'profile.offline'.tr;
                       return Text(
                         n == 0
-                            ? '$net0 · tout est envoyé'
-                            : '$net0 · $n en attente d\'envoi',
+                            ? 'profile.syncAllSent'.trParams({'net': net0})
+                            : 'profile.syncPending'
+                                .trParams({'net': net0, 'n': '$n'}),
                         style: jakarta(13,
                             color:
                                 n == 0 ? AppColors.muted : AppColors.amberIcon,
@@ -332,8 +336,8 @@ class _ProfileTabState extends State<ProfileTab> {
                   )),
                 row(_Setting(
                   icon: Symbols.support_agent_rounded,
-                  title: 'Aide et contact',
-                  sub: 'Une question ? Écrivez ou appelez le CRADESC',
+                  title: 'profile.helpContact'.tr,
+                  sub: 'profile.helpContactSub'.tr,
                   last: true,
                   onTap: _openHelp,
                 )),
@@ -342,8 +346,8 @@ class _ProfileTabState extends State<ProfileTab> {
               _Group(children: [
                 row(_Setting(
                   icon: Symbols.policy_rounded,
-                  title: 'Légal',
-                  sub: 'Confidentialité, conditions, supprimer mon compte',
+                  title: 'profile.legal'.tr,
+                  sub: 'profile.legalSub'.tr,
                   last: true,
                   onTap: () => Get.toNamed(Routes.legal),
                 )),
@@ -352,13 +356,15 @@ class _ProfileTabState extends State<ProfileTab> {
               _Group(children: [
                 row(_Setting(
                   icon: Symbols.refresh_rounded,
-                  title: 'Actualiser mes données',
+                  title: 'profile.refresh'.tr,
                   subWidget: Obx(() => Text(
                         _refreshing.value
-                            ? 'Mise à jour en cours…'
+                            ? 'profile.refreshBusy'.tr
                             : (isProducer
-                                ? 'Recharger mon profil depuis le serveur'
-                                : '${s.activeProducers.length} fiches sur ce téléphone'),
+                                ? 'profile.refreshSubProducer'.tr
+                                : 'profile.refreshSubTech'.trParams({
+                                    'count': '${s.activeProducers.length}',
+                                  })),
                         style: jakarta(13, color: AppColors.muted),
                       )),
                   trailing: Obx(() => _refreshing.value
@@ -375,8 +381,8 @@ class _ProfileTabState extends State<ProfileTab> {
                 if (!isProducer)
                   row(_Setting(
                     icon: Symbols.lock_rounded,
-                    title: 'Verrouiller',
-                    sub: 'Retour au code PIN',
+                    title: 'profile.lock'.tr,
+                    sub: 'profile.lockSub'.tr,
                     last: true,
                     onTap: () => Get.offAllNamed(Routes.unlock),
                   )),
@@ -485,7 +491,7 @@ class _LogoutButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      label: 'Se déconnecter',
+      label: 'prod.profile.logout'.tr,
       excludeSemantics: true,
       child: Pressable(
         onTap: onTap,
@@ -500,7 +506,7 @@ class _LogoutButton extends StatelessWidget {
             const Sym(Symbols.logout_rounded,
                 size: 23, color: AppColors.redInk),
             const SizedBox(width: 10),
-            Text('Se déconnecter',
+            Text('prod.profile.logout'.tr,
                 style: jakarta(15,
                     weight: FontWeight.w800, color: AppColors.redInk)),
           ]),
@@ -708,7 +714,7 @@ class _NetDot extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 6),
-          Text(online ? 'En ligne' : 'Hors ligne',
+          Text(online ? 'profile.online'.tr : 'profile.offline'.tr,
               style: jakarta(12,
                   weight: FontWeight.w800,
                   color: online ? AppColors.forest : AppColors.amberInk)),
@@ -787,20 +793,20 @@ class _HelpSheet extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 18),
-          Text('Besoin d\'aide ?', style: display(24, color: AppColors.ink)),
+          Text('profile.helpTitle'.tr, style: display(24, color: AppColors.ink)),
           const SizedBox(height: 4),
-          Text('Le CRADESC vous répond, du lundi au vendredi.',
+          Text('profile.helpLead'.tr,
               style: jakarta(14, color: AppColors.muted)),
           const SizedBox(height: 18),
           FadeSlideIn(
             child: action(
-                Symbols.call_rounded, 'Appeler', Cradesc.phone, onCall,
+                Symbols.call_rounded, 'profile.helpCall'.tr, Cradesc.phone, onCall,
                 dark: true),
           ),
           const SizedBox(height: 10),
           FadeSlideIn(
             delay: Motion.stagger(1),
-            child: action(Symbols.mail_rounded, 'Écrire un e-mail',
+            child: action(Symbols.mail_rounded, 'profile.helpMail'.tr,
                 Cradesc.email, onMail),
           ),
         ],

@@ -137,7 +137,10 @@ class _Header extends StatelessWidget {
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(first.isEmpty ? 'Bonjour' : 'Bonjour $first',
+                    Text(
+                        first.isEmpty
+                            ? 'prod.home.hello'.tr
+                            : '${'prod.home.hello'.tr} $first',
                         style: jakarta(16,
                             weight: FontWeight.w800,
                             color: Colors.white,
@@ -173,14 +176,14 @@ class _Header extends StatelessWidget {
               SpaceStat(
                 text: fcfaShort(d.salesPaid.value),
                 active: d.salesPaid.value > 0,
-                label: 'F encaissés',
+                label: 'prod.home.salesPaid'.tr,
                 i: 0,
               ),
               const SizedBox(width: 6),
               SpaceStat(
                 text: fcfaShort(d.expensesTotal.value),
                 active: d.expensesTotal.value > 0,
-                label: 'F de charges',
+                label: 'prod.home.charges'.tr,
                 i: 1,
               ),
               const SizedBox(width: 6),
@@ -188,8 +191,8 @@ class _Header extends StatelessWidget {
                 count: d.salesPending.value,
                 active: d.salesPending.value > 0,
                 label: d.salesPending.value > 1
-                    ? 'ventes à valider'
-                    : 'vente à valider',
+                    ? 'prod.home.salesPending'.tr
+                    : 'prod.home.salePending'.tr,
                 i: 2,
               ),
               // Compteur « campagnes en cours » mis de côté (à réactiver au besoin) :
@@ -220,25 +223,25 @@ class _Tiles extends StatelessWidget {
     final tiles = [
       SpaceTile(
         icon: Symbols.storefront_rounded,
-        title: 'Déclarer une vente',
+        title: 'prod.home.tileSale'.tr,
         variant: TileVariant.lime,
         onTap: () => Get.toNamed(Routes.producerSaleNew),
       ),
       SpaceTile(
         icon: Symbols.receipt_long_rounded,
-        title: 'Noter une charge',
+        title: 'prod.home.tileExpense'.tr,
         variant: TileVariant.forest,
         onTap: () => Get.toNamed(Routes.producerExpenseNew),
       ),
-      const SpaceTile(
+      SpaceTile(
         icon: Symbols.my_location_rounded,
-        title: 'Relever une parcelle',
+        title: 'prod.home.tileSurvey'.tr,
         variant: TileVariant.white,
         onTap: MyPlots.survey,
       ),
       SpaceTile(
         icon: Symbols.payments_rounded,
-        title: 'Mes ventes et crédits',
+        title: 'prod.home.tileMoney'.tr,
         variant: TileVariant.amber,
         badge: d.salesPending,
         onTap: () => shell.openMoney(1),

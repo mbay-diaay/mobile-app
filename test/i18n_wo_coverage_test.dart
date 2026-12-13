@@ -35,5 +35,18 @@ void main() {
     expect('todo.title'.tr, 'Lu des');
     expect('locale.pickTitle'.tr, 'Tànnal sa làkk');
     expect('auth.prod.phoneOnly'.tr, contains('telefon'));
+    // Shell + profil producteur (capture bug langue=WO restée FR).
+    expect('shell.finance'.tr, 'Xalis');
+    expect('shell.plots'.tr, 'Ay tool');
+    expect('shell.campaigns'.tr, 'Campagne yi');
+    expect('shell.profile'.tr, 'Profil');
+    expect('profile.edit'.tr, 'Soppi samay xibaar');
+    expect('profile.fiche'.tr, 'Sama fiche beykat');
+    expect('profile.helpContact'.tr, 'Ndimbal ak contact');
+    expect('profile.legal'.tr, 'Yu yoon');
+    expect('profile.refresh'.tr, 'Yeesal samay données');
+    expect('prod.profile.logout'.tr, 'Génn');
+    expect('role.producer'.tr, 'Beykat');
+    expect('prod.home.tileSale'.tr, isNot(equals('Déclarer une vente')));
   });
 }
