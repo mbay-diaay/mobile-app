@@ -728,7 +728,7 @@ class _PlanFormViewState extends State<PlanFormView> {
           Row(children: [
             Expanded(
               child: Text(
-                  '${lines.length} culture${lines.length > 1 ? 's' : ''} · ${_ha(total)} ha',
+                  '${lines.length} culture${lines.length > 1 ? 's' : ''}, ${_ha(total)} ha',
                   style: jakarta(16, weight: FontWeight.w800)),
             ),
             Text('Touchez pour corriger',
@@ -813,7 +813,7 @@ class _PlanFormViewState extends State<PlanFormView> {
                       ),
                     ),
                     Text(
-                        '${_ha(l.areaHa)} ha${l.sowingDate.isNotEmpty ? ' · ${_day(l.sowingDate)}' : l.sowingMonth.isEmpty ? '' : ' · ${_month(l.sowingMonth)}'}',
+                        '${_ha(l.areaHa)} ha${l.sowingDate.isNotEmpty ? ', ${_day(l.sowingDate)}' : l.sowingMonth.isEmpty ? '' : ', ${_month(l.sowingMonth)}'}',
                         style: jakarta(13, color: AppColors.inkSoft)),
                   ]),
                 ),
@@ -834,7 +834,7 @@ class _PlanFormViewState extends State<PlanFormView> {
               Text('Un mot pour la coopérative ?',
                   style: jakarta(16, weight: FontWeight.w800)),
               const SizedBox(height: 2),
-              Text('Facultatif · Un besoin de semences, d\'engrais, d\'eau…',
+              Text('Facultatif, Un besoin de semences, d\'engrais, d\'eau…',
                   style: jakarta(12.5, color: AppColors.muted)),
               TextField(
                 controller: notes,
@@ -1239,7 +1239,7 @@ class _Example extends StatelessWidget {
                     children: [
                       Text('Oignon',
                           style: jakarta(15, weight: FontWeight.w800)),
-                      Text('½ hectare · Semé en novembre',
+                      Text('½ hectare, Semé en novembre',
                           style: jakarta(12.5, color: AppColors.muted)),
                     ],
                   ),
@@ -1292,7 +1292,7 @@ class _LineRow extends StatelessWidget {
                       if (l.plotTitle.isNotEmpty) _cap(l.plotTitle),
                       '${_ha(l.areaHa)} ha',
                       l.sowingLabel,
-                    ].join(' · '),
+                    ].join(uiSep),
                     style: jakarta(12.5, color: AppColors.inkSoft)),
                 if (l.plotKey.isEmpty)
                   Text('Parcelle à choisir : touchez pour corriger',
@@ -1305,7 +1305,7 @@ class _LineRow extends StatelessWidget {
                           'Récolte visée : ${fcfa(l.expectedKg!, unit: false)} kg',
                         if (l.inputs.isNotEmpty)
                           'Intrants : ${l.inputs.length}',
-                      ].join(' · '),
+                      ].join(uiSep),
                       style: jakarta(12, color: AppColors.muted)),
               ],
             ),
@@ -1510,7 +1510,7 @@ class _PlotChoice extends StatelessWidget {
                         plot.phone
                             ? 'Relevée sur ce téléphone'
                             : 'Enregistrée à la coopérative',
-                      ].join(' · '),
+                      ].join(uiSep),
                       style: jakarta(12,
                           color: on ? AppColors.white(.7) : AppColors.muted)),
                 ],

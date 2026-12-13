@@ -41,10 +41,13 @@ class CampaignsTab extends StatelessWidget {
         final running = d.campaigns.where((c) => c.running).length;
         return TabHeader(
           icon: Symbols.event_available_rounded,
-          title: 'Mes campagnes',
+          title: 'prod.campaigns.title'.tr,
           summary: d.campaigns.isEmpty
-              ? 'Campagnes et plans de culture'
-              : '$running en cours · ${d.plans.length} plan${d.plans.length > 1 ? 's' : ''} de culture',
+              ? 'prod.campaigns.lead'.tr
+              : 'prod.campaigns.runningLead'.trParams({
+                  'running': '$running',
+                  'plans': '${d.plans.length}',
+                }),
           loading: d.loading.value,
         );
       }),
@@ -456,7 +459,7 @@ class _CampaignSheet extends StatelessWidget {
             children: [
               Text(c.name, style: display(22)),
               Text(
-                  '${c.personal ? 'Ma campagne' : 'Campagne de la coopérative'} · $stateLabel',
+                  '${c.personal ? 'Ma campagne' : 'Campagne de la coopérative'}, $stateLabel',
                   style: jakarta(13,
                       weight: FontWeight.w700, color: AppColors.muted)),
             ],
@@ -475,7 +478,7 @@ class _CampaignSheet extends StatelessWidget {
               'Mon plan',
               plan == null
                   ? 'Pas encore de plan'
-                  : '${plan.lines.length} culture${plan.lines.length > 1 ? 's' : ''} · ${_ha(plan.areaHa)} ha'),
+                  : '${plan.lines.length} culture${plan.lines.length > 1 ? 's' : ''}, ${_ha(plan.areaHa)} ha'),
           const SizedBox(height: 6),
           Text(stateText,
               style: jakarta(13, color: AppColors.inkSoft, height: 1.4)),
@@ -1114,7 +1117,7 @@ class _CampaignRowState extends State<_CampaignRow> {
                     const SizedBox(width: 4),
                     Expanded(
                       child: Text(
-                          '${c.personal ? 'Personnelle' : 'Coopérative'} · ${_shortDate(c.startDate)} → ${_shortDate(c.endDate)}',
+                          '${c.personal ? 'Personnelle' : 'Coopérative'}, ${_shortDate(c.startDate)} → ${_shortDate(c.endDate)}',
                           style: jakarta(12, color: AppColors.muted)),
                     ),
                   ]),
@@ -1182,7 +1185,7 @@ class _CampaignRowState extends State<_CampaignRow> {
                                 : AppColors.inkSoft)),
                     const SizedBox(height: 4),
                     Text(
-                        'Prévu ${expectedKg > 0 ? '${fcfa(expectedKg, unit: false)} kg' : '—'} · Vendu ${soldKg > 0 ? '${fcfa(soldKg, unit: false)} kg' : '—'}',
+                        'Prévu ${expectedKg > 0 ? '${fcfa(expectedKg, unit: false)} kg' : '—'}, Vendu ${soldKg > 0 ? '${fcfa(soldKg, unit: false)} kg' : '—'}',
                         style: jakarta(12, color: AppColors.muted)),
                     const SizedBox(height: 12),
                     Row(children: [
@@ -1291,7 +1294,7 @@ class _PlansPanel extends StatelessWidget {
       return SpacePanel(
         icon: Symbols.event_note_rounded,
         title: 'Mes plans de culture',
-        sub: scope == null ? count : '$count · $scope',
+        sub: scope == null ? count : '$count, $scope',
         action: PillLink(
           label: plans.isEmpty ? 'Créer' : 'Ajouter',
           onTap: () => openPlanForm(
@@ -1340,7 +1343,7 @@ class _PlanGroup extends StatelessWidget {
           child: Row(children: [
             Expanded(
               child: Text(
-                  '${(p.campaign.isEmpty ? 'Plan' : p.campaign).toUpperCase()} · ${_ha(p.areaHa)} HA',
+                  '${(p.campaign.isEmpty ? 'Plan' : p.campaign).toUpperCase()}, ${_ha(p.areaHa)} HA',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: mono(10,
@@ -1381,7 +1384,7 @@ class _PlanGroup extends StatelessWidget {
                                 ? 'Semis ${monthLabel(l.sowingMonth)}'
                                 : 'Mois de semis non indiqué',
                             if (l.plotCode.isNotEmpty) l.plotCode,
-                          ].join(' · '),
+                          ].join(uiSep),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: jakarta(12, color: AppColors.muted)),

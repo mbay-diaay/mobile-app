@@ -68,7 +68,7 @@ class Dossier {
     final reason = '${d?['reason'] ?? ''}'.trim();
     final comment = '${d?['comment'] ?? ''}'.trim();
     if (reason.isNotEmpty || comment.isNotEmpty) {
-      return [reason, comment].where((x) => x.isNotEmpty).join(' · ');
+      return [reason, comment].where((x) => x.isNotEmpty).join(uiSep);
     }
     for (final e in history.reversed) {
       final c = '${e['comment'] ?? ''}'.trim();
@@ -211,7 +211,7 @@ int _ageOf(DateTime birth) {
 String _date(String iso) {
   final d = DateTime.tryParse(iso)?.toLocal();
   if (d == null) return '';
-  return '${dayLabel(isoDay(d))} · ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+  return '${dayLabel(isoDay(d))}, ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 }
 
 // ───────────────────────────── contrôleur
@@ -697,7 +697,7 @@ class _StatusHero extends StatelessWidget {
                       [
                         'Dossier ${d.id}',
                         if (_date(d.updatedAt).isNotEmpty) _date(d.updatedAt),
-                      ].join(' · '),
+                      ].join(uiSep),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: mono(10.5,
@@ -806,7 +806,7 @@ class _InfoPanel extends StatelessWidget {
           sex,
           if (d.age != null) '${d.age} ans',
           if (d.birthDate.isNotEmpty) 'né(e) le ${dayLabel(d.birthDate)}',
-        ].where((x) => x.isNotEmpty).join(' · ')
+        ].where((x) => x.isNotEmpty).join(uiSep)
       ),
       (
         Symbols.call_rounded,
@@ -915,8 +915,8 @@ class _PiecesPanel extends StatelessWidget {
           icon: Symbols.attach_file_rounded,
           title: 'Mes pièces',
           sub: n == 0
-              ? 'Aucune pièce · la CNI est demandée'
-              : '$n sur $_maxPieces · touchez pour voir',
+              ? 'Aucune pièce, la CNI est demandée'
+              : '$n sur $_maxPieces, touchez pour voir',
           child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
             child: Column(
@@ -951,7 +951,7 @@ class _PiecesPanel extends StatelessWidget {
                     ],
                   ]),
                   const SizedBox(height: 8),
-                  Text('Photo nette, 5 Mo au plus · $_maxPieces pièces maximum',
+                  Text('Photo nette, 5 Mo au plus, $_maxPieces pièces maximum',
                       style: jakarta(11.5, color: AppColors.muted)),
                 ] else if (editable && full)
                   Text('Vous avez atteint 6 pièces : c\'est le maximum.',
@@ -1004,7 +1004,7 @@ class _PieceRow extends StatelessWidget {
                     [
                       if (size != null) '$size Ko',
                       if (_date(when).isNotEmpty) _date(when),
-                    ].join(' · '),
+                    ].join(uiSep),
                     style: jakarta(12, color: AppColors.muted)),
               ],
             ),
@@ -1186,7 +1186,7 @@ class _Timeline extends StatelessWidget {
                                         '@technicien.mbaydiaay.local'))
                                   '${e['by']}',
                                 _date('${e['at'] ?? ''}'),
-                              ].where((x) => x.isNotEmpty).join(' · '),
+                              ].where((x) => x.isNotEmpty).join(uiSep),
                               style: jakarta(11.5, color: AppColors.muted)),
                           if ('${e['comment'] ?? ''}'.trim().isNotEmpty)
                             Padding(

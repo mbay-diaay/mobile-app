@@ -76,18 +76,7 @@ class ProducerHomeTab extends StatelessWidget {
   }
 }
 
-String _frenchDate(DateTime d) {
-  const days = [
-    'lundi',
-    'mardi',
-    'mercredi',
-    'jeudi',
-    'vendredi',
-    'samedi',
-    'dimanche'
-  ];
-  return '${days[d.weekday - 1]} ${d.day} ${monthsLong[d.month - 1]}';
-}
+String _headerDate(DateTime d) => localizedLongDate(d);
 
 // ───────────────────────────── en-tête
 
@@ -146,10 +135,10 @@ class _Header extends StatelessWidget {
                             color: Colors.white,
                             tracking: -.02)),
                     Text(
-                        [
-                          _frenchDate(DateTime.now()),
+                        uiJoin([
+                          _headerDate(DateTime.now()),
                           if (coop.isNotEmpty) coop,
-                        ].join(' · '),
+                        ]),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: jakarta(11, color: AppColors.white(.6))),
@@ -288,9 +277,10 @@ class _Notices extends StatelessWidget {
               icon: Symbols.cancel_rounded,
               bg: AppColors.redSoft,
               ink: AppColors.redInk,
-              title:
-                  refused > 1 ? '$refused ventes refusées' : '1 vente refusée',
-              sub: 'Touchez pour voir le motif de la coopérative.',
+              title: refused > 1
+                  ? 'prod.home.salesRefused'.trParams({'n': '$refused'})
+                  : 'prod.home.saleRefused'.tr,
+              sub: 'prod.home.saleRefusedSub'.tr,
               onTap: () => shell.openMoney(1),
             ),
           ),
@@ -301,8 +291,9 @@ class _Notices extends StatelessWidget {
               icon: Symbols.account_balance_wallet_rounded,
               bg: AppColors.blueBg,
               ink: AppColors.blueInk,
-              title: 'Crédit à rembourser : ${fcfa(credit)}',
-              sub: 'Voir l\'échéancier.',
+              title: 'prod.home.creditDue'
+                  .trParams({'amount': fcfa(credit)}),
+              sub: 'prod.home.creditDueSub'.tr,
               onTap: () => shell.openMoney(2),
             ),
           ),
@@ -395,18 +386,20 @@ class _FicheAlert extends StatelessWidget {
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: Text('Votre fiche est incomplète',
+                child: Text('prod.home.ficheIncomplete'.tr,
                     style:
                         jakarta(18, weight: FontWeight.w800, tracking: -.02)),
               ),
             ]),
             const SizedBox(height: 10),
             Text(
-                'Il manque : ${missing.map(ficheFieldLabel).join(', ')}. La coopérative en a besoin pour vos crédits, ventes et aides.',
+                'prod.home.ficheMissing'.trParams({
+                  'fields': missing.map(ficheFieldLabel).join(', '),
+                }),
                 style: jakarta(13.5, color: AppColors.inkSoft, height: 1.4)),
             const SizedBox(height: 16),
-            const SwipeCta.dark(
-              label: 'Glissez pour compléter ma fiche',
+            SwipeCta.dark(
+              label: 'prod.home.swipeFiche'.tr,
               icon: Symbols.badge_rounded,
               onConfirm: openFicheComplete,
             ),
@@ -427,49 +420,49 @@ class _DossierGate extends StatelessWidget {
       final st = d.dossierStatus.value;
       final (title, text, cta, icon, bg, fg) = switch (st) {
         'soumis' || 'en examen' => (
-            'Dossier en cours d\'examen',
-            'Votre coopérative étudie votre dossier. Vous pourrez utiliser l\'application dès qu\'il sera validé.',
-            'Voir mon dossier',
+            'prod.home.dossierExamTitle'.tr,
+            'prod.home.dossierExamText'.tr,
+            'prod.home.dossierExamCta'.tr,
             Symbols.hourglass_top_rounded,
             AppColors.blueSoft,
             AppColors.blueInk,
           ),
         'complément demandé' => (
-            'Votre dossier est à corriger',
-            'La coopérative demande une correction. Sans dossier validé, vous ne pouvez pas continuer.',
-            'Corriger mon dossier',
+            'prod.home.dossierFixTitle'.tr,
+            'prod.home.dossierFixText'.tr,
+            'prod.home.dossierFixCta'.tr,
             Symbols.edit_note_rounded,
             AppColors.amberIconBg,
             AppColors.amberInk,
           ),
         'refusé' => (
-            'Dossier refusé',
-            'Votre dossier n\'a pas été accepté. Rapprochez-vous de votre coopérative.',
-            'Voir le motif',
+            'prod.home.dossierRefusedTitle'.tr,
+            'prod.home.dossierRefusedText'.tr,
+            'prod.home.dossierRefusedCta'.tr,
             Symbols.block_rounded,
             AppColors.redSoft,
             AppColors.redInk,
           ),
         'approuvé' => (
-            'Dossier approuvé',
-            'Votre fiche producteur est en cours d\'activation. Tirez vers le bas pour actualiser dans quelques instants.',
-            'Voir mon dossier',
+            'prod.home.dossierApprovedTitle'.tr,
+            'prod.home.dossierApprovedText'.tr,
+            'prod.home.dossierExamCta'.tr,
             Symbols.verified_rounded,
             AppColors.lime,
             AppColors.forest,
           ),
         'brouillon' => (
-            'Votre dossier n\'est pas envoyé',
-            'Vous ne pouvez pas continuer sans dossier validé. Terminez-le puis envoyez-le à votre coopérative.',
-            'Terminer mon dossier',
+            'prod.home.dossierDraftTitle'.tr,
+            'prod.home.dossierDraftText'.tr,
+            'prod.home.dossierDraftCta'.tr,
             Symbols.priority_high_rounded,
             AppColors.redSoft,
             AppColors.redInk,
           ),
         _ => (
-            'Votre dossier producteur manque',
-            'Vous ne pouvez pas continuer sans lui : ventes, charges et cultures se débloquent quand la coopérative l\'a validé.',
-            'Remplir mon dossier',
+            'prod.home.dossierMissingTitle'.tr,
+            'prod.home.dossierMissingText'.tr,
+            'prod.home.dossierMissingCta'.tr,
             Symbols.priority_high_rounded,
             AppColors.redSoft,
             AppColors.redInk,
@@ -507,7 +500,7 @@ class _DossierGate extends StatelessWidget {
                 style: jakarta(13.5, color: AppColors.inkSoft, height: 1.4)),
             const SizedBox(height: 16),
             SwipeCta.dark(
-              label: 'Glissez · $cta',
+              label: 'prod.home.swipeCta'.trParams({'cta': cta}),
               icon: Symbols.folder_shared_rounded,
               onConfirm: () async {
                 await Get.toNamed(Routes.producerDossier);
@@ -542,7 +535,7 @@ class _LockedTiles extends StatelessWidget {
                 const Sym(Symbols.lock_rounded,
                     size: 16, fill: true, color: AppColors.lime),
                 const SizedBox(width: 6),
-                Text('Débloqué après validation du dossier',
+                Text('prod.home.locked'.tr,
                     style: jakarta(12.5,
                         weight: FontWeight.w800, color: Colors.white)),
               ]),
@@ -609,17 +602,23 @@ class _History extends StatelessWidget {
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Mon carnet',
+                        Text('prod.home.ledger'.tr,
                             style: jakarta(16,
                                 weight: FontWeight.w800,
                                 color: AppColors.forest,
                                 tracking: -.01)),
                         Text(
                             items.isEmpty
-                                ? 'Ventes et charges'
+                                ? 'prod.home.ledgerEmptySub'.tr
                                 : items.length > _max
-                                    ? '$_max dernières sur ${items.length}'
-                                    : '${items.length} saisie${items.length > 1 ? 's' : ''}',
+                                    ? 'prod.home.ledgerLast'.trParams({
+                                        'n': '$_max',
+                                        'total': '${items.length}',
+                                      })
+                                    : (items.length > 1
+                                            ? 'prod.home.ledgerCountPl'
+                                            : 'prod.home.ledgerCount')
+                                        .trParams({'n': '${items.length}'}),
                             style: jakarta(12,
                                 color: AppColors.forest.withValues(alpha: .7))),
                       ]),
@@ -631,8 +630,7 @@ class _History extends StatelessWidget {
             if (items.isEmpty)
               Padding(
                 padding: const EdgeInsets.all(18),
-                child: Text(
-                    'Rien encore. Déclarez une vente ou notez une charge : elles apparaîtront ici.',
+                child: Text('prod.home.ledgerHint'.tr,
                     style: jakarta(13, color: AppColors.muted, height: 1.4)),
               ),
             for (final MapEntry(key: day, value: list) in groups.entries) ...[
@@ -643,7 +641,7 @@ class _History extends StatelessWidget {
                       style: mono(10,
                           weight: FontWeight.w700, color: AppColors.muted)),
                   const SizedBox(width: 6),
-                  Text('· ${list.length}',
+                  Text('${list.length}',
                       style: mono(10, color: AppColors.faint)),
                 ]),
               ),
@@ -675,7 +673,10 @@ class _History extends StatelessWidget {
                       size: 14, color: AppColors.gray),
                   const SizedBox(width: 6),
                   Text(
-                      'Depuis le serveur · ${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}',
+                      'prod.home.fromServer'.trParams({
+                        'time':
+                            '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}',
+                      }),
                       style: mono(10, color: AppColors.gray)),
                 ]),
               ),

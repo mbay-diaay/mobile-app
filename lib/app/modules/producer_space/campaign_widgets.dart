@@ -56,7 +56,7 @@ class CampaignCarousel extends StatelessWidget {
                         const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   ),
                 const Spacer(),
-                PillLink(label: 'Tout voir', onTap: () => shell.go(3)),
+                PillLink(label: 'prod.home.seeAll'.tr, onTap: () => shell.go(3)),
               ]),
             ),
             if (shown.isEmpty)
@@ -305,7 +305,7 @@ class CampaignCard extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Text(
-                  'Prévu ${expectedKg > 0 ? _num(expectedKg) : '—'} · Vendu ${soldKg > 0 ? _num(soldKg) : '—'} kg',
+                  'Prévu ${expectedKg > 0 ? _num(expectedKg) : '—'}, Vendu ${soldKg > 0 ? _num(soldKg) : '—'} kg',
                   style: jakarta(11.5,
                       weight: FontWeight.w700, color: AppColors.muted)),
             ]),

@@ -6,6 +6,7 @@ import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../data/mock_data.dart';
+import '../../i18n/domain_labels.dart';
 import '../../routes/app_routes.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
@@ -16,7 +17,7 @@ import '../../widgets/producer_avatar.dart';
 import 'producers.dart' show InfoTag;
 import 'shell.dart';
 
-/// 22 · À compléter, avec filtres Tout / Dossiers / Parcelles / Cultures.
+/// 22, À compléter, avec filtres Tout / Dossiers / Parcelles / Cultures.
 class TodoController extends GetxController {
   final session = Get.find<SessionService>();
   final filter = 0.obs;
@@ -340,7 +341,7 @@ class _TodoCard extends StatelessWidget {
                               producer.village != '—')
                             producer.village,
                           producer.code,
-                        ].join(' · '),
+                        ].join(uiSep),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: jakarta(12, color: AppColors.muted)),

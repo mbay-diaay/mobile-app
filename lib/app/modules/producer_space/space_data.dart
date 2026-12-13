@@ -1,8 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 
+import '../../i18n/domain_labels.dart';
 import '../../services/api_client.dart';
 import '../../services/producer_me_service.dart';
+
+export '../../i18n/domain_labels.dart';
 
 /// Données de l'espace producteur, toutes lues sur l'API `/me/*`.
 ///
@@ -22,7 +25,7 @@ String fcfa(num v, {bool unit = true}) {
   return '${neg ? '−' : ''}$b${unit ? ' F' : ''}';
 }
 
-/// Montant court pour les compteurs : 850 · 125 k · 1,25 M.
+/// Montant court pour les compteurs : 850, 125 k, 1,25 M.
 String fcfaShort(num v) {
   final a = v.abs();
   final sign = v < 0 ? '−' : '';
@@ -35,56 +38,27 @@ String fcfaShort(num v) {
   return '$sign${m.toStringAsFixed(m >= 10 ? 1 : 2).replaceAll('.', ',')} M';
 }
 
-const _months = [
-  'janv.',
-  'févr.',
-  'mars',
-  'avr.',
-  'mai',
-  'juin',
-  'juil.',
-  'août',
-  'sept.',
-  'oct.',
-  'nov.',
-  'déc.',
-];
-const monthsLong = [
-  'janvier',
-  'février',
-  'mars',
-  'avril',
-  'mai',
-  'juin',
-  'juillet',
-  'août',
-  'septembre',
-  'octobre',
-  'novembre',
-  'décembre',
-];
-const weekDays = ['lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.', 'dim.'];
+/// Compat : mois longs FR (formulaires qui tronquent encore). Préférer
+/// [localizedMonthName] / [localizedMonthShort] pour l'affichage.
+List<String> get monthsLong => [
+      for (var i = 1; i <= 12; i++) localizedMonthName(i),
+    ];
 
-/// « 2026-12-08 » → « 8 déc. 2026 » (année omise si c'est l'année en cours).
-String dayLabel(String iso) {
-  final d = DateTime.tryParse(iso);
-  if (d == null) return iso;
-  final now = DateTime.now();
-  final today = DateTime(now.year, now.month, now.day);
-  final day = DateTime(d.year, d.month, d.day);
-  final diff = today.difference(day).inDays;
-  if (diff == 0) return 'Aujourd\'hui';
-  if (diff == 1) return 'Hier';
-  return '${d.day} ${_months[d.month - 1]}${d.year == now.year ? '' : ' ${d.year}'}';
-}
+List<String> get weekDays => [
+      'date.monShort'.tr,
+      'date.tueShort'.tr,
+      'date.wedShort'.tr,
+      'date.thuShort'.tr,
+      'date.friShort'.tr,
+      'date.satShort'.tr,
+      'date.sunShort'.tr,
+    ];
 
-/// « 2026-03 » → « mars 2026 ».
-String monthLabel(String? ym) {
-  if (ym == null || ym.length < 7) return '—';
-  final m = int.tryParse(ym.substring(5, 7)) ?? 0;
-  if (m < 1 || m > 12) return ym;
-  return '${monthsLong[m - 1]} ${ym.substring(0, 4)}';
-}
+/// « 2026-12-08 » → libellé localisé (Aujourd'hui / Hier / 8 déc.).
+String dayLabel(String iso) => localizedDayLabel(iso);
+
+/// « 2026-03 » → « mars 2026 » localisé.
+String monthLabel(String? ym) => localizedMonthLabel(ym);
 
 String isoDay(DateTime d) =>
     '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -107,30 +81,11 @@ const expenseCategories = [
   'autre',
 ];
 
-String expenseCategoryLabel(String c) => switch (c) {
-      'intrants' => 'Intrants',
-      "main-d'œuvre" => 'Main-d\'œuvre',
-      'transport' => 'Transport',
-      'irrigation' => 'Irrigation',
-      'location de matériel' => 'Location de matériel',
-      'foncier' => 'Terre (location)',
-      'amortissement' => 'Matériel (usure)',
-      'frais financiers' => 'Frais bancaires',
-      _ => 'Autre',
-    };
-
 /// Circuits de vente proposés ; l'API accepte aussi une saisie libre.
 const saleChannels = ['local', 'bana-bana', 'coopérative', 'export', 'autre'];
 
-String saleChannelLabel(String c) => switch (c) {
-      'local' => 'Marché local',
-      'bana-bana' => 'Bana-bana',
-      'coopérative' => 'Coopérative',
-      'export' => 'Export',
-      '' => '—',
-      'autre' => 'Autre',
-      _ => c[0].toUpperCase() + c.substring(1),
-    };
+// expenseCategoryLabel / saleChannelLabel / ficheFieldLabel / cropLabel :
+// voir `domain_labels.dart` (exportés ci-dessus).
 
 class Expense {
   Expense.fromJson(Map<String, dynamic> j)
@@ -463,15 +418,3 @@ class ProducerSpace extends GetxController {
   }
 }
 
-/// Libellé lisible d'un champ manquant de la fiche (`missing` de l'API).
-String ficheFieldLabel(String f) => switch (f) {
-      'cni' => 'N° de CNI',
-      'phone' => 'Téléphone',
-      'age' => 'Âge',
-      'village' => 'Village',
-      'orgId' => 'Organisation (GIE)',
-      'firstName' => 'Prénom',
-      'lastName' => 'Nom',
-      'birthDate' => 'Date de naissance',
-      _ => f,
-    };

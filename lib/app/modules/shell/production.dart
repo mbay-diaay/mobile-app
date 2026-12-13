@@ -64,7 +64,7 @@ class ProductionTab extends StatelessWidget {
                 child: _ActionTile(
                   icon: Symbols.agriculture_rounded,
                   title: 'Saisir une récolte',
-                  sub: 'Aide producteur · quantités',
+                  sub: 'Aide producteur, quantités',
                   onTap: () => _HarvestSheet.open(),
                 ),
               ),
@@ -73,7 +73,7 @@ class ProductionTab extends StatelessWidget {
                 child: _ActionTile(
                   icon: Symbols.swap_horiz_rounded,
                   title: 'Destination',
-                  sub: 'Autoconso · transf. · perte',
+                  sub: 'Autoconso, transf., perte',
                   forest: true,
                   onTap: () => _DestinationSheet.open(),
                 ),
@@ -504,7 +504,7 @@ class _HarvestSheet {
                         return;
                       }
                       final label =
-                          'Récolte · ${p.name} · ${product.text.trim()} · ${qty.text} ${unit.value}';
+                          'Récolte, ${p.name}, ${product.text.trim()}, ${qty.text} ${unit.value}';
                       session.recordCommerce(
                         CommerceEntry(
                           kind: 'harvest',
@@ -667,7 +667,7 @@ class _DestinationSheet {
                         return;
                       }
                       final label =
-                          '${dest.value} · ${p.name} · ${product.text.trim()} · ${qty.text} ${unit.value}';
+                          '${dest.value}, ${p.name}, ${product.text.trim()}, ${qty.text} ${unit.value}';
                       session.recordCommerce(
                         CommerceEntry(
                           kind: 'destination',

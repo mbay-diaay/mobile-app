@@ -208,12 +208,12 @@ class _Header extends StatelessWidget {
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Mes parcelles',
+                    Text('prod.plots.title'.tr,
                         style: jakarta(16,
                             weight: FontWeight.w800,
                             color: Colors.white,
                             tracking: -.02)),
-                    Text('Mes champs, leur surface et leurs cultures',
+                    Text('prod.plotsLead'.tr,
                         style: jakarta(11, color: AppColors.white(.6))),
                   ]),
             ),
@@ -430,7 +430,7 @@ class _RegisteredPlots extends StatelessWidget {
             ? 'Chargement…'
             : list.isEmpty
                 ? 'Par votre technicien ou la coopérative'
-                : '${list.length} parcelle${list.length > 1 ? 's' : ''}${total > 0 ? ' · ${_ha(total)} ha' : ''}',
+                : '${list.length} parcelle${list.length > 1 ? 's' : ''}${total > 0 ? ', ${_ha(total)} ha' : ''}',
         child: list.isEmpty
             ? const _NoneRegistered()
             : Column(children: [
@@ -458,8 +458,9 @@ class _RegisteredRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final sub = [
       if (p.place.isNotEmpty) p.place,
-      if (p.crops.isNotEmpty) p.crops.join(', '),
-    ].join(' · ');
+      if (p.crops.isNotEmpty)
+        p.crops.map(cropLabel).join(', '),
+    ].join(uiSep);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
       child: Row(children: [

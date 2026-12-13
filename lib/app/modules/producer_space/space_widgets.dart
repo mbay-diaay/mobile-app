@@ -98,15 +98,15 @@ class StatePill extends StatelessWidget {
   final IconData? icon;
 
   factory StatePill.sale(SaleState s) => switch (s) {
-        SaleState.pending => const StatePill('À valider',
+        SaleState.pending => StatePill('sale.pendingPill'.tr,
             bg: AppColors.amberIconBg,
             fg: AppColors.amberInk,
             icon: Symbols.hourglass_top_rounded),
-        SaleState.validated => const StatePill('Validée',
+        SaleState.validated => StatePill('sale.validatedPill'.tr,
             bg: AppColors.sage,
             fg: AppColors.forest,
             icon: Symbols.check_circle_rounded),
-        SaleState.refused => const StatePill('Refusée',
+        SaleState.refused => StatePill('sale.refusedPill'.tr,
             bg: AppColors.redSoft,
             fg: AppColors.redInk,
             icon: Symbols.cancel_rounded),
@@ -215,7 +215,7 @@ class SpaceError extends StatelessWidget {
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(99),
               ),
-              child: Text('Réessayer',
+              child: Text('common.retry'.tr,
                   style: jakarta(13,
                       weight: FontWeight.w800, color: AppColors.redInk)),
             ),
@@ -232,10 +232,9 @@ class NotLinkedCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SpaceEmpty(
         icon: Symbols.link_off_rounded,
-        title: 'Votre fiche n\'est pas encore reliée',
-        text:
-            'Votre coopérative doit valider votre inscription : votre fiche producteur sera alors créée ou reliée à votre compte. Vous pourrez ensuite saisir vos charges et vos ventes.',
-        action: 'Vérifier à nouveau',
+        title: 'prod.home.notLinkedTitle'.tr,
+        text: 'prod.home.notLinkedText'.tr,
+        action: 'prod.home.notLinkedRetry'.tr,
         onAction: onRetry,
       );
 }

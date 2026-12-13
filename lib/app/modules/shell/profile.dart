@@ -27,7 +27,7 @@ import '../../widgets/confirm_sheet.dart';
 import '../../widgets/layout.dart';
 import 'shell.dart';
 
-/// 24 · Profil et paramètres. Le réseau simulé se coupe ici.
+/// 24, Profil et paramètres. Le réseau simulé se coupe ici.
 /// Les informations viennent de `GET /me` (relu à l'ouverture, gardé hors ligne).
 class ProfileTab extends StatefulWidget {
   const ProfileTab({super.key});
@@ -95,7 +95,7 @@ class _ProfileTabState extends State<ProfileTab> {
         ? 'role.producer'.tr
         : 'role.tech'.tr;
     final body = Uri.encodeComponent(
-        '\n\nMbay Diaay v0.1.0 · $role · ${s.profile.value?.name ?? ''}');
+        '\n\nMbay Diaay v0.1.0, $role, ${s.profile.value?.name ?? ''}');
     await Get.bottomSheet<void>(
       _HelpSheet(
         onMail: () => openExternal(Uri.parse(
@@ -232,7 +232,7 @@ class _ProfileTabState extends State<ProfileTab> {
                             weight: FontWeight.w800,
                             color: Colors.white,
                             tracking: -.02)),
-                    Text(coop.isEmpty ? role : '$role · $coop',
+                    Text(coop.isEmpty ? role : '$role, $coop',
                         style: jakarta(14,
                             weight: FontWeight.w600,
                             color: AppColors.white(.75))),

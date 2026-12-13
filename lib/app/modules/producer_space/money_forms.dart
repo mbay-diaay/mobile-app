@@ -92,7 +92,7 @@ class _ExpenseFormViewState extends State<ExpenseFormView> {
       });
       HapticFeedback.mediumImpact();
       Get.back();
-      showToast('Charge enregistrée · ${fcfa(_value)}',
+      showToast('Charge enregistrée, ${fcfa(_value)}',
           icon: Symbols.check_circle_rounded);
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.userMessage);
@@ -753,7 +753,10 @@ class _CropPicker extends StatelessWidget {
     final custom = value != null && !all.contains(value);
     return Wrap(spacing: 8, runSpacing: 8, children: [
       for (final c in all)
-        FormChoice(label: c, on: value == c, onTap: () => onChanged(c)),
+        FormChoice(
+            label: cropLabel(c),
+            on: value == c,
+            onTap: () => onChanged(c)),
       FormChoice(
         label: custom ? value! : 'Autre…',
         icon: Symbols.edit_rounded,
@@ -854,15 +857,17 @@ class _DatePicker extends StatelessWidget {
                 children: [
                   Text(
                       i == 0
-                          ? 'Auj.'
-                          : (i == 1 ? 'Hier' : weekDays[d.weekday - 1]),
+                          ? 'date.today'.tr
+                          : (i == 1
+                              ? 'date.yesterday'.tr
+                              : weekDays[d.weekday - 1]),
                       style: jakarta(12.5,
                           weight: FontWeight.w700,
                           color: on ? AppColors.lime : AppColors.muted)),
                   Text('${d.day}',
                       style: display(24,
                           color: on ? Colors.white : AppColors.ink)),
-                  Text(monthsLong[d.month - 1].substring(0, 3),
+                  Text(localizedMonthShort(d.month),
                       style: jakarta(12,
                           color: on ? AppColors.white(.7) : AppColors.muted)),
                 ],

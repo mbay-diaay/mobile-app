@@ -29,17 +29,24 @@ class MoneyTab extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Mes finances', style: display(30, color: Colors.white)),
+            Text('prod.money.title'.tr, style: display(30, color: Colors.white)),
             const SizedBox(height: 4),
             Obx(() => Text(
-                  'Encaissé ${fcfa(d.salesPaid.value)} · Dépensé ${fcfa(d.expensesTotal.value)}',
+                  'prod.money.summary'.trParams({
+                    'paid': fcfa(d.salesPaid.value),
+                    'spent': fcfa(d.expensesTotal.value),
+                  }),
                   style: jakarta(14,
                       weight: FontWeight.w600, color: AppColors.white(.75)),
                 )),
             const SizedBox(height: 16),
             Obx(() => _Segments(
                   index: shell.moneyTab.value,
-                  labels: const ['Charges', 'Ventes', 'Crédits'],
+                  labels: [
+                    'prod.money.expenses'.tr,
+                    'prod.money.sales'.tr,
+                    'prod.money.credits'.tr,
+                  ],
                   onChanged: (i) {
                     HapticFeedback.selectionClick();
                     shell.moneyTab.value = i;
@@ -226,14 +233,13 @@ class _ExpensesList extends StatelessWidget {
       return _ListFrame(
         isEmpty: list.isEmpty,
         top: _AddButton(
-          label: 'Ajouter une charge',
+          label: 'prod.home.tileExpense'.tr,
           onTap: () => Get.toNamed(Routes.producerExpenseNew),
         ),
-        empty: const SpaceEmpty(
+        empty: SpaceEmpty(
           icon: Symbols.receipt_long_rounded,
-          title: 'Aucune charge pour l\'instant',
-          text:
-              'Notez vos dépenses (semences, engrais, main-d\'œuvre, transport…) pour connaître ce que vous gagnez vraiment.',
+          title: 'prod.money.noExpenseTitle'.tr,
+          text: 'prod.money.noExpenseText'.tr,
         ),
         children: [
           FadeSlideIn(child: _Breakdown(list, total: d.expensesTotal.value)),
@@ -242,9 +248,14 @@ class _ExpensesList extends StatelessWidget {
             delay: Motion.stagger(1),
             child: LedgerCard(
               icon: Symbols.receipt_long_rounded,
-              title: 'Toutes mes charges',
-              sub:
-                  '${list.length} charge${list.length > 1 ? 's' : ''} · ${fcfa(d.expensesTotal.value)}',
+              title: 'prod.money.allExpenses'.tr,
+              sub: (list.length > 1
+                      ? 'prod.money.expenseCountPl'
+                      : 'prod.money.expenseCount')
+                  .trParams({
+                'n': '${list.length}',
+                'total': fcfa(d.expensesTotal.value),
+              }),
               rows: [for (final e in list) LedgerRow(expense: e)],
               dates: [for (final e in list) e.date],
             ),
@@ -457,15 +468,19 @@ class LedgerRow extends StatelessWidget {
             s.state == SaleState.refused ? AppColors.redInk : AppColors.forest,
           );
     final title = e != null
-        ? (e.label.isEmpty ? expenseCategoryLabel(e.category) : e.label)
-        : 'Vente · ${s!.crop}';
+        ? (e.label.isEmpty
+            ? expenseCategoryLabel(e.category)
+            : displayFreeLabel(e.label))
+        : 'prod.money.saleTitle'.trParams({'crop': cropLabel(s!.crop)});
     final sub = e != null
-        ? [expenseCategoryLabel(e.category), if (e.crop.isNotEmpty) e.crop]
-            .join(' · ')
-        : [
+        ? uiJoin([
+            expenseCategoryLabel(e.category),
+            if (e.crop.isNotEmpty) cropLabel(e.crop),
+          ])
+        : uiJoin([
             _kg(s!.quantityKg),
             if (s.buyer.isNotEmpty) s.buyer,
-          ].join(' · ');
+          ]);
     final amount = e != null ? '−${fcfa(e.amount)}' : '+${fcfa(s!.total)}';
     final amountColor = e != null
         ? AppColors.redInk
@@ -511,7 +526,9 @@ class LedgerRow extends StatelessWidget {
               padding: const EdgeInsets.only(left: 52, top: 6),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Text('Motif : ${s.refusalReason}',
+                child: Text(
+                    'prod.money.motif'
+                        .trParams({'reason': s.refusalReason}),
                     style: jakarta(12,
                         weight: FontWeight.w700, color: AppColors.redInk)),
               ),
@@ -530,9 +547,9 @@ class _MiniState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (label, color) = switch (s) {
-      SaleState.pending => ('à valider', AppColors.amberIcon),
-      SaleState.validated => ('validée', AppColors.forest),
-      SaleState.refused => ('refusée', AppColors.redInk),
+      SaleState.pending => ('sale.pending'.tr, AppColors.amberIcon),
+      SaleState.validated => ('sale.validated'.tr, AppColors.forest),
+      SaleState.refused => ('sale.refused'.tr, AppColors.redInk),
     };
     return Text(label,
         style: jakarta(11, weight: FontWeight.w800, color: color));
@@ -566,7 +583,10 @@ Future<void> showExpenseDetail(Expense e) => Get.bottomSheet<void>(
                 Text(expenseCategoryLabel(e.category),
                     style: jakarta(13,
                         weight: FontWeight.w700, color: AppColors.muted)),
-                Text(e.label.isEmpty ? 'Charge' : e.label,
+                Text(
+                    e.label.isEmpty
+                        ? 'prod.money.expense'.tr
+                        : displayFreeLabel(e.label),
                     style: display(22, color: AppColors.ink)),
               ],
             ),
@@ -581,28 +601,33 @@ Future<void> showExpenseDetail(Expense e) => Get.bottomSheet<void>(
         SpaceCard(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
           child: Column(children: [
-            DetailLine('Date', dayLabel(e.date)),
-            if (e.crop.isNotEmpty) DetailLine('Culture', e.crop),
-            if (e.campaign.isNotEmpty) DetailLine('Campagne', e.campaign),
-            if (e.plotCode.isNotEmpty) DetailLine('Parcelle', e.plotCode),
-            DetailLine('Saisie par', e.mine ? 'Moi' : 'Ma coopérative'),
+            DetailLine('prod.money.date'.tr, dayLabel(e.date)),
+            if (e.crop.isNotEmpty)
+              DetailLine('prod.money.crop'.tr, cropLabel(e.crop)),
+            if (e.campaign.isNotEmpty)
+              DetailLine('prod.money.campaign'.tr, e.campaign),
+            if (e.plotCode.isNotEmpty)
+              DetailLine('prod.money.plot'.tr, e.plotCode),
+            DetailLine(
+                'prod.money.enteredBy'.tr,
+                e.mine ? 'prod.money.byMe'.tr : 'prod.money.byCoop'.tr),
           ]),
         ),
         const SizedBox(height: 16),
         if (e.mine)
           _DangerButton(
-            label: 'Annuler cette charge',
+            label: 'prod.money.cancelExpense'.tr,
             onTap: () async {
               final reason = await askCancelReason(
-                title: 'Annuler la charge ?',
-                message:
-                    'Elle ne comptera plus dans vos totaux. Indiquez pourquoi.',
+                title: 'prod.money.cancelExpenseTitle'.tr,
+                message: 'prod.money.cancelExpenseMsg'.tr,
               );
               if (reason == null) return;
               try {
                 await Get.find<ProducerSpace>().cancelExpense(e, reason);
                 Get.back();
-                showToast('Charge annulée', icon: Symbols.check_circle_rounded);
+                showToast('prod.money.expenseCancelled'.tr,
+                    icon: Symbols.check_circle_rounded);
               } on ApiException catch (err) {
                 showToast(err.userMessage, icon: Symbols.error_rounded);
               }
@@ -610,7 +635,7 @@ Future<void> showExpenseDetail(Expense e) => Get.bottomSheet<void>(
           )
         else
           Text(
-            'Cette charge a été saisie par votre coopérative : seule elle peut la modifier.',
+            'prod.money.expenseCoopOnly'.tr,
             textAlign: TextAlign.center,
             style: jakarta(13.5, color: AppColors.muted, height: 1.45),
           ),
@@ -673,7 +698,7 @@ class _SalesListState extends State<_SalesList> {
         isEmpty: all.isEmpty,
         top: Column(children: [
           _AddButton(
-            label: 'Déclarer une vente',
+            label: 'prod.money.addSale'.tr,
             dark: true,
             onTap: () => Get.toNamed(Routes.producerSaleNew),
           ),
@@ -684,20 +709,24 @@ class _SalesListState extends State<_SalesList> {
                 scrollDirection: Axis.horizontal,
                 children: [
                   _FilterChip(
-                      label: 'Toutes · ${all.length}',
+                      label: 'prod.money.filterAll'
+                          .trParams({'n': '${all.length}'}),
                       on: _filter == null,
                       onTap: () => setState(() => _filter = null)),
                   _FilterChip(
-                      label: 'À valider · ${n(SaleState.pending)}',
+                      label: 'prod.money.filterPending'
+                          .trParams({'n': '${n(SaleState.pending)}'}),
                       on: _filter == SaleState.pending,
                       onTap: () => setState(() => _filter = SaleState.pending)),
                   _FilterChip(
-                      label: 'Validées · ${n(SaleState.validated)}',
+                      label: 'prod.money.filterValidated'
+                          .trParams({'n': '${n(SaleState.validated)}'}),
                       on: _filter == SaleState.validated,
                       onTap: () =>
                           setState(() => _filter = SaleState.validated)),
                   _FilterChip(
-                      label: 'Refusées · ${n(SaleState.refused)}',
+                      label: 'prod.money.filterRefused'
+                          .trParams({'n': '${n(SaleState.refused)}'}),
                       on: _filter == SaleState.refused,
                       onTap: () => setState(() => _filter = SaleState.refused)),
                 ],
@@ -705,24 +734,29 @@ class _SalesListState extends State<_SalesList> {
             ),
           const SizedBox(height: 12),
         ]),
-        empty: const SpaceEmpty(
+        empty: SpaceEmpty(
           icon: Symbols.storefront_rounded,
-          title: 'Aucune vente déclarée',
-          text:
-              'Déclarez vos ventes : votre coopérative les valide, puis elles comptent dans vos totaux.',
+          title: 'prod.money.noSaleTitle'.tr,
+          text: 'prod.money.noSaleText'.tr,
         ),
         children: [
           FadeSlideIn(
             child: LedgerCard(
               icon: Symbols.storefront_rounded,
               title: switch (_filter) {
-                SaleState.pending => 'Ventes à valider',
-                SaleState.validated => 'Ventes validées',
-                SaleState.refused => 'Ventes refusées',
-                null => 'Toutes mes ventes',
+                SaleState.pending => 'prod.money.salesPendingTitle'.tr,
+                SaleState.validated => 'prod.money.salesValidatedTitle'.tr,
+                SaleState.refused => 'prod.money.salesRefusedTitle'.tr,
+                null => 'prod.money.allSales'.tr,
               },
-              sub:
-                  '${list.length} vente${list.length > 1 ? 's' : ''} · ${fcfa(list.fold<int>(0, (t, x) => t + x.total))}',
+              sub: (list.length > 1
+                      ? 'prod.money.saleCountPl'
+                      : 'prod.money.saleCount')
+                  .trParams({
+                'n': '${list.length}',
+                'total':
+                    fcfa(list.fold<int>(0, (t, x) => t + x.total)),
+              }),
               rows: [for (final x in list) LedgerRow(sale: x)],
               dates: [for (final x in list) x.date],
             ),
@@ -769,7 +803,7 @@ Future<void> showSaleDetail(Sale s) => Get.bottomSheet<void>(
       SpaceSheet(children: [
         Row(children: [
           Expanded(
-            child: Text('${s.crop} · ${_kg(s.quantityKg)}',
+            child: Text('${cropLabel(s.crop)}, ${_kg(s.quantityKg)}',
                 style: display(22, color: AppColors.ink)),
           ),
           StatePill.sale(s.state),
@@ -947,7 +981,7 @@ class _CreditCard extends StatelessWidget {
             ]),
             const SizedBox(height: 4),
             Text(
-                'Accordé le ${dayLabel(c.grantedAt)} · ${fcfa(c.amount)}${c.ratePct > 0 ? ' à ${c.ratePct.toStringAsFixed(c.ratePct % 1 == 0 ? 0 : 1)} %' : ''}',
+                'Accordé le ${dayLabel(c.grantedAt)}, ${fcfa(c.amount)}${c.ratePct > 0 ? ' à ${c.ratePct.toStringAsFixed(c.ratePct % 1 == 0 ? 0 : 1)} %' : ''}',
                 style: jakarta(13, color: AppColors.muted)),
             const SizedBox(height: 14),
             Row(crossAxisAlignment: CrossAxisAlignment.end, children: [

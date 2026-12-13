@@ -6,6 +6,7 @@ import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../data/mock_data.dart' show Producer;
+import '../../i18n/domain_labels.dart';
 import '../../routes/app_routes.dart';
 import '../../services/network_service.dart';
 import '../../services/session_service.dart';
@@ -38,32 +39,7 @@ class HomeTab extends StatelessWidget {
   }
 }
 
-String _frenchDate(DateTime d) {
-  const days = [
-    'lundi',
-    'mardi',
-    'mercredi',
-    'jeudi',
-    'vendredi',
-    'samedi',
-    'dimanche'
-  ];
-  const months = [
-    'janvier',
-    'février',
-    'mars',
-    'avril',
-    'mai',
-    'juin',
-    'juillet',
-    'août',
-    'septembre',
-    'octobre',
-    'novembre',
-    'décembre'
-  ];
-  return '${days[d.weekday - 1]} ${d.day} ${months[d.month - 1]}';
-}
+String _localizedDate(DateTime d) => localizedLongDate(d);
 
 void _goTab(int i) => Get.find<ShellController>().go(i);
 
@@ -294,7 +270,7 @@ class _HomeOnline extends StatelessWidget {
                             weight: FontWeight.w800,
                             color: Colors.white,
                             tracking: -.02)),
-                    Text('${_frenchDate(DateTime.now())} · ${s.scoop}',
+                    Text(uiJoin([_localizedDate(DateTime.now()), s.scoop]),
                         style: jakarta(11, color: AppColors.white(.6))),
                   ]),
             ),
@@ -445,7 +421,7 @@ class _History extends StatelessWidget {
     final diff = DateTime(now.year, now.month, now.day).difference(day).inDays;
     if (diff == 0) return 'home.today'.tr;
     if (diff == 1) return 'home.yesterday'.tr;
-    final s = _frenchDate(d);
+    final s = _localizedDate(d);
     return '${s[0].toUpperCase()}${s.substring(1)}';
   }
 
@@ -497,7 +473,7 @@ class _History extends StatelessWidget {
                   style: mono(10,
                       weight: FontWeight.w700, color: AppColors.muted)),
               const SizedBox(width: 8),
-              Text('· ${items.length}',
+              Text('${items.length}',
                   style: mono(10, color: AppColors.faint)),
               const SizedBox(width: 8),
               const Expanded(

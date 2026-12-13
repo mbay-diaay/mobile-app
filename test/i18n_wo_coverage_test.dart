@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:mbay_diaay/app/i18n/app_translations.dart';
+import 'package:mbay_diaay/app/i18n/domain_labels.dart';
 import 'package:mbay_diaay/app/i18n/messages_fr.dart';
 import 'package:mbay_diaay/app/i18n/messages_wo.dart';
 
@@ -48,5 +49,37 @@ void main() {
     expect('prod.profile.logout'.tr, 'Génn');
     expect('role.producer'.tr, 'Beykat');
     expect('prod.home.tileSale'.tr, isNot(equals('Déclarer une vente')));
+    // Capture Accueil producteur (stats / date / footer / catégories).
+    expect('prod.home.charges'.tr, isNot(contains('charges')));
+    expect('prod.home.salesPending'.tr, isNot(contains('validé')));
+    expect('prod.home.fromServer'.trParams({'time': '10:47'}),
+        isNot(contains('Depuis le serveur')));
+    expect('date.sunday'.tr, 'dibéer');
+    expect('date.december'.tr, 'desàmbar');
+    expect('cat.labor'.tr, 'Liggéey');
+    expect('crop.tomato'.tr, 'Tamaate');
+    expect('crop.onion'.tr, 'Sobu');
+    expect('prod.money.expenses'.tr, 'Njëg');
+    expect('sale.validated'.tr, isNot(equals('validée')));
+    // Pas de middle-dot dans les libellés WO critiques.
+    expect('prod.home.fromServer'.trParams({'time': '10:47'}),
+        isNot(contains('·')));
+    expect('producers.count'.trParams({'count': '1', 'scoop': 'X'}),
+        isNot(contains('·')));
+  });
+
+  test('domain_labels mappe catégories et cultures', () {
+    Get.testMode = true;
+    Get.reset();
+    final t = AppTranslations();
+    Get.addTranslations(t.keys);
+    Get.locale = const Locale('wo', 'SN');
+    expect(expenseCategoryLabel("main-d'œuvre"), 'Liggéey');
+    expect(expenseCategoryLabel('intrants'), 'Intrants');
+    expect(cropLabel('Tomate'), 'Tamaate');
+    expect(cropLabel('Oignon'), 'Sobu');
+    expect(displayFreeLabel('Transport marché (seed)'), 'Transport marché');
+    expect(uiJoin(['A', 'B']), 'A, B');
+    expect(uiJoin(['A', 'B']), isNot(contains('·')));
   });
 }

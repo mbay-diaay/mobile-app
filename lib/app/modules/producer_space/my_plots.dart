@@ -247,7 +247,7 @@ class _MyPlotsPanelState extends State<MyPlotsPanel> {
         title: 'Relevées sur ce téléphone',
         sub: plots.isEmpty
             ? 'Pas encore envoyées à la coopérative'
-            : '${plots.length} parcelle${plots.length > 1 ? 's' : ''} · ${_ha(total)} ha',
+            : '${plots.length} parcelle${plots.length > 1 ? 's' : ''}, ${_ha(total)} ha',
         action: plots.isEmpty
             ? null
             : const PillLink(label: 'Relever', onTap: MyPlots.survey),
@@ -281,7 +281,7 @@ class _MyPlotsPanelState extends State<MyPlotsPanel> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                        'Gardées sur ce téléphone · envoi à la coopérative bientôt',
+                        'Gardées sur ce téléphone, envoi à la coopérative bientôt',
                         style: jakarta(11.5, color: AppColors.muted)),
                   ),
                 ]),
