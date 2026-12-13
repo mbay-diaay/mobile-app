@@ -151,7 +151,7 @@ class LegalMenuView extends StatelessWidget {
                         scheme: 'mailto',
                         path: Cradesc.email,
                         query:
-                            'subject=${Uri.encodeComponent('Mbay Diaay — question')}')),
+                            'subject=${Uri.encodeComponent('Mbay Diaay, question')}')),
                   )),
                   row(_MenuRow(
                     icon: Symbols.call_rounded,

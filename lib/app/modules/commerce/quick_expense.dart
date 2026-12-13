@@ -111,7 +111,7 @@ class QuickExpenseController extends GetxController {
       amount.clear();
       note.clear();
       producer.refresh();
-      showToast('Charge enregistrée — continuez la saisie',
+      showToast('Charge enregistrée. Continuez la saisie',
           icon: Symbols.check_circle_rounded);
       return;
     }

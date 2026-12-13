@@ -328,7 +328,7 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
                       FadeSlideIn(
                         child: Text(
                           seedMode
-                              ? 'Aperçu démo — dépenses, ventes et solde par culture ($campaign).'
+                              ? 'Aperçu démo. Dépenses, ventes et solde par culture ($campaign).'
                               : 'Dépenses effectuées, ventes encaissées ou en attente, culture par culture.',
                           style: jakarta(12.5, color: AppColors.muted),
                         ),

@@ -113,7 +113,7 @@ class PinCreateController extends GetxController {
             ? 'pin.wrong'.tr
             : 'Le code à 4 chiffres que vous utilisez',
         _PinPhase.choose =>
-          'Choisissez 4 chiffres — c’est votre code, gardez-le secret',
+          'Choisissez 4 chiffres. C’est votre code, gardez-le secret',
         _PinPhase.confirm => error.value
             ? 'pin.mismatch'.tr
             : 'Retapez le même code pour confirmer',

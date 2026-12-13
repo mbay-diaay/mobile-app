@@ -109,7 +109,7 @@ class CorrectionRequestController extends GetxController {
         'cta': "Retour à l'accueil",
       });
     } catch (e) {
-      error.value = 'Demande enregistrée en local — envoi serveur impossible.';
+      error.value = 'Demande enregistrée en local. Envoi serveur impossible.';
       Get.offNamed(Routes.success, arguments: {
         'title': 'Demande enregistrée',
         'sub': '${producer.name}\n${field.value} : $to\nEn attente de synchro.',

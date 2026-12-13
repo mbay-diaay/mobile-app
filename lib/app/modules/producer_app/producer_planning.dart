@@ -303,7 +303,7 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
                             style: jakarta(15, weight: FontWeight.w800)),
                         const SizedBox(height: 4),
                         Text(
-                          'Choisissez une culture, la date de semis — la récolte estimée se calcule automatiquement.',
+                          'Choisissez une culture et la date de semis. La récolte estimée se calcule automatiquement.',
                           style:
                               jakarta(12, color: AppColors.muted, height: 1.35),
                         ),
@@ -537,7 +537,7 @@ class _ProducerStatsPageState extends State<ProducerStatsPage> {
                     Text(error!, style: jakarta(13, color: AppColors.coral))
                   else ...[
                     Text(
-                      'Vue claire de vos hectares et de la production — coopérative et personnel séparés.',
+                      'Vue claire de vos hectares et de la production. Coopérative et personnel séparés.',
                       style: jakarta(13, color: AppColors.muted, height: 1.35),
                     ),
                     const SizedBox(height: 14),

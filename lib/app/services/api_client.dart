@@ -257,7 +257,7 @@ class ApiClient extends GetxService {
           '[SESSION] skip API $method $path (seed/local — pas d’appel réseau auth)');
       throw const ApiException(
         'NETWORK',
-        'Session locale — synchronisation serveur indisponible',
+        'Session locale. Synchronisation serveur indisponible',
       );
     }
     final hadRemoteJwt = hasRemoteJwt;
@@ -323,7 +323,7 @@ class ApiClient extends GetxService {
     if (isLocalSession || protectSeedSession) {
       throw const ApiException(
         'NETWORK',
-        'Session locale — synchronisation serveur indisponible',
+        'Session locale. Synchronisation serveur indisponible',
       );
     }
     if (Get.isRegistered<NetworkService>() &&

@@ -292,7 +292,7 @@ const legalNotice = LegalDoc(
     LegalSection(
       'Éditeur',
       rows: [
-        ('Organisation', '${Cradesc.acronym} — ${Cradesc.fullName}'),
+        ('Organisation', '${Cradesc.acronym}, ${Cradesc.fullName}'),
         ('Adresse', Cradesc.address),
         ('Site', 'www.cradesc.org'),
       ],

@@ -254,8 +254,8 @@ class _ProducerCropsListPageState extends State<ProducerCropsListPage> {
                       if (i == 0) {
                         return Text(
                           seedMode
-                              ? 'Aperçu démo — touchez une culture pour la fiche (cycle, charges, CA).'
-                              : '${items.length} culture(s) — touchez pour ouvrir la fiche.',
+                              ? 'Aperçu démo. Touchez une culture pour la fiche (cycle, charges, CA).'
+                              : '${items.length} culture(s). Touchez pour ouvrir la fiche.',
                           style: jakarta(12.5, color: AppColors.muted),
                         );
                       }

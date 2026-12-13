@@ -42,7 +42,7 @@ class ProducersService extends GetxService {
     if (scoopId == null || scoopId.isEmpty) {
       throw const ApiException(
         'BAD_REQUEST',
-        'Coopérative introuvable sur le profil — impossible de créer le dossier.',
+        'Coopérative introuvable sur le profil. Impossible de créer le dossier.',
       );
     }
     // DossierDraftDto : firstName/lastName/sex/age/phone/cni/village/orgId/createMember.

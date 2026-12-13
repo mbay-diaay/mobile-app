@@ -93,7 +93,7 @@ class _ProfileTabState extends State<ProfileTab> {
     final role =
         s.appRole.value == AppRole.producer ? 'Producteur' : 'Technicien';
     final body = Uri.encodeComponent(
-        '\n\n—\nMbay Diaay v0.1.0 · $role · ${s.profile.value?.name ?? ''}');
+        '\n\nMbay Diaay v0.1.0 · $role · ${s.profile.value?.name ?? ''}');
     await Get.bottomSheet<void>(
       _HelpSheet(
         onMail: () => openExternal(Uri.parse(

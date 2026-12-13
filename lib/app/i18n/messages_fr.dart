@@ -74,7 +74,7 @@ const Map<String, String> messagesFr = {
       'Consultez vos parcelles, votre calendrier, et demandez une correction.',
   'auth.prod.preview': 'Aperçu design (sans compte)',
   'auth.prod.seed': 'Accès seed local · Aïssa Diop (77 000 00 00)',
-  'auth.prod.phoneOnly': 'Connexion par numéro de téléphone — pas d’e-mail.',
+  'auth.prod.phoneOnly': 'Connexion par numéro de téléphone, pas d’e-mail.',
   'auth.prod.login': 'Connexion',
   'auth.prod.register': 'Créer mon compte',
   'auth.prod.phone': 'Téléphone',

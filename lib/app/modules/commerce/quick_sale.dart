@@ -81,7 +81,7 @@ class QuickSaleController extends GetxController {
       price.clear();
       seller.clear();
       producer.refresh();
-      showToast('Vente enregistrée — saisissez la suivante',
+      showToast('Vente enregistrée. Saisissez la suivante',
           icon: Symbols.check_circle_rounded);
       return;
     }

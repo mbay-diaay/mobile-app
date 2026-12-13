@@ -89,7 +89,7 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
         ready = true;
         if (points.isEmpty) {
           error =
-              'Pas encore de GPS — le technicien doit relever vos parcelles.';
+              'Pas encore de GPS. Le technicien doit relever vos parcelles.';
         }
       });
     } catch (_) {
@@ -124,7 +124,7 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
       ready = true;
       points = pts;
       error = pts.isEmpty
-          ? 'Pas encore de GPS — le technicien doit relever vos parcelles.'
+          ? 'Pas encore de GPS. Le technicien doit relever vos parcelles.'
           : null;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) => _fitAll());
@@ -137,7 +137,7 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
       loading = false;
       ready = true;
       error = pts.isEmpty
-          ? 'Pas encore de GPS — le technicien doit relever vos parcelles.'
+          ? 'Pas encore de GPS. Le technicien doit relever vos parcelles.'
           : null;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) => _fitAll());
@@ -184,7 +184,7 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
         ready = true;
         if (parsed.isEmpty) {
           error =
-              'Pas encore de GPS — le technicien doit relever vos parcelles.';
+              'Pas encore de GPS. Le technicien doit relever vos parcelles.';
         } else {
           error = null;
         }

@@ -424,7 +424,7 @@ class _HeroCard extends StatelessWidget {
               Text(
                 done
                     ? (error
-                        ? 'Annuaire incomplet — réessayez ou reconnectez-vous.'
+                        ? 'Annuaire incomplet. Réessayez ou reconnectez-vous.'
                         : 'Données de votre SCOOP synchronisées.')
                     : 'Récupération de l’annuaire sur le serveur…',
                 style: jakarta(12, color: AppColors.white(.7), height: 1.4),

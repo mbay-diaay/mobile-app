@@ -1433,7 +1433,7 @@ class SessionService extends GetxService {
     } on ApiException catch (e) {
       debugPrint('[ERROR][SessionService.sendPlot] $e');
       lastSyncError.value = e.code == 'NOT_FOUND'
-          ? 'Envoi parcelle pas encore disponible sur le serveur — gardée en local.'
+          ? 'Envoi parcelle pas encore disponible sur le serveur. Gardée en local.'
           : e.userMessage;
       if (Get.isRegistered<OutboxService>()) {
         await Get.find<OutboxService>().enqueueGeneric(
@@ -1676,7 +1676,7 @@ class SessionService extends GetxService {
     } on ApiException catch (e) {
       debugPrint('[ERROR][SessionService._pushCrops] $e');
       lastSyncError.value = e.code == 'NOT_FOUND'
-          ? 'Envoi cultures pas encore disponible sur le serveur — gardées en local.'
+          ? 'Envoi cultures pas encore disponible sur le serveur. Gardées en local.'
           : e.userMessage;
       if (Get.isRegistered<OutboxService>() &&
           (e.code == 'NOT_FOUND' || e.code == 'NETWORK')) {

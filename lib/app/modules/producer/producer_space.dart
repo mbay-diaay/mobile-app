@@ -245,13 +245,13 @@ class ProducerSpaceView extends StatelessWidget {
                     icon: Symbols.checklist_rounded,
                     title: 'Compléter les cultures · PA-0018',
                     sub:
-                        'Le technicien a relevé la parcelle — déclarez les cultures.',
+                        'Le technicien a relevé la parcelle. Déclarez les cultures.',
                   )),
                   const SizedBox(height: 8),
                   item(const _ActionHint(
                     icon: Symbols.forum_rounded,
                     title: 'Réunion SCOOP · 28 nov.',
-                    sub: 'Assemblée ordinaire à Mboro — présence souhaitée.',
+                    sub: 'Assemblée ordinaire à Mboro. Présence souhaitée.',
                   )),
                   const SizedBox(height: 20),
                   item(SwipeCta.dark(

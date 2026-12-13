@@ -275,7 +275,7 @@ class _PeriodEvolutionCardState extends State<_PeriodEvolutionCard> {
                   ? 'Pas encore de saisie sur cette période.'
                   : (salesSum >= expSum
                       ? 'Les ventes couvrent les charges sur la période.'
-                      : 'Les charges dépassent les ventes — à surveiller.'),
+                      : 'Les charges dépassent les ventes. À surveiller.'),
               style: jakarta(12, color: AppColors.muted),
             ),
           ]),
@@ -583,7 +583,7 @@ class _DestinationSheet {
                   Text('Destination (hors vente)', style: display(22)),
                   const SizedBox(height: 6),
                   Text(
-                      'Autoconsommation, transformation ou perte — plus dans l’écran Vente.',
+                      'Autoconsommation, transformation ou perte. Plus dans l’écran Vente.',
                       style: jakarta(12, color: AppColors.muted)),
                   const SizedBox(height: 12),
                   Obx(() => Wrap(

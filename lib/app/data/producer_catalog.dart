@@ -296,7 +296,7 @@ class ProducerCatalog {
     ProducerAlertInfo(
       icon: Symbols.edit_note_rounded,
       title: 'Cultures à déclarer · PA-0018',
-      sub: 'Le technicien a relevé la parcelle — complétez avec votre SCOOP.',
+      sub: 'Le technicien a relevé la parcelle. Complétez avec votre SCOOP.',
       tint: AppColors.amberIconBg,
       ink: AppColors.amberInk,
     ),
@@ -372,7 +372,7 @@ class ProducerCatalog {
       ],
       phytoStatus: 'traite',
       phytoNote:
-          'Traitement mildiou effectué cette semaine — observation 7 jours.',
+          'Traitement mildiou effectué cette semaine. Observation 7 jours.',
       harvestedKg: null,
       expectedKg: 5600,
       expenses: [
@@ -430,7 +430,7 @@ class ProducerCatalog {
         ProducerCropSapStage(id: 'recolte', label: 'Récolte'),
       ],
       phytoStatus: 'sain',
-      phytoNote: 'Aucun signalement — culture saine à ce jour.',
+      phytoNote: 'Aucun signalement. Culture saine à ce jour.',
       harvestedKg: 180,
       expectedKg: 2100,
       expenses: [

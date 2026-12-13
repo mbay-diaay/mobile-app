@@ -153,7 +153,7 @@ class _PlaceholderMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
-      label: 'Logo placeholder — en attente de transmission',
+      label: 'Logo placeholder, en attente de transmission',
       child: Container(
         width: size,
         height: size,
