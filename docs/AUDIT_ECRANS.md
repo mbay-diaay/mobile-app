@@ -33,7 +33,11 @@ Objectif : challenger chaque écran ensuite, avec la langue FR/WO déjà branch�
 - Cultures › CTA enregistrer  
 - Profil › langue  
 
-À étendre écran par écran lors des challenges.
+### Mise à jour déc. 2026
+
+Shell **technicien** (Accueil / Producteurs / Todo / Carte / Profil / Sync) et shell **producteur** (nav + Accueil / Finance / Parcelles / Campagnes + labels métier) branchés `.tr` + couverture test. Détail des correctifs : [`docs/I18N_WOLOF.md`](I18N_WOLOF.md).
+
+À étendre encore : auth tech, survey, commerce rapide, corrections.
 
 ## Goulots / écarts design (priorisés)
 

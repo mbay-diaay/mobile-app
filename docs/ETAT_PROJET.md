@@ -56,8 +56,8 @@ Document de reprise + **brief direction** (copiable).
 | Stack mobile | Flutter 3.27+ / GetX / Drift (outbox) / secure storage | Continuer ; pas de rewrite |
 | API cible | `https://api.mbaydiaay.com/v1` | Aldrich owner back ; Mobile consomme le contrat OpenAPI **déployé** |
 | Front admin | Analog (`web-angular/`) = production ; React = archive | Ne plus développer dans `src/` React |
-| i18n FR / WO | GetX Translations ; WO = FR + brouillons | Relecture locuteur avant « officiel » |
-| Offline | `connectivity_plus` + bascule Profil | Réseau réel + override manuel |
+| i18n FR / WO | GetX Translations ; shell tech + producteur branchés `.tr` (déc. 2026) | Relecture locuteur avant « officiel » — `docs/I18N_WOLOF.md` |
+| Offline | `connectivity_plus` + Drift outbox + cache annuaire | Bilan à jour : `docs/OFFLINE_SYNC.md` |
 
 ### Axes restants — arbitrage
 
@@ -67,7 +67,7 @@ Document de reprise + **brief direction** (copiable).
 | **P0** | `POST /producers` + write plots/crops | **Aldrich** | Bloquant terrain write |
 | **P0** | Keystore + AAB / App Store + compte Review | **Produit / Mobile** | Bloquant soumission store |
 | **P2** | SQLCipher Drift ; permissions UI depuis `/me` | Mobile | Post-store |
-| **P3** | i18n WO complète | Mobile + locuteur | Qualité |
+| **P3** | i18n WO : relecture locuteur + restes auth/survey/commerce | Mobile + locuteur | Qualité — shell fait (`I18N_WOLOF.md`) |
 
 ---
 
@@ -119,7 +119,17 @@ Comptes : `mbay-diaay-api/docs/COMPTES_RECETTE.md` (prod : souvent `INVALID_CRED
 
 ---
 
-## 4. Fait récemment (sessions 22–25/11)
+## 4. Fait récemment
+
+### Déc. 2026 — UI / i18n (main `e8a2dcd`…`f509325`)
+
+- **Placeholders logo** : blocs « Logo » stables en attendant le symbole officiel (`BrandLogo`).
+- **Tirets cadratin** retirés des textes utilisateur (libellés, toasts, i18n).
+- **Wolof shell technicien** : Accueil / Producteurs / Todo / Carte / Profil / Sync + bascule fiable.
+- **Wolof shell producteur** : nav + Accueil / Finance / Parcelles / Campagnes (dates, catégories, labels métier via `domain_labels`) ; Profil aussi.
+- Doc : [`docs/I18N_WOLOF.md`](I18N_WOLOF.md) · bilan offline enrichi : [`docs/OFFLINE_SYNC.md`](OFFLINE_SYNC.md).
+
+### Sessions 22–25/11
 
 - Une app dual-rôle + charte producteur alignée technicien  
 - i18n FR/WO ; seed local ; offline simulé ; Espace producteur densifié  
@@ -131,7 +141,7 @@ Comptes : `mbay-diaay-api/docs/COMPTES_RECETTE.md` (prod : souvent `INVALID_CRED
 - Auth technicien, PIN secure storage, devices, shell 01–25 + vente/charge (design)  
 - `GET /producers` + cache ; outbox Drift (partiel)  
 - Survey GPS réel, cultures locales  
-- Docs auth tech/producteur, `PHASE2`, `OFFLINE_SYNC`, `AUDIT_ECRANS`
+- Docs auth tech/producteur, `PHASE2`, `OFFLINE_SYNC`, `I18N_WOLOF`, `AUDIT_ECRANS`
 
 ---
 
@@ -165,7 +175,7 @@ Voir aussi le **Brief CTO** en tête de document.
 | P2 | Permissions depuis `/me` | Mobile |
 | P2 | ~~Commit WIP~~ | Mobile (**fait**) |
 | P3 | App Review (compte pré-activé) ; masquer seed en release | Produit / Mobile |
-| P3 | i18n complète + relecture WO | Mobile + locuteur |
+| P3 | i18n : auth / survey / commerce encore FR hardcodé + relecture WO | Mobile + locuteur |
 
 ---
 
@@ -239,6 +249,7 @@ Agent : [Bugbot Mobile](2ca36dca-fcc9-4801-8d11-ba128d813822).
 - Auth producteur : `docs/AUTHENTIFICATION_PRODUCTEUR.md`  
 - Écrans : `docs/ECRANS.md`  
 - Audit design + i18n : `docs/AUDIT_ECRANS.md`  
+- i18n Wolof (correctifs déc. 2026) : `docs/I18N_WOLOF.md`  
 - Offline : `docs/OFFLINE_SYNC.md`  
 - Intégration : `docs/INTEGRATION_API.md`  
 - Swagger : https://api.mbaydiaay.com/v1/docs  

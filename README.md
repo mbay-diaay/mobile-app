@@ -18,6 +18,7 @@ Application terrain Phase 2, alignée sur la **charte graphique V2** du front we
 | **Q&A local** | [`docs/QA_LOCAL.md`](docs/QA_LOCAL.md) |
 | **Logo** | `assets/brand/` (mêmes SVG que `web-angular/public/brand/`) |
 | **État projet** | [`docs/ETAT_PROJET.md`](docs/ETAT_PROJET.md) · [`docs/INTEGRATION_API.md`](docs/INTEGRATION_API.md) |
+| **i18n / offline** | [`docs/I18N_WOLOF.md`](docs/I18N_WOLOF.md) · [`docs/OFFLINE_SYNC.md`](docs/OFFLINE_SYNC.md) |
 
 ---
 

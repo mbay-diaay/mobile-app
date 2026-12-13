@@ -1,18 +1,110 @@
-# Offline Drift + synchro réelle (technicien)
+# Offline + synchro — état réel (déc. 2026)
 
-## Drift
+Bilan aligné sur le code (`NetworkService`, Drift, outbox, `SessionService`, cache annuaire). Distingue **technicien** et **producteur**.
 
-- Base : `AppDatabase` (`lib/app/data/local/app_database.dart`)
-- Tables : `local_producers`, `outbox_entries`
-- Génération : `dart run build_runner build`
+## Architecture
 
-## Outbox (MO-40)
+```
+connectivity_plus ──► NetworkService.online
+        │                    │
+        │                    ├── OutboxService.flush() (retour réseau + boot + Sync UI)
+        │                    └── SyncController / chip « Hors ligne »
+        ▼
+AppDatabase (Drift, mbay_diaay_tech)
+  ├── local_producers   — fiches créées / hydratées localement (par tenant)
+  ├── outbox_entries    — file mutations (pending | error | sent | dead | skipped)
+  └── local_commerce    — ventes / charges / récoltes locales
 
-- `OutboxService.enqueueProducerCreate(...)` quand création hors ligne
-- `OutboxService.flush()` appelé depuis l’écran Synchronisation dès que le réseau est « en ligne »
-- Dispatch actuel : `POST /producers` via `ProducersService`
-- À étendre : plots, crops, photos, commerce, validations
+ProducerRepository — cache SharedPreferences de GET /producers (+ orgs) par tenant
+SessionService     — vérité UI en mémoire (Rx) ; PIN / tokens en secure storage
+MyPlots (producteur) — plots + cropPlans en SharedPreferences
+```
 
-## Révocation
+Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `SessionService` → `ApiClient` → `ProducerRepository` → `OutboxService` (écoute `online` + flush retardé ~2 s).
 
-`SessionService.revoke()` vide aussi la base Drift (`clearAll()`).
+### Réseau
+
+- `NetworkService` : connectivité réelle (`connectivity_plus`) **et** bascule manuelle Profil › simulation (`simulatedOffline`).
+- `online = deviceOnline && !simulatedOffline`.
+- Seul `ConnectivityResult.none` compte comme hors ligne (évite faux « offline » simulateur / filaire).
+
+### Drift
+
+- Fichier : `lib/app/data/local/app_database.dart` · tables : `tables.dart` · schéma v3 (`tenantId` sur producers + commerce).
+- Génération : `dart run build_runner build`.
+- `SessionService.revoke()` appelle `clearAll()` (outbox + local producers + commerce).
+
+### Outbox
+
+- `OutboxService.enqueueProducerCreate` / `enqueueGeneric` ; `clientMutationId` UUID ; payload tagué `_tenant`.
+- Flush : au retour réseau, au démarrage, et depuis l’écran Synchronisation.
+- Skip si hors ligne, session seed/`local:`, ou JWT distant absent.
+- Max 5 tentatives → `dead` ; routes commerce 404 legacy → `skipped` ; create producteur **rejoue** les erreurs (choix A dossiers).
+- Dispatch create producteur : `POST /dossiers` (+ upload pièces + `submit`), **pas** `POST /producers` ; puis `SessionService.reconcileProducerCreate`.
+- Autres : `dossier_document` / `producer_photo` upload ; générique `path` + `body` via `ApiClient.post`.
+- UI Sync : `markSent(flushed: n)` ne retire de `pending` que ce qui a vraiment été envoyé.
+
+---
+
+## Ce qui marche hors ligne
+
+### Technicien
+
+| Capacité | Mécanisme |
+|---|---|
+| Consulter l’annuaire déjà téléchargé | Cache `SharedPreferences` (`ProducerRepository.cached`) + `hydrateLocalProducers` Drift |
+| Créer une fiche | Mémoire + `LocalProducers` + outbox `producer/create` → dossiers au retour réseau |
+| GPS / relevé parcelle / caméra / calcul surface | 100 % local (`geolocator`, `camera`, `maps_toolkit`) — pas de tuiles carte |
+| Cultures par saison | `SessionService.cropPlans` (mémoire ; perdu au kill app sauf flux producteur prefs) |
+| Commerce vente / charge | Ledger mémoire + `LocalCommerce` Drift ; outbox `/commerce/entries` (souvent `skipped` si route absente) |
+| PIN / unlock / activation flag | Secure storage + prefs (indépendant du réseau) |
+| File « à envoyer » / Sync UI | `pending` + outbox Drift ; chip réseau |
+
+### Producteur
+
+| Capacité | Mécanisme |
+|---|---|
+| Parcelles / cultures de l’espace | `MyPlots` → `SharedPreferences` (`producer_space.my_plots` / `my_crops`) |
+| UI shell Accueil–Campagnes | Données seed / locales ; i18n WO (chrome) |
+| Auth seed locale | Pas d’API ; outbox flush no-op |
+
+---
+
+## Ce qui ne marche pas / limites
+
+| Limite | Détail |
+|---|---|
+| **Pas d’annuaire sans 1er sync** | Hors ligne froid sans cache prefs = liste vide (sauf seed / fiches Drift locales) |
+| **Plots / crops tech** | Surtout en mémoire `SessionService` ; outbox générique possible sur 404 write, mais **pas** de table Drift plots/crops |
+| **Write API plots/crops** | Prod encore lecture-first ; mutations restent locales / outbox en attente |
+| **Commerce API** | Persisté Drift ; sync réelle absente → entrées souvent `skipped` |
+| **Carte** | Fond mock ; pas de tuiles Niayes offline |
+| **Todo « À compléter »** | Encore largement mock / counters locaux |
+| **Producteur métier serveur** | Pas d’outbox Drift dédiée producteur ; finance seed = contenu libre non i18n |
+| **SQLCipher** | Drift non chiffré (P2) |
+| **Durée max offline / politique révocation** | Wipe complet = `revoke()` ; pas de TTL offline produit formalisé au-delà de la session refresh (7 j) |
+| **Seed** | Flush outbox volontairement bloqué (`isLocalSession` / `protectSeedSession`) |
+
+---
+
+## Technicien vs producteur
+
+| | Technicien | Producteur |
+|---|---|---|
+| Drift outbox | Oui (create dossiers, docs, plots génériques, commerce) | Non (parcours seed / `/me` online) |
+| Cache annuaire | Oui (`producers_cache_*`) | N/A |
+| Plots persistés | Mémoire (+ API GET si online) | Prefs `MyPlots` |
+| Flush auto | Oui si JWT réel + online | No-op en seed |
+
+---
+
+## Pour un offline « solide » (reste à faire)
+
+1. Tables Drift (ou store unifié) pour **plots + cropPlans + corrections** tech, pas seulement mémoire.  
+2. Routes API write plots/crops/commerce **stables** + rejeu outbox sans `skipped` silencieux.  
+3. SQLCipher (ou équivalent) sur Drift.  
+4. Indicateur sync branché sur compteurs outbox réels (pending / error / dead).  
+5. Politique claire : durée max hors ligne, wipe à révocation / changement de compte, réconciliation `remoteId` systématique.  
+6. Producteur : même modèle outbox si les écritures `/me/*` deviennent critiques hors ligne.
+
+Voir aussi : `docs/ETAT_PROJET.md`, `docs/STORE_ET_ALDRICH.md`, `docs/INTEGRATION_API.md`.
