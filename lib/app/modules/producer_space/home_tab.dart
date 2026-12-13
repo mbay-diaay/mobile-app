@@ -673,7 +673,10 @@ class _History extends StatelessWidget {
                       size: 14, color: AppColors.gray),
                   const SizedBox(width: 6),
                   Text(
-                      'prod.home.fromServer'.trParams({
+                      (d.fromCache.value
+                              ? 'prod.home.fromCache'
+                              : 'prod.home.fromServer')
+                          .trParams({
                         'time':
                             '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}',
                       }),

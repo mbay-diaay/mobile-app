@@ -327,9 +327,8 @@ class ApiClient extends GetxService {
       );
     }
     if (Get.isRegistered<NetworkService>() &&
-        Get.find<NetworkService>().simulatedOffline.value) {
-      throw const ApiException('NETWORK',
-          'Mode hors ligne simulé (Profil › Réseau) : requête non envoyée');
+        !Get.find<NetworkService>().online.value) {
+      throw const ApiException('NETWORK', 'Réseau indisponible');
     }
     Future<http.Response> once() async {
       final req = http.MultipartRequest(method, _uri(path))
@@ -364,13 +363,12 @@ class ApiClient extends GetxService {
 
   Future<http.Response> _send(String method, String path,
       {Object? body, Map<String, dynamic>? query}) async {
-    // Seule la simulation volontaire (Profil › Réseau) bloque l'envoi. Le
-    // détecteur de connexion de l'appareil peut se tromper (simulateur, filaire,
-    // VPN…) : on essaie toujours, une vraie coupure remonte en SocketException.
+    // Hors ligne (appareil ou simulation Profil) : fail-fast, pas de timeout 20 s.
+    // Le shell recharge depuis le cache ; un faux « none » transitoire est
+    // amorti par le debounce de NetworkService.
     if (Get.isRegistered<NetworkService>() &&
-        Get.find<NetworkService>().simulatedOffline.value) {
-      throw const ApiException('NETWORK',
-          'Mode hors ligne simulé (Profil › Réseau) : requête non envoyée');
+        !Get.find<NetworkService>().online.value) {
+      throw const ApiException('NETWORK', 'Réseau indisponible');
     }
     final req = http.Request(method, _uri(path, query))
       ..headers.addAll(_headers);

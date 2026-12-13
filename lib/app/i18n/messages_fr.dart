@@ -134,6 +134,10 @@ const Map<String, String> messagesFr = {
   'home.statProducers': 'Enregistrement des producteurs',
   'home.statPlots': 'Parcelles relevées',
   'home.statCrops': 'Cultures déclarées',
+  'home.offlineEmptyTitle': 'Annuaire pas encore téléchargé',
+  'home.offlineEmptyBody':
+      'Reconnectez-vous une fois pour charger les producteurs. Ensuite, ils resteront disponibles hors ligne.',
+  'home.offlinePendingHint': 'Envoi dès le retour du réseau.',
 
   // Shell producteur
   'prod.home.hello': 'Bonjour',
@@ -450,6 +454,9 @@ const Map<String, String> messagesFr = {
   'prod.home.notLinkedText':
       'Votre coopérative doit valider votre inscription : votre fiche producteur sera alors créée ou reliée à votre compte. Vous pourrez ensuite saisir vos charges et vos ventes.',
   'prod.home.notLinkedRetry': 'Vérifier à nouveau',
+  'prod.home.offlineEmpty':
+      'Pas de données en cache. Reconnectez-vous une fois pour charger votre espace.',
+  'prod.home.fromCache': 'Hors ligne, @time',
 
   // Finance producteur
   'prod.money.title': 'Mes finances',

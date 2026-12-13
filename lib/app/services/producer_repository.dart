@@ -29,6 +29,7 @@ List<String> missingRecordFields(Map<String, dynamic> row) {
 ///   `fetchPage` / `ProducerPage` sont prêts pour brancher un loadMore remote.
 class ProducerRepository extends GetxService {
   static const _kCache = 'producers_cache';
+  static const _kLastKey = 'producers_cache_last_key';
   static const defaultLimit = 100;
 
   final loading = false.obs;
@@ -71,14 +72,50 @@ class ProducerRepository extends GetxService {
 
   Future<List<Producer>> cached() async {
     try {
-      if (_orgs.isEmpty) await _readOrgs(Get.find<ApiClient>().tenantId);
-      final raw = (await SharedPreferences.getInstance())
-          .getString(_cacheKey(Get.find<ApiClient>().tenantId));
-      if (raw == null) return const [];
-      return [
+      final client = Get.find<ApiClient>();
+      final tenantId = client.tenantId;
+      if (_orgs.isEmpty) await _readOrgs(tenantId);
+      final prefs = await SharedPreferences.getInstance();
+      final primary = _cacheKey(tenantId);
+      var raw = prefs.getString(primary);
+      var usedKey = primary;
+      // Fallback : tenantId null au boot, ou clé historique sans suffixe.
+      if (raw == null && tenantId != null) {
+        raw = prefs.getString(_kCache);
+        if (raw != null) usedKey = _kCache;
+      }
+      if (raw == null) {
+        final last = prefs.getString(_kLastKey);
+        if (last != null && last != usedKey) {
+          raw = prefs.getString(last);
+          if (raw != null) usedKey = last;
+        }
+      }
+      if (raw == null && tenantId == null) {
+        final keys = prefs
+            .getKeys()
+            .where((k) => k == _kCache || k.startsWith('${_kCache}_'))
+            .toList()
+          ..sort();
+        for (final k in keys) {
+          raw = prefs.getString(k);
+          if (raw != null) {
+            usedKey = k;
+            break;
+          }
+        }
+      }
+      if (raw == null) {
+        debugPrint('[CACHE] producers miss tenantId=$tenantId key=$primary');
+        return const [];
+      }
+      final list = [
         for (final j in jsonDecode(raw) as List)
           fromApiJson(j as Map<String, dynamic>, scoops: _scoops, orgs: _orgs)
       ];
+      debugPrint(
+          '[CACHE] producers hit key=$usedKey n=${list.length} tenantId=$tenantId');
+      return list;
     } catch (e) {
       debugPrint('[ERROR][ProducerRepository.cached] $e');
       return const [];
@@ -156,9 +193,17 @@ class ProducerRepository extends GetxService {
       final list = [
         for (final j in items) fromApiJson(j, scoops: _scoops, orgs: _orgs)
       ];
-      (await SharedPreferences.getInstance())
-          .setString(_cacheKey(client.tenantId), jsonEncode(items));
+      final key = _cacheKey(client.tenantId);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(key, jsonEncode(items));
+      await prefs.setString(_kLastKey, key);
+      // Alias sans suffixe : utile si tenantId manque au prochain cold start.
+      if (client.tenantId != null) {
+        await prefs.setString(_kCache, jsonEncode(items));
+      }
       syncedAt.value = DateTime.now();
+      debugPrint(
+          '[CACHE] producers write key=$key n=${list.length} tenantId=${client.tenantId}');
       return list;
     } on ApiException catch (e) {
       debugPrint('[ERROR][ProducerRepository.fetch] $e');

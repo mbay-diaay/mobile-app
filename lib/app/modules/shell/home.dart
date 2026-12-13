@@ -206,40 +206,115 @@ class _HomeOffline extends StatelessWidget {
               ),
             ]),
             const SizedBox(height: 14),
-            FadeSlideIn(
-              delay: Motion.stagger(4, base: 200),
-              child: Row(children: [
-                Expanded(
-                    child: Text('home.recent'.tr,
-                        style: jakarta(16,
-                            weight: FontWeight.w800, tracking: -.01))),
-                GestureDetector(
-                  onTap: () => _goTab(1),
-                  child: Text('home.seeAll'.tr,
-                      style: jakarta(12,
-                          weight: FontWeight.w700, color: AppColors.forest)),
-                ),
-              ]),
-            ),
-            const SizedBox(height: 10),
-            // Hauteur commune : un nom sur deux lignes ne décale pas les cartes voisines.
-            Obx(() => IntrinsicHeight(
-                  child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+            Obx(() {
+              if (s.activeProducers.isEmpty) {
+                return FadeSlideIn(
+                  delay: Motion.stagger(4, base: 200),
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: AppColors.sage,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        for (var i = 0; i < s.recent.length; i++) ...[
-                          if (i > 0) const SizedBox(width: 8),
-                          Expanded(
-                            child: FadeSlideIn(
-                              key: ValueKey(s.recent[i].code),
-                              delay: Motion.stagger(5 + i, base: 200),
-                              scale: .8,
-                              child: _RecentCard(p: s.recent[i]),
+                        Text('home.offlineEmptyTitle'.tr,
+                            style: jakarta(15,
+                                weight: FontWeight.w800,
+                                color: AppColors.forest)),
+                        const SizedBox(height: 6),
+                        Text('home.offlineEmptyBody'.tr,
+                            style: jakarta(13, color: AppColors.muted)),
+                      ],
+                    ),
+                  ),
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  FadeSlideIn(
+                    delay: Motion.stagger(4, base: 200),
+                    child: Row(children: [
+                      Expanded(
+                          child: Text('home.recent'.tr,
+                              style: jakarta(16,
+                                  weight: FontWeight.w800, tracking: -.01))),
+                      GestureDetector(
+                        onTap: () => _goTab(1),
+                        child: Text('home.seeAll'.tr,
+                            style: jakarta(12,
+                                weight: FontWeight.w700,
+                                color: AppColors.forest)),
+                      ),
+                    ]),
+                  ),
+                  const SizedBox(height: 10),
+                  // Hauteur commune : un nom sur deux lignes ne décale pas les cartes voisines.
+                  IntrinsicHeight(
+                    child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var i = 0; i < s.recent.length; i++) ...[
+                            if (i > 0) const SizedBox(width: 8),
+                            Expanded(
+                              child: FadeSlideIn(
+                                key: ValueKey(s.recent[i].code),
+                                delay: Motion.stagger(5 + i, base: 200),
+                                scale: .8,
+                                child: _RecentCard(p: s.recent[i]),
+                              ),
                             ),
-                          ),
-                        ],
-                      ]),
-                )),
+                          ],
+                        ]),
+                  ),
+                  if (s.pending.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    FadeSlideIn(
+                      delay: Motion.stagger(8, base: 200),
+                      child: Pressable(
+                        onTap: () => Get.toNamed(Routes.sync),
+                        child: Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                              color: AppColors.amberSoft,
+                              borderRadius: BorderRadius.circular(24)),
+                          child: Row(children: [
+                            const IconTile(Symbols.cloud_off_rounded,
+                                size: 48,
+                                radius: 16,
+                                bg: AppColors.amberInk,
+                                fg: AppColors.amberSoft,
+                                iconSize: 24),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                        'home.pendingCount'.trParams({
+                                          'count': '${s.pending.length}'
+                                        }),
+                                        style: jakarta(15,
+                                            weight: FontWeight.w800,
+                                            color: AppColors.amberInk)),
+                                    const SizedBox(height: 2),
+                                    Text('home.offlinePendingHint'.tr,
+                                        style: jakarta(12.5,
+                                            color: AppColors.amberInk)),
+                                  ]),
+                            ),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  const _History(),
+                ],
+              );
+            }),
           ],
         ),
       ),

@@ -1,8 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../i18n/domain_labels.dart';
 import '../../services/api_client.dart';
+import '../../services/network_service.dart';
 import '../../services/producer_me_service.dart';
 
 export '../../i18n/domain_labels.dart';
@@ -271,6 +275,11 @@ class ProducerSpace extends GetxController {
   /// Heure du dernier chargement réussi depuis l'API.
   final lastLoad = Rxn<DateTime>();
 
+  /// True si les données affichées viennent du cache local (hors ligne).
+  final fromCache = false.obs;
+
+  static const _kSnap = 'producer_space_snapshot_v1';
+
   @override
   void onReady() {
     super.onReady();
@@ -309,38 +318,146 @@ class ProducerSpace extends GetxController {
     if (loading.value) return;
     loading.value = true;
     error.value = null;
+    final offline = Get.isRegistered<NetworkService>() &&
+        !Get.find<NetworkService>().online.value;
+    if (offline) {
+      final ok = await _restoreSnapshot();
+      fromCache.value = ok;
+      if (!ok) {
+        error.value = 'prod.home.offlineEmpty'.tr;
+      }
+      loading.value = false;
+      loadedOnce.value = true;
+      return;
+    }
     try {
       final s = await _api.summary();
       notLinked.value = false;
       _applySummary(s);
-      final r = await Future.wait([
-        _api.expenses(),
-        _api.sales(),
-        _api.credits(),
-        _api.plans(),
-        _api.campaigns(),
-      ]);
-      expenses.assignAll(r[0].map(Expense.fromJson));
-      sales.assignAll(r[1].map(Sale.fromJson));
-      credits.assignAll(r[2].map(Credit.fromJson));
-      plans.assignAll(r[3].map(Plan.fromJson));
-      campaigns.assignAll(r[4].map(Campaign.fromJson));
+      final expensesRaw = await _api.expenses();
+      final salesRaw = await _api.sales();
+      final creditsRaw = await _api.credits();
+      final plansRaw = await _api.plans();
+      final campaignsRaw = await _api.campaigns();
+      expenses.assignAll(expensesRaw.map(Expense.fromJson));
+      sales.assignAll(salesRaw.map(Sale.fromJson));
+      credits.assignAll(creditsRaw.map(Credit.fromJson));
+      plans.assignAll(plansRaw.map(Plan.fromJson));
+      campaigns.assignAll(campaignsRaw.map(Campaign.fromJson));
       await loadFiche();
       lastLoad.value = DateTime.now();
+      fromCache.value = false;
+      await _saveSnapshot(
+        summary: s,
+        expensesRaw: expensesRaw,
+        salesRaw: salesRaw,
+        creditsRaw: creditsRaw,
+        plansRaw: plansRaw,
+        campaignsRaw: campaignsRaw,
+        ficheRaw: Map<String, dynamic>.from(fiche),
+        ficheMissingRaw: List<String>.from(ficheMissing),
+      );
     } on ApiException catch (e) {
       if (e.code == 'NOT_LINKED' || e.status == 404) {
         notLinked.value = true;
         await _loadDossierStatus();
+      } else if (e.code == 'NETWORK') {
+        final ok = await _restoreSnapshot();
+        fromCache.value = ok;
+        error.value = ok ? null : 'prod.home.offlineEmpty'.tr;
       } else {
         error.value = e.userMessage;
       }
       if (!kReleaseMode) debugPrint('[API] ${e.debugLine}');
     } catch (e) {
-      error.value = 'Impossible de charger vos données.';
+      final ok = await _restoreSnapshot();
+      fromCache.value = ok;
+      error.value =
+          ok ? null : 'Impossible de charger vos données.';
       debugPrint('[ERROR][ProducerSpace.load] $e');
     } finally {
       loading.value = false;
       loadedOnce.value = true;
+    }
+  }
+
+  Future<void> _saveSnapshot({
+    required Map<String, dynamic> summary,
+    required List<Map<String, dynamic>> expensesRaw,
+    required List<Map<String, dynamic>> salesRaw,
+    required List<Map<String, dynamic>> creditsRaw,
+    required List<Map<String, dynamic>> plansRaw,
+    required List<Map<String, dynamic>> campaignsRaw,
+    required Map<String, dynamic> ficheRaw,
+    required List<String> ficheMissingRaw,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+          _kSnap,
+          jsonEncode({
+            'at': DateTime.now().toIso8601String(),
+            'summary': summary,
+            'expenses': expensesRaw,
+            'sales': salesRaw,
+            'credits': creditsRaw,
+            'plans': plansRaw,
+            'campaigns': campaignsRaw,
+            'fiche': ficheRaw,
+            'ficheMissing': ficheMissingRaw,
+            'notLinked': notLinked.value,
+            'dossierStatus': dossierStatus.value,
+          }));
+    } catch (e) {
+      debugPrint('[ERROR][ProducerSpace._saveSnapshot] $e');
+    }
+  }
+
+  Future<bool> _restoreSnapshot() async {
+    try {
+      final raw =
+          (await SharedPreferences.getInstance()).getString(_kSnap);
+      if (raw == null) return false;
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      final summary = m['summary'];
+      if (summary is! Map) return false;
+      notLinked.value = m['notLinked'] == true;
+      dossierStatus.value = m['dossierStatus']?.toString();
+      _applySummary(Map<String, dynamic>.from(summary));
+      expenses.assignAll([
+        for (final j in (m['expenses'] as List? ?? const []))
+          if (j is Map) Expense.fromJson(Map<String, dynamic>.from(j))
+      ]);
+      sales.assignAll([
+        for (final j in (m['sales'] as List? ?? const []))
+          if (j is Map) Sale.fromJson(Map<String, dynamic>.from(j))
+      ]);
+      credits.assignAll([
+        for (final j in (m['credits'] as List? ?? const []))
+          if (j is Map) Credit.fromJson(Map<String, dynamic>.from(j))
+      ]);
+      plans.assignAll([
+        for (final j in (m['plans'] as List? ?? const []))
+          if (j is Map) Plan.fromJson(Map<String, dynamic>.from(j))
+      ]);
+      campaigns.assignAll([
+        for (final j in (m['campaigns'] as List? ?? const []))
+          if (j is Map) Campaign.fromJson(Map<String, dynamic>.from(j))
+      ]);
+      final f = m['fiche'];
+      if (f is Map) {
+        fiche.assignAll(Map<String, dynamic>.from(f));
+      }
+      ficheMissing.assignAll([
+        for (final x in (m['ficheMissing'] as List? ?? const [])) '$x'
+      ]);
+      lastLoad.value = DateTime.tryParse('${m['at'] ?? ''}');
+      debugPrint(
+          '[ProducerSpace] snapshot OK nExp=${expenses.length} nSales=${sales.length}');
+      return true;
+    } catch (e) {
+      debugPrint('[ERROR][ProducerSpace._restoreSnapshot] $e');
+      return false;
     }
   }
 

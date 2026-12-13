@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/local/app_database.dart';
 import 'api_client.dart';
+import 'network_service.dart';
 
 /// Coopérative liée au compte.
 class Tenant {
@@ -67,17 +68,23 @@ class TenantService extends GetxService {
       }
     }
     if (!_fresh) {
-      try {
-        final data = await client.get('/me/tenants') as Map<String, dynamic>;
-        tenants.assignAll([
-          for (final j in data['items'] as List? ?? const [])
-            Tenant.fromJson(j as Map<String, dynamic>)
-        ]);
-        _fresh = true;
-        await prefs.setString(
-            _kList, jsonEncode([for (final t in tenants) t.toJson()]));
-      } on ApiException catch (e) {
-        debugPrint('[ERROR][TenantService.load] $e');
+      final offline = Get.isRegistered<NetworkService>() &&
+          !Get.find<NetworkService>().online.value;
+      if (offline) {
+        debugPrint('[TenantService] ensure skip GET (offline) — cache');
+      } else {
+        try {
+          final data = await client.get('/me/tenants') as Map<String, dynamic>;
+          tenants.assignAll([
+            for (final j in data['items'] as List? ?? const [])
+              Tenant.fromJson(j as Map<String, dynamic>)
+          ]);
+          _fresh = true;
+          await prefs.setString(
+              _kList, jsonEncode([for (final t in tenants) t.toJson()]));
+        } on ApiException catch (e) {
+          debugPrint('[ERROR][TenantService.load] $e');
+        }
       }
     }
     final active = tenants.firstWhereOrNull((t) => t.id == client.tenantId) ??

@@ -13,6 +13,10 @@ class NetworkService extends GetxService {
 
   StreamSubscription<List<ConnectivityResult>>? _sub;
   bool _deviceOnline = true;
+  Timer? _offlineDebounce;
+
+  /// Délai avant de basculer en hors ligne sur un `none` transitoire (cold start Android).
+  static const _offlineGrace = Duration(milliseconds: 1500);
 
   @override
   void onInit() {
@@ -36,9 +40,37 @@ class NetworkService extends GetxService {
   void _applyDevice(List<ConnectivityResult> results) {
     // Seul « aucun réseau » explicite compte comme hors ligne ; `other`,
     // `bluetooth`… (simulateur, filaire) ne doivent pas bloquer l'app.
-    _deviceOnline =
+    final next =
         results.isEmpty || results.any((r) => r != ConnectivityResult.none);
-    _publish();
+    if (next) {
+      // Retour en ligne : immédiat (annule un debounce offline en cours).
+      _offlineDebounce?.cancel();
+      _offlineDebounce = null;
+      _deviceOnline = true;
+      _publish();
+      return;
+    }
+    // Passage offline : grace period pour un `none` transitoire au cold start.
+    if (!_deviceOnline) {
+      _publish();
+      return;
+    }
+    _offlineDebounce?.cancel();
+    _offlineDebounce = Timer(_offlineGrace, () async {
+      try {
+        final again = await Connectivity().checkConnectivity();
+        final stillOffline = again.isNotEmpty &&
+            again.every((r) => r == ConnectivityResult.none);
+        if (stillOffline) {
+          _deviceOnline = false;
+          _publish();
+        }
+      } catch (e) {
+        debugPrint('[ERROR][NetworkService.offlineDebounce] $e');
+        _deviceOnline = false;
+        _publish();
+      }
+    });
   }
 
   void _publish() {
@@ -53,6 +85,7 @@ class NetworkService extends GetxService {
 
   @override
   void onClose() {
+    _offlineDebounce?.cancel();
     unawaited(_sub?.cancel() ?? Future.value());
     super.onClose();
   }

@@ -73,6 +73,10 @@ const Map<String, String> brouillonsWo = {
   'home.statProducers': 'Aar ay beykat',
   'home.statPlots': 'Tool yu ñu nattal',
   'home.statCrops': 'Cultures yu ñu joxe',
+  'home.offlineEmptyTitle': 'Listu beykat yi yebuwagul',
+  'home.offlineEmptyBody':
+      'Dellul ci ligne benn yoon ngir yebu ay beykat. Gannaaw loolu dinañu feeñ ci bitim ligne.',
+  'home.offlinePendingHint': 'Yónnee bu reseau dellu.',
   'prod.home.hello': 'Nanga def',
   'prod.home.online': 'Ci ligne',
   'prod.home.space': 'Sa bérab',
@@ -410,6 +414,9 @@ const Map<String, String> brouillonsWo = {
   'prod.home.notLinkedText':
       'Sa kooperatif war na settantal sa bindu: sa fiche beykat dina sosu walla jokkoo. Su ko defee man nga bind njëg ak jaay.',
   'prod.home.notLinkedRetry': 'Seetaat',
+  'prod.home.offlineEmpty':
+      'Amul données ci cache. Dellul ci ligne benn yoon ngir yebu sa bérab.',
+  'prod.home.fromCache': 'Ci bitim ligne, @time',
 
   // Finance
   'prod.money.title': 'Samay finances',

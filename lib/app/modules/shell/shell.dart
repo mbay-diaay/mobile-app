@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../core/app_theme.dart';
+import '../../services/network_service.dart';
 import '../../services/session_service.dart';
 import '../../widgets/floating_nav.dart';
 import '../../widgets/layout.dart';
@@ -31,6 +32,13 @@ class ShellController extends GetxController {
     final session = Get.find<SessionService>();
     // Seed local : aucun appel API (sinon 401 → Reconnexion).
     if (session.isDemoSeed) return;
+    final online = !Get.isRegistered<NetworkService>() ||
+        Get.find<NetworkService>().online.value;
+    if (!online) {
+      // Cold start hors ligne : rejoue le cache, zéro GET (pas de timeout 20 s).
+      session.refreshProducers();
+      return;
+    }
     // Actualise l'annuaire depuis l'API ; hors ligne, le cache local reste affiché.
     // Parcelles lues dès le lancement : le nombre de tâches est juste dès l'accueil.
     session.refreshProducers().then((_) => session.loadMissingPlots());

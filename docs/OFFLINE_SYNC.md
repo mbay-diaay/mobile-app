@@ -27,6 +27,9 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 - `NetworkService` : connectivité réelle (`connectivity_plus`) **et** bascule manuelle Profil › simulation (`simulatedOffline`).
 - `online = deviceOnline && !simulatedOffline`.
 - Seul `ConnectivityResult.none` compte comme hors ligne (évite faux « offline » simulateur / filaire).
+- **Debounce ~1,5 s** avant de basculer en offline sur un `none` transitoire (cold start Android) ; retour en ligne immédiat.
+- **`ApiClient` fail-fast** si `!online` (appareil ou simulation) : plus de timeout 20 s en chaîne au boot hors ligne.
+- **Shell / `refreshProducers`** : hors ligne → rejoue le cache prefs + Drift, **aucun** GET `tenants` / `producers` / `plots` / `activity`.
 
 ### Drift
 
@@ -52,7 +55,8 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 
 | Capacité | Mécanisme |
 |---|---|
-| Consulter l’annuaire déjà téléchargé | Cache `SharedPreferences` (`ProducerRepository.cached`) + `hydrateLocalProducers` Drift |
+| Consulter l’annuaire déjà téléchargé | Cache `SharedPreferences` (`ProducerRepository.cached`, fallback clé tenant / dernière clé) + `hydrateLocalProducers` Drift |
+| Accueil hors ligne | `_HomeOffline` : tuiles, récents, historique local, empty state si jamais syncé |
 | Créer une fiche | Mémoire + `LocalProducers` + outbox `producer/create` → dossiers au retour réseau |
 | GPS / relevé parcelle / caméra / calcul surface | 100 % local (`geolocator`, `camera`, `maps_toolkit`) — pas de tuiles carte |
 | Cultures par saison | `SessionService.cropPlans` (mémoire ; perdu au kill app sauf flux producteur prefs) |
@@ -65,7 +69,8 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 | Capacité | Mécanisme |
 |---|---|
 | Parcelles / cultures de l’espace | `MyPlots` → `SharedPreferences` (`producer_space.my_plots` / `my_crops`) |
-| UI shell Accueil–Campagnes | Données seed / locales ; i18n WO (chrome) |
+| Snapshot `/me/*` | Prefs `producer_space_snapshot_v1` (summary, ledger, plans, campagnes, fiche) servi au boot hors ligne |
+| UI shell Accueil–Campagnes | Données seed / locales / cache ; empty state si pas de snapshot |
 | Auth seed locale | Pas d’API ; outbox flush no-op |
 
 ---
@@ -74,7 +79,7 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 
 | Limite | Détail |
 |---|---|
-| **Pas d’annuaire sans 1er sync** | Hors ligne froid sans cache prefs = liste vide (sauf seed / fiches Drift locales) |
+| **Pas d’annuaire sans 1er sync** | Hors ligne froid sans cache prefs = empty state explicite (plus de page morte + timeouts) ; seed / fiches Drift locales restent |
 | **Plots / crops tech** | Surtout en mémoire `SessionService` ; outbox générique possible sur 404 write, mais **pas** de table Drift plots/crops |
 | **Write API plots/crops** | Prod encore lecture-first ; mutations restent locales / outbox en attente |
 | **Commerce API** | Persisté Drift ; sync réelle absente → entrées souvent `skipped` |
@@ -91,10 +96,17 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 
 | | Technicien | Producteur |
 |---|---|---|
-| Drift outbox | Oui (create dossiers, docs, plots génériques, commerce) | Non (parcours seed / `/me` online) |
-| Cache annuaire | Oui (`producers_cache_*`) | N/A |
+| Drift outbox | Oui (create dossiers, docs, plots génériques, commerce) | Non (parcours seed / `/me` cache) |
+| Cache annuaire / espace | Oui (`producers_cache_*` + fallback) | Snapshot prefs `/me/*` |
 | Plots persistés | Mémoire (+ API GET si online) | Prefs `MyPlots` |
 | Flush auto | Oui si JWT réel + online | No-op en seed |
+
+### Cold start Android (phase 1, déc. 2026)
+
+1. Sync au moins une fois **en ligne**.  
+2. Kill app → mode avion → rouvrir.  
+3. Attendu : shell en quelques secondes, chip « Hors ligne », annuaire / récents (tech) ou snapshot Accueil (producteur), **aucun** enchaînement de timeouts API.  
+4. Install frais hors ligne : empty state clair, pas de freeze.
 
 ---
 

@@ -15,6 +15,7 @@ import '../data/mock_data.dart';
 import '../data/local/app_database.dart';
 import 'api_client.dart';
 import 'auth_service.dart';
+import 'network_service.dart';
 import 'outbox_service.dart';
 import 'producer_repository.dart';
 import 'producers_service.dart';
@@ -502,6 +503,10 @@ class SessionService extends GetxService {
   /// au lieu d'une par producteur), pour que « À compléter » soit juste dès le lancement.
   Future<void> loadMissingPlots() async {
     if (_loadingMissingPlots || !producers.any(_plotsUnknown)) return;
+    if (Get.isRegistered<NetworkService>() &&
+        !Get.find<NetworkService>().online.value) {
+      return;
+    }
     _loadingMissingPlots = true;
     final tenant = _activeTenantId;
     try {
@@ -718,6 +723,10 @@ class SessionService extends GetxService {
   /// Dossiers remplis, parcelles relevées et cultures déclarées aujourd'hui par ce compte.
   Future<void> loadTodayActivity() async {
     if (isDemoSeed) return;
+    if (Get.isRegistered<NetworkService>() &&
+        !Get.find<NetworkService>().online.value) {
+      return;
+    }
     try {
       final data = await Get.find<ApiClient>().get('/me/activity/today')
           as Map<String, dynamic>;
@@ -785,7 +794,12 @@ class SessionService extends GetxService {
 
   /// Annuaire du cache local (instantané, fonctionne hors ligne).
   Future<void> restoreProducers() async {
-    applyServerProducers(await Get.find<ProducerRepository>().cached());
+    final cached = await Get.find<ProducerRepository>().cached();
+    final online = !Get.isRegistered<NetworkService>() ||
+        Get.find<NetworkService>().online.value;
+    debugPrint(
+        '[SESSION] restoreProducers n=${cached.length} online=$online tenant=$_activeTenantId');
+    applyServerProducers(cached);
     await hydrateLocalProducers();
     await hydrateCommerce();
   }
@@ -951,6 +965,19 @@ class SessionService extends GetxService {
             Get.find<ApiClient>().protectSeedSession)) {
       return null;
     }
+    final offline = Get.isRegistered<NetworkService>() &&
+        !Get.find<NetworkService>().online.value;
+    if (offline) {
+      debugPrint('[SESSION] refreshProducers skip (offline) — cache');
+      final cached = await Get.find<ProducerRepository>().cached();
+      // Ne vide pas un annuaire déjà affiché si le cache rate la clé.
+      if (cached.isNotEmpty || producers.isEmpty) {
+        applyServerProducers(cached);
+      }
+      await hydrateLocalProducers();
+      await hydrateCommerce();
+      return null;
+    }
     // La coopérative doit être connue avant de lire, sinon les sources se mélangent.
     if (appRole.value == AppRole.technician &&
         Get.isRegistered<TenantService>()) {
@@ -968,7 +995,11 @@ class SessionService extends GetxService {
       return null;
     } on ApiException catch (e) {
       debugPrint("[ERROR][SessionService.refreshProducers] $e");
-      // Hors ligne : on réhydrate quand même le journal Drift local.
+      // Hors ligne / erreur : on réhydrate le cache + Drift, sans clear.
+      final cached = await Get.find<ProducerRepository>().cached();
+      if (cached.isNotEmpty || producers.isEmpty) {
+        applyServerProducers(cached);
+      }
       await hydrateLocalProducers();
       await hydrateCommerce();
       return e;
@@ -983,6 +1014,11 @@ class SessionService extends GetxService {
     final local = producers.where((p) => p.isNew).toList();
     if (server.isEmpty) {
       if (local.isEmpty) {
+        // Cache vide : ne pas effacer un annuaire déjà en mémoire (échec clé).
+        if (producers.isNotEmpty) {
+          refreshTodoCount();
+          return;
+        }
         producers.clear();
         recent.clear();
         refreshTodoCount();
