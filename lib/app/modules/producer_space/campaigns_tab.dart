@@ -21,6 +21,7 @@ import 'money_forms.dart'
         SlashDateFormatter,
         SpaceFormScaffold;
 import 'plan_form.dart';
+import 'producer_shell.dart' show ProducerShellController;
 import 'space_data.dart';
 import 'space_widgets.dart';
 
@@ -40,6 +41,8 @@ class CampaignsTab extends StatelessWidget {
       Obx(() {
         final running = d.campaigns.where((c) => c.running).length;
         return TabHeader(
+          // Retour à l'accueil (d'où l'on arrive par « Voir tout » ou une carte).
+          onBack: () => Get.find<ProducerShellController>().go(0),
           icon: Symbols.event_available_rounded,
           title: 'prod.campaigns.title'.tr,
           summary: d.campaigns.isEmpty

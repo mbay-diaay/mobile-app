@@ -581,10 +581,14 @@ class TabHeader extends StatelessWidget {
       required this.title,
       required this.summary,
       this.loading = false,
-      this.bottom});
+      this.bottom,
+      this.onBack});
   final IconData icon;
   final String title, summary;
   final bool loading;
+
+  /// Flèche de retour à gauche du titre (onglet ouvert depuis l'accueil).
+  final VoidCallback? onBack;
 
   /// Contenu facultatif sous le titre (ex. boutons).
   final Widget? bottom;
@@ -594,6 +598,10 @@ class TabHeader extends StatelessWidget {
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
+            if (onBack != null) ...[
+              SquareIconButton.onDark(onTap: onBack, size: 38),
+              const SizedBox(width: 10),
+            ],
             IconTile(icon,
                 size: 38,
                 radius: 13,

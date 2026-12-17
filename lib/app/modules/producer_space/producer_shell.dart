@@ -66,6 +66,18 @@ class ProducerShellView extends GetView<ProducerShellController> {
   Widget build(BuildContext context) {
     // Le profil partagé lit le rôle pour masquer PIN et verrouillage.
     Get.find<SessionService>();
+    // Retour système (Android, geste iOS) : depuis un autre onglet on revient
+    // à l'Accueil au lieu de quitter l'espace producteur.
+    return Obx(() => PopScope(
+          canPop: controller.tab.value == 0,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) controller.go(0);
+          },
+          child: _scaffold(context),
+        ));
+  }
+
+  Widget _scaffold(BuildContext context) {
     return StatusBarStyle(
       dark: true,
       child: Scaffold(
