@@ -494,6 +494,7 @@ void main() {
             accountId: 'prod-A', includeUnassigned: true)),
         isNotEmpty);
     expect(session.plots['MOI'] ?? const [], isNotEmpty);
+    expect(session.cropPlans['PA-MOI'] ?? const {}, isNotEmpty);
     expect((await db.outboxByMutationId('crops:PA-TECH'))?.accountId, '');
     await session.confirmUnattributedProducerData();
     expect((await db.outboxByMutationId('me-exp-legacy'))?.accountId, 'prod-A');
@@ -686,5 +687,38 @@ void main() {
     expect((await db.plotByClientId('PA-X', accountId: ''))?.syncStatus,
         'pending');
     expect((await db.plotByClientId('PA-X', accountId: ''))?.remoteId, isNull);
+  });
+
+  test(
+      'confirmation : une ligne dont le payload prouve A n’est pas attribuée à B',
+      () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    await db.enqueueOutbox(
+      clientMutationId: 'me-exp-A',
+      entity: 'me_expense',
+      operation: 'create',
+      payloadJson: jsonEncode({
+        '_account': 'prod-A',
+        'body': {'amountFcfa': 500},
+      }),
+    );
+    final api = _FakeApi();
+    await _boot(api, db, prefs: {'producer_last_id': 'prod-B'});
+    final session = Get.find<SessionService>();
+    session.appRole.value = AppRole.producer;
+    await session.adoptProducerAccount('prod-B');
+    await session.saveProducerUser(const AuthUser(
+      id: 'prod-B',
+      email: 'b@test',
+      name: 'Bineta',
+      role: AuthUser.producerRole,
+    ));
+    expect((await db.outboxByMutationId('me-exp-A'))?.accountId, '');
+    await session.confirmUnattributedProducerData();
+    expect((await db.outboxByMutationId('me-exp-A'))?.accountId, '');
+    api.calls.clear();
+    expect(await Get.find<OutboxService>().flush(), 0);
+    expect(api.calls.where((c) => c.contains('/me/expenses')), isEmpty);
   });
 }

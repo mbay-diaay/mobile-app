@@ -525,12 +525,15 @@ FROM local_crop_plans''');
   }
 
   /// Après confirmation explicite : attribue les saisies producteur sans preuve.
+  /// Une ligne dont le payload prouve un autre compte n'est jamais attribuée.
   Future<void> confirmUnattributedProducerData(String accountId) async {
     if (accountId.isEmpty) return;
     final open = await unfinishedOutbox();
     for (final e in open) {
       if (e.accountId.isNotEmpty) continue;
       if (!await isProducerScopedOutbox(e)) continue;
+      final hint = producerAccountHint(e);
+      if (hint != null && hint != accountId) continue;
       await (update(outboxEntries)..where((t) => t.id.equals(e.id)))
           .write(OutboxEntriesCompanion(accountId: Value(accountId)));
     }
@@ -600,9 +603,12 @@ FROM local_crop_plans''');
       if (accountId.isEmpty) {
         query.where((t) => t.ownerClientId.equals('MOI').not());
       } else {
+        // Producteur : ses cultures MOI, les cultures technicien, et les
+        // plans MOI encore sans propriétaire (en attente de confirmation).
         query.where((t) =>
             t.ownerClientId.equals('MOI').not() |
-            t.accountId.equals(accountId));
+            t.accountId.equals(accountId) |
+            (t.ownerClientId.equals('MOI') & t.accountId.equals('')));
       }
     }
     return query.get();

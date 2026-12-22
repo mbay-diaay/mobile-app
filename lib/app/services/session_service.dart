@@ -1761,11 +1761,18 @@ class SessionService extends GetxService {
     ];
     cropPlans.remove(plot.code);
     if (Get.isRegistered<AppDatabase>()) {
-      final account = owner.code == 'MOI' ? producerAccountId : '';
-      await Get.find<AppDatabase>().deleteCropPlans(plot.code,
+      final db = Get.find<AppDatabase>();
+      var account = owner.code == 'MOI' ? producerAccountId : '';
+      if (owner.code == 'MOI' && account.isNotEmpty) {
+        final owned = await db.plotByClientId(plot.localId, accountId: account);
+        if (owned == null) {
+          final legacy = await db.plotByClientId(plot.localId, accountId: '');
+          if (legacy != null && legacy.ownerClientId == 'MOI') account = '';
+        }
+      }
+      await db.deleteCropPlans(plot.code,
           tenantId: _activeTenantId, accountId: account);
-      await Get.find<AppDatabase>()
-          .deletePlot(plot.localId, accountId: account);
+      await db.deletePlot(plot.localId, accountId: account);
       // Création jamais partie : on retire l’envoi, pas de DELETE serveur.
       if (plot.remoteId == null) {
         await Get.find<AppDatabase>().cancelPendingContaining(plot.localId);
