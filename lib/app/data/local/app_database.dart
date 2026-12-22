@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
@@ -282,10 +284,15 @@ FROM local_crop_plans''');
       ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)]);
     if (tenantId != null) query.where((t) => t.tenantId.equals(tenantId));
     if (accountId != null) {
-      query.where((t) =>
-          t.ownerClientId.equals('MOI').not() |
-          t.accountId.equals(accountId) |
-          t.accountId.equals(''));
+      // Technicien (accountId vide) : jamais les parcelles MOI.
+      // Producteur : ses parcelles MOI, plus les parcelles technicien.
+      if (accountId.isEmpty) {
+        query.where((t) => t.ownerClientId.equals('MOI').not());
+      } else {
+        query.where((t) =>
+            t.ownerClientId.equals('MOI').not() |
+            t.accountId.equals(accountId));
+      }
     }
     return query.get();
   }
@@ -297,29 +304,37 @@ FROM local_crop_plans''');
       ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)]);
     if (tenantId != null) query.where((t) => t.tenantId.equals(tenantId));
     if (accountId != null) {
-      query
-          .where((t) => t.accountId.equals(accountId) | t.accountId.equals(''));
+      query.where((t) => t.accountId.equals(accountId));
     }
     return query.get();
   }
 
-  Future<LocalPlot?> plotByClientId(String clientId, {String? accountId}) {
+  Future<LocalPlot?> plotByClientId(String clientId,
+      {String? accountId}) async {
     final query = select(localPlots)..where((t) => t.clientId.equals(clientId));
     if (accountId != null) {
-      query
-          .where((t) => t.accountId.equals(accountId) | t.accountId.equals(''));
+      query.where((t) => t.accountId.equals(accountId));
     }
-    return query.getSingleOrNull();
+    final rows = await query.get();
+    if (rows.length == 1) return rows.single;
+    return null;
   }
 
-  Future<LocalPlot?> plotByCode(String code, {String? accountId}) {
+  Future<LocalPlot?> plotByCode(String code, {String? accountId}) async {
     final query = select(localPlots)..where((t) => t.code.equals(code));
     if (accountId != null) {
-      query
-          .where((t) => t.accountId.equals(accountId) | t.accountId.equals(''));
+      query.where((t) => t.accountId.equals(accountId));
     }
-    return query.getSingleOrNull();
+    final rows = await query.get();
+    if (rows.length == 1) return rows.single;
+    return null;
   }
+
+  Future<List<LocalPlot>> plotsWithClientId(String clientId) =>
+      (select(localPlots)..where((t) => t.clientId.equals(clientId))).get();
+
+  Future<List<LocalPlot>> plotsWithCode(String code) =>
+      (select(localPlots)..where((t) => t.code.equals(code))).get();
 
   Future<void> markPlotSent(String clientId, String remoteId,
       {String? accountId}) {
@@ -369,7 +384,7 @@ FROM local_crop_plans''');
     }
   }
 
-  static const producerOutboxEntities = {
+  static const _producerOnlyEntities = {
     'me_expense',
     'me_sale',
     'me_campaign',
@@ -377,25 +392,118 @@ FROM local_crop_plans''');
     'me_producer',
     'me_piece',
     'dossier',
-    'dossier_document',
-    'crops',
   };
 
-  /// Rattache les lignes producteur encore sans compte (migration / 1er login).
-  Future<void> stampProducerAccount(String accountId) async {
+  Map<String, dynamic>? _payloadMap(String payloadJson) {
+    try {
+      final m = jsonDecode(payloadJson);
+      if (m is Map) return Map<String, dynamic>.from(m);
+    } catch (_) {}
+    return null;
+  }
+
+  /// Mutation producteur : `/me/*`, dossier d'adhésion, parcelle ou cultures MOI.
+  /// Les cultures technicien et les pièces d'une création de fiche restent technicien.
+  Future<bool> isProducerScopedOutbox(OutboxEntry e) async {
+    if (_producerOnlyEntities.contains(e.entity)) return true;
+    final m = _payloadMap(e.payloadJson);
+    if (e.entity == 'plot') {
+      if (m?['ownerClientId'] == 'MOI') return true;
+      final path = '${m?['path'] ?? ''}';
+      if (path.startsWith('/me/')) return true;
+      final clientId = '${m?['plotClientId'] ?? m?['clientId'] ?? ''}'.trim();
+      final plotCode = '${m?['plotCode'] ?? ''}'.trim();
+      if (clientId.isEmpty && plotCode.isEmpty) return false;
+      final rows = <LocalPlot>[
+        if (clientId.isNotEmpty) ...await plotsWithClientId(clientId),
+        if (plotCode.isNotEmpty) ...await plotsWithCode(plotCode),
+      ];
+      final tech = rows.where((r) => r.ownerClientId != 'MOI');
+      final moi = rows.where((r) => r.ownerClientId == 'MOI');
+      if (tech.isNotEmpty && moi.isEmpty) return false;
+      if (moi.isNotEmpty && tech.isEmpty) return true;
+      return false;
+    }
+    if (e.entity == 'crops') {
+      final owner = '${m?['ownerClientId'] ?? ''}'.trim();
+      if (owner == 'MOI') return true;
+      if (owner.isNotEmpty) return false;
+      final plotCode = '${m?['plotCode'] ?? m?['plotClientId'] ?? ''}'.trim();
+      if (plotCode.isEmpty) return false;
+      final plans = await cropPlansForPlot(plotCode);
+      final planTech = plans.where((r) => r.ownerClientId != 'MOI');
+      final planMoi = plans.where((r) => r.ownerClientId == 'MOI');
+      if (planTech.isNotEmpty && planMoi.isEmpty) return false;
+      if (planMoi.isNotEmpty && planTech.isEmpty) return true;
+      final plots = await plotsWithCode(plotCode);
+      final tech = plots.where((r) => r.ownerClientId != 'MOI');
+      final moi = plots.where((r) => r.ownerClientId == 'MOI');
+      if (tech.isNotEmpty && moi.isEmpty) return false;
+      if (moi.isNotEmpty && tech.isEmpty) return true;
+      return false;
+    }
+    if (e.entity == 'dossier_document') {
+      if (e.clientMutationId.startsWith('dossier-doc:')) return true;
+      final tagged = '${m?['_account'] ?? ''}';
+      return tagged.isNotEmpty;
+    }
+    return false;
+  }
+
+  String? producerAccountHint(OutboxEntry e) {
+    if (e.accountId.isNotEmpty) return e.accountId;
+    final tagged = '${_payloadMap(e.payloadJson)?['_account'] ?? ''}';
+    return tagged.isEmpty ? null : tagged;
+  }
+
+  /// Visible pour le rôle courant. Les lignes producteur sans propriétaire
+  /// restent visibles côté producteur, sans être envoyées.
+  Future<bool> outboxVisibleTo({
+    required OutboxEntry entry,
+    required bool producerSession,
+    required String accountId,
+  }) async {
+    final producerScoped = await isProducerScopedOutbox(entry);
+    if (!producerSession) return !producerScoped;
+    if (!producerScoped) return false;
+    return entry.accountId.isEmpty || entry.accountId == accountId;
+  }
+
+  /// Envoyable sous le JWT courant. Une ligne producteur sans compte attribué
+  /// ne part sous aucun JWT.
+  Future<bool> outboxSendableBy({
+    required OutboxEntry entry,
+    required bool producerSession,
+    required String accountId,
+  }) async {
+    final producerScoped = await isProducerScopedOutbox(entry);
+    if (!producerSession) {
+      return !producerScoped && entry.accountId.isEmpty;
+    }
+    if (!producerScoped || accountId.isEmpty) return false;
+    if (entry.accountId == accountId) return true;
+    final hint = producerAccountHint(entry);
+    return hint == accountId;
+  }
+
+  /// Attribue les lignes producteur legacy. N'écrase jamais une entrée technicien.
+  /// [soleKnownProducer] : un seul compte producteur a été utilisé sur ce téléphone.
+  Future<void> stampProducerAccount(
+    String accountId, {
+    required bool soleKnownProducer,
+  }) async {
     if (accountId.isEmpty) return;
     final open = await unfinishedOutbox();
     for (final e in open) {
       if (e.accountId.isNotEmpty) continue;
-      var producerScoped = producerOutboxEntities.contains(e.entity);
-      if (!producerScoped && e.entity == 'plot') {
-        producerScoped = e.payloadJson.contains('"ownerClientId":"MOI"') ||
-            e.payloadJson.contains('"path":"/me/plots"');
-      }
-      if (!producerScoped) continue;
+      if (!await isProducerScopedOutbox(e)) continue;
+      final hint = producerAccountHint(e);
+      final assign = hint ?? (soleKnownProducer ? accountId : null);
+      if (assign != accountId) continue;
       await (update(outboxEntries)..where((t) => t.id.equals(e.id)))
           .write(OutboxEntriesCompanion(accountId: Value(accountId)));
     }
+    if (!soleKnownProducer) return;
     await (update(localPlots)
           ..where(
               (t) => t.ownerClientId.equals('MOI') & t.accountId.equals('')))
@@ -431,10 +539,13 @@ FROM local_crop_plans''');
     final query = select(localCropPlans);
     if (tenantId != null) query.where((t) => t.tenantId.equals(tenantId));
     if (accountId != null) {
-      query.where((t) =>
-          t.ownerClientId.equals('MOI').not() |
-          t.accountId.equals(accountId) |
-          t.accountId.equals(''));
+      if (accountId.isEmpty) {
+        query.where((t) => t.ownerClientId.equals('MOI').not());
+      } else {
+        query.where((t) =>
+            t.ownerClientId.equals('MOI').not() |
+            t.accountId.equals(accountId));
+      }
     }
     return query.get();
   }

@@ -41,7 +41,7 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 ### Drift
 
 - Fichier : `lib/app/data/local/app_database.dart` · tables : `tables.dart` · schéma **v6**.
-- Migration v5 → v6 : colonnes `accountId`, nouvelles clés primaires parcelles / cultures.
+- Migration v5 → v6 : colonnes `accountId`, nouvelles clés primaires parcelles / cultures. Ouverture v3 ou v4 → v6 : les tables absentes sont créées au schéma actuel (déjà avec `accountId`) ; `addColumn` n’est appliqué que si la table existait déjà, pour éviter un double ajout.
 - Génération : `dart run build_runner build`.
 - `SessionService.revoke()` **attend** `clearCache()` et `clearAll()` avant de continuer, purge aussi `ReadCache` et les snapshots producteur (clés isolées comprises).
 - D’anciennes lignes outbox au statut `skipped` restent lisibles comme closes ; ce statut n’est plus écrit.
@@ -51,8 +51,8 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 1. **Toujours** persister en local **avant** le réseau (fiche → `local_producers` ; parcelle → `local_plots` + `contourJson` ; cultures → `local_crop_plans` ; édition fiche / parcelle ; charges et ventes producteur → snapshot ; dossier → cache prefs). La persistance Drift est attendue avant l’écran de succès.
 2. Enqueue outbox (`clientMutationId` + `clientCode` / `clientId`) même online. Cultures : une entrée stable `crops:{plotCode}`. Édition fiche : `producer-update:{code}`. Validation parcelle : `plot-validate:{localId}` même sans `remoteId` (le flush lève `WAIT:`). Mutations producteur : colonne `accountId` + payload `_account`.
 3. Tenter l’appel API ; succès réel → reconcile `remoteId` + **marquer l’entrée `sent` tout de suite**. Un NETWORK (même avalé par `runWithRetry`) laisse l’entrée `pending`.
-4. Flush ordonné : `producer/create` → `producer/update` → `plot/create` → `plot/update|validate` → `crops/sync` → campagnes → plans → reste. Le flush appelle le vrai `OutboxService.flush()` (succès, retry, WAIT, marquage sent). Une entrée d’un autre compte producteur est ignorée, jamais envoyée sous le JWT courant.
-5. `loadPlots` : lit d’abord les parcelles locales `pending` (et celles encore dans l’outbox), **puis** merge le GET. Une update locale n’est jamais réécrite en `synced` avant ce merge.
+4. Flush ordonné : `producer/create` → `producer/update` → `plot/create` → `plot/update|validate` → `crops/sync` → campagnes → plans → reste. Le flush appelle le vrai `OutboxService.flush()` (succès, retry, WAIT, marquage sent). Une entrée d’un autre compte producteur est ignorée, jamais envoyée sous le JWT courant. Une ligne producteur legacy encore sans `accountId` ne part sous aucun JWT.
+5. `loadPlots` : lit d’abord les parcelles locales `pending` (et celles encore dans l’outbox), **puis** merge le GET. Une update locale n’est jamais réécrite en `synced` avant ce merge. L’écriture Drift du serveur (`persistLocalPlot` / `persistCropPlans`) est **attendue**, pour qu’un kill juste après le GET ne perde pas la copie locale.
 6. Boot : `hydrateLocalProducers()` réapplique village, archive, édition Drift si l’outbox n’a pas confirmé. `hydrateLocalPlots()` réinjecte le pending par-dessus la mémoire. `hydrateLocalCropPlans()` + `refreshPendingFromOutbox()`.
 
 ### Merge et hydratation
@@ -69,6 +69,11 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 - Flush : au retour réseau, au démarrage, depuis l’écran Synchronisation, et après backoff.
 - Skip du flush seulement si hors ligne, session seed/`local:`, ou JWT distant absent. **Les mutations restent en file.**
 - Isolation par compte : au changement de producteur, les saisies du précédent restent sur le téléphone, taguées, et **ne partent jamais** sous le nouveau JWT. Au retour du même compte, elles peuvent être envoyées. Même compte : rien n’est effacé.
+- Classement propriétaire : `me_*` et `dossier` sont producteur. `plot` / `crops` le sont seulement si `ownerClientId = MOI` (ou chemin `/me/`). `dossier_document` est producteur si `clientMutationId` commence par `dossier-doc:` (page dossier) ; les pièces d’une création de fiche technicien restent technicien. Une culture technicien n’est jamais attribuée à un producteur, ni bloquée pour le technicien.
+- Lignes legacy `accountId` vide : le stamp a lieu au **login producteur** et au **cold start** déjà connecté (`restoreProducerSpace`). Entrées technicien : jamais stampées par un login producteur. Entrées producteur : attribuées seulement si le payload `_account` (ou `accountId`) correspond, **ou** si un seul compte producteur est connu sur ce téléphone (`producer_known_ids_v1` + dernier / courant). Aucun compte connu, ou plusieurs : la ligne reste en attente, visible côté producteur, et n’est envoyée sous aucun JWT. L’ancien code ne listait pas tous les comptes : après migration, le dernier identifiant connu sert de seul compte tant qu’aucun second identifiant n’a été mémorisé.
+- Compteurs Sync et `refreshPendingFromOutbox` : filtrés par le compte / rôle courant. Le technicien voit ses entrées technicien.
+- `plotByClientId` / `plotByCode` : résolus avec le `accountId` de l’entrée, pour ne pas lever si deux comptes partagent le même `clientId`.
+- Dossier créé en ligne : l’id `local:` est remplacé par l’id serveur avant `load()`, pour ne pas afficher le brouillon et le dossier serveur ensemble.
 - **Backoff** : 2 s, 4 s, 8 s, 16 s, 32 s, 60 s. Erreurs réseau, `WAIT:` ou route d’écriture 404 restent `pending` sans plafond. Erreurs métier : max 5 tentatives → `dead`.
 - **Plus de skip silencieux** commerce 404 : l’entrée reste en file. L’écran de succès n’affiche `offline.commerceWait` que si le POST n’est pas confirmé.
 - Cultures producteur (`ownerClientId = MOI`) : entrée outbox `crops:{plotCode}` qui lève `WAIT:` (route `/me/crops` absente). Pas d’envoi fantôme. L’écran succès affiche `offline.cropsWait`.
@@ -116,7 +121,7 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 |---|---|
 | Cold start / consultation espace | Snapshot prefs `/me/*` isolé par compte + Drift MOI ; empty state si jamais chargé |
 | Bandeau 7 jours | Accueil espace producteur, comme le technicien |
-| Changement de compte | Isolation : stamp du compte précédent, mémoire MOI / `cropPlans` / `ProducerSpace` vidée, snapshots namespacés. L’outbox du précédent reste, elle n’est pas envoyée sous le nouveau JWT. Même compte : données gardées. Expiration : on retient l’id |
+| Changement de compte | Isolation : stamp du compte précédent, mémoire MOI / `cropPlans` / `ProducerSpace` vidée, snapshots namespacés. L’outbox du précédent reste, elle n’est pas envoyée sous le nouveau JWT. Même compte : données gardées. Expiration : on retient l’id. Cold start déjà connecté : stamp avant hydratation |
 | Parcelles | `MyPlots` → Drift ; `GET /me/plots` persisté `synced` ; hors ligne l’onglet et le sélecteur de plan lisent Drift, avec `offline.cacheHint` ou `offline.neverLoaded` |
 | Cultures | Drift isolé par compte ; outbox `WAIT:` (`/me/crops` absente) ; `offline.cropsWait` |
 | Charges et ventes | Insertion locale `local:…` + snapshot + outbox ; `sent` si le POST réussit |
@@ -163,6 +168,7 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 - **Durée max** : 7 jours sans synchro réussie (`SessionService.offlineMax`), alignée sur la durée du refresh token. Au-delà, bandeau `offline.expired` sur l’accueil technicien (hors ligne **et** en ligne) et sur l’espace producteur. **Les données locales ne sont pas effacées.**
 - **Révocation / déconnexion** : `revoke()` attend le wipe Drift, caches, PIN, rôle, snapshots producteur.
 - **Changement de compte producteur** : isolation par identifiant de compte. Les saisies non envoyées du précédent restent sur l’appareil et ne partent qu’au retour de ce compte. Même compte : données conservées.
+- **Lignes producteur legacy sans propriétaire** : jamais envoyées sous un autre JWT. Attribution au dernier compte producteur connu seulement si un seul compte a été utilisé (ou est le seul mémorisé) sur ce téléphone. Plusieurs comptes connus : restent en attente, visibles, non envoyées, jusqu’à ce qu’un identifiant enregistré corresponde.
 - **Changement de compte technicien** (reconnexion avec un autre e-mail) : `revoke()` puis message de réinitialisation.
 - Session refresh refusée (401) : reconnexion, PIN et données locales conservés, sauf autre compte.
 

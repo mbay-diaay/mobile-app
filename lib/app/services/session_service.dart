@@ -96,6 +96,7 @@ class SessionService extends GetxService {
   static const _kProdEmail = 'producer_user_email';
   static const _kProdScoop = 'producer_user_scoop';
   static const _kLastProdId = 'producer_last_id';
+  static const _kKnownProdIds = 'producer_known_ids_v1';
   late final SharedPreferences _prefs;
   final AppSecureStorage _secure = appSecureStorage;
 
@@ -209,12 +210,43 @@ class SessionService extends GetxService {
     }
     if (newId.isNotEmpty) {
       await _prefs.setString(_kLastProdId, newId);
-      if (Get.isRegistered<AppDatabase>()) {
-        await Get.find<AppDatabase>().stampProducerAccount(newId);
-      }
+      await rememberKnownProducerAccount(newId);
+      await stampCurrentProducerAccount(newId);
       if (!switched) await _migrateLegacyProducerCaches(newId);
     }
     return switched;
+  }
+
+  Set<String> knownProducerAccountIds() {
+    final ids = <String>{
+      ...(_prefs.getStringList(_kKnownProdIds) ?? const <String>[]),
+    };
+    for (final k in [_kProdId, _kLastProdId]) {
+      final v = _prefs.getString(k);
+      if (v != null && v.isNotEmpty) ids.add(v);
+    }
+    final current = producerUser.value?.id;
+    if (current != null && current.isNotEmpty) ids.add(current);
+    return ids;
+  }
+
+  Future<void> rememberKnownProducerAccount(String id) async {
+    if (id.isEmpty) return;
+    final ids = knownProducerAccountIds()..add(id);
+    await _prefs.setStringList(_kKnownProdIds, ids.toList()..sort());
+  }
+
+  /// Un seul compte producteur connu : les lignes legacy sans propriétaire
+  /// peuvent lui être attribuées. Plusieurs comptes : on n'attribue pas.
+  bool get soleKnownProducerAccount => knownProducerAccountIds().length == 1;
+
+  Future<void> stampCurrentProducerAccount(String accountId) async {
+    if (accountId.isEmpty || !Get.isRegistered<AppDatabase>()) return;
+    await rememberKnownProducerAccount(accountId);
+    await Get.find<AppDatabase>().stampProducerAccount(
+      accountId,
+      soleKnownProducer: soleKnownProducerAccount,
+    );
   }
 
   /// Copie les caches non isolés vers la clé du compte, puis les retire
@@ -239,8 +271,8 @@ class SessionService extends GetxService {
 
   /// Garde Drift / outbox / snapshot du compte précédent, vide seulement la mémoire.
   Future<void> isolateProducerAccount(String previousId) async {
-    if (Get.isRegistered<AppDatabase>() && previousId.isNotEmpty) {
-      await Get.find<AppDatabase>().stampProducerAccount(previousId);
+    if (previousId.isNotEmpty) {
+      await stampCurrentProducerAccount(previousId);
     }
     await _migrateLegacyProducerCaches(previousId);
     plots.remove('MOI');
@@ -280,6 +312,7 @@ class SessionService extends GetxService {
   /// Mémorise le producteur connecté (API ou vault local) pour le prochain boot.
   Future<void> saveProducerUser(AuthUser user) async {
     producerUser.value = user;
+    await rememberKnownProducerAccount(user.id);
     await _prefs.setString(_kProdId, user.id);
     await _prefs.setString(_kLastProdId, user.id);
     await _prefs.setString(_kProdName, user.name);
@@ -982,7 +1015,10 @@ class SessionService extends GetxService {
   /// Espace producteur : parcelles MOI + cultures + file, sans l'annuaire tech.
   Future<void> restoreProducerSpace() async {
     final id = producerAccountId;
-    if (id.isNotEmpty) await _migrateLegacyProducerCaches(id);
+    if (id.isNotEmpty) {
+      await stampCurrentProducerAccount(id);
+      await _migrateLegacyProducerCaches(id);
+    }
     await migrateProducerPlotsFromPrefs();
     await hydrateLocalPlots();
     await hydrateLocalCropPlans();
@@ -1822,10 +1858,10 @@ class SessionService extends GetxService {
       }
       if (!pendingCrops.contains(plot.code)) {
         _hydrateCropsFromPlot(m, plot.code);
-        unawaited(persistCropPlans(p, plot.code, syncStatus: 'synced'));
+        await persistCropPlans(p, plot.code, syncStatus: 'synced');
       }
       server.add(_withCrops(plot));
-      unawaited(persistLocalPlot(p, plot, syncStatus: 'synced'));
+      await persistLocalPlot(p, plot, syncStatus: 'synced');
     }
     final serverIds = {
       for (final pl in server)
@@ -1912,8 +1948,12 @@ class SessionService extends GetxService {
   Future<void> hydrateLocalPlots() async {
     if (!Get.isRegistered<AppDatabase>()) return;
     try {
-      final rows = await Get.find<AppDatabase>()
-          .allPlots(tenantId: _activeTenantId, accountId: producerAccountId);
+      final producerSession = appRole.value == AppRole.producer;
+      final rows = producerSession
+          ? await Get.find<AppDatabase>().plotsForOwner('MOI',
+              tenantId: _activeTenantId, accountId: producerAccountId)
+          : await Get.find<AppDatabase>()
+              .allPlots(tenantId: _activeTenantId, accountId: '');
       if (rows.isEmpty) return;
       final byOwner = <String, List<Plot>>{};
       for (final r in rows) {
@@ -1965,8 +2005,15 @@ class SessionService extends GetxService {
   Future<void> hydrateLocalCropPlans() async {
     if (!Get.isRegistered<AppDatabase>()) return;
     try {
-      final rows = await Get.find<AppDatabase>().allCropPlans(
-          tenantId: _activeTenantId, accountId: producerAccountId);
+      final producerSession = appRole.value == AppRole.producer;
+      final rows = [
+        for (final r in await Get.find<AppDatabase>().allCropPlans(
+            tenantId: _activeTenantId,
+            accountId: producerSession ? producerAccountId : ''))
+          if (!producerSession ||
+              (r.ownerClientId == 'MOI' && r.accountId == producerAccountId))
+            r
+      ];
       if (rows.isEmpty) return;
       final byPlot = <String, Map<int, List<Crop>>>{};
       for (final r in rows) {
@@ -2110,10 +2157,18 @@ class SessionService extends GetxService {
   Future<void> refreshPendingFromOutbox() async {
     if (!Get.isRegistered<AppDatabase>()) return;
     try {
-      final rows = await Get.find<AppDatabase>().unfinishedOutbox();
+      final db = Get.find<AppDatabase>();
+      final rows = await db.unfinishedOutbox();
+      final producerSession = appRole.value == AppRole.producer;
+      final account = producerSession ? producerAccountId : '';
       final fromOutbox = [
         for (final e in rows)
-          PendingItem(_iconForOutbox(e.entity), _labelForOutbox(e)),
+          if (await db.outboxVisibleTo(
+            entry: e,
+            producerSession: producerSession,
+            accountId: account,
+          ))
+            PendingItem(_iconForOutbox(e.entity), _labelForOutbox(e)),
       ];
       final outboxLabels = {for (final p in fromOutbox) p.label};
       pending.assignAll([
@@ -2178,7 +2233,7 @@ class SessionService extends GetxService {
     try {
       final db = Get.find<AppDatabase>();
       final existing = await db.plotByClientId(plot.localId,
-          accountId: owner.code == 'MOI' ? producerAccountId : null);
+          accountId: owner.code == 'MOI' ? producerAccountId : '');
       await db.upsertPlot(LocalPlotsCompanion(
         clientId: drift.Value(plot.localId),
         ownerClientId: drift.Value(owner.code),

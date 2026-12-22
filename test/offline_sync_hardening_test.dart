@@ -287,6 +287,14 @@ void main() {
     final api = FakeApiClient();
     await _boot(api, db);
     final outbox = Get.find<OutboxService>();
+    final session = Get.find<SessionService>();
+    session.appRole.value = AppRole.producer;
+    await session.saveProducerUser(const AuthUser(
+      id: 'prod-A',
+      email: 'a@test',
+      name: 'Awa',
+      role: AuthUser.producerRole,
+    ));
 
     await outbox.enqueueOrReplace(
       clientMutationId: 'me-exp-1',
@@ -321,6 +329,7 @@ void main() {
         status: 'pending', clearNextAttempt: true, attempts: 0);
     expect(await outbox.flush(), 1);
 
+    session.appRole.value = AppRole.technician;
     await outbox.enqueueOrReplace(
       clientMutationId: 'plot-validate:PA-WAIT',
       entity: 'plot',
@@ -542,6 +551,14 @@ void main() {
     final api = FakeApiClient();
     await _boot(api, db);
     Get.put(ProducerMeService(), permanent: true);
+    final session = Get.find<SessionService>();
+    session.appRole.value = AppRole.producer;
+    await session.saveProducerUser(const AuthUser(
+      id: 'prod-A',
+      email: 'a@test',
+      name: 'Awa',
+      role: AuthUser.producerRole,
+    ));
     final space = ProducerSpace();
     space.fiche.assignAll({'village': 'Notto', 'phone': '77'});
     await Get.find<OutboxService>().enqueueOrReplace(
@@ -562,6 +579,14 @@ void main() {
     final api = FakeApiClient();
     await _boot(api, db);
     Get.put(ProducerMeService(), permanent: true);
+    final session = Get.find<SessionService>();
+    session.appRole.value = AppRole.producer;
+    await session.saveProducerUser(const AuthUser(
+      id: 'prod-A',
+      email: 'a@test',
+      name: 'Awa',
+      role: AuthUser.producerRole,
+    ));
     final space = ProducerSpace();
     await space.savePlanLocal(
       campaign: 'Hivernage',

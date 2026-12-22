@@ -534,6 +534,21 @@ class _DossierController extends GetxController {
           if (remoteId.isNotEmpty && Get.isRegistered<SessionService>()) {
             Get.find<SessionService>().reconcileLocalId(localId, remoteId);
           }
+          if (remoteId.isNotEmpty) {
+            final i = items.indexWhere((d) => d.id == localId);
+            final raw = <String, dynamic>{
+              ...created,
+              'id': remoteId,
+              'draft': created['draft'] ?? draft,
+              'status': created['status'] ?? 'brouillon',
+            };
+            if (i >= 0) {
+              items[i] = Dossier(raw);
+            } else {
+              items.insert(0, Dossier(raw));
+            }
+            await _persistLocal();
+          }
           if (Get.isRegistered<OutboxService>()) {
             await Get.find<OutboxService>().updatePayload(localId, {
               'scoopId': scoopId,
@@ -546,6 +561,17 @@ class _DossierController extends GetxController {
             }
           }
           await load();
+          if (remoteId.isNotEmpty &&
+              items.every((d) => d.id != remoteId && d.id != localId)) {
+            items.insert(
+                0,
+                Dossier({
+                  ...created,
+                  'id': remoteId,
+                  'draft': created['draft'] ?? draft,
+                }));
+            await _persistLocal();
+          }
         }
       }
       showToast(appOffline ? 'offline.kept'.tr : 'Dossier enregistré',

@@ -62,8 +62,12 @@ class OutboxService extends GetxService {
     if (!Get.isRegistered<SessionService>()) return '';
     final s = Get.find<SessionService>();
     if (s.appRole.value != AppRole.producer) return '';
-    return s.producerUser.value?.id ?? '';
+    return s.producerAccountId;
   }
+
+  bool get _producerSession =>
+      Get.isRegistered<SessionService>() &&
+      Get.find<SessionService>().appRole.value == AppRole.producer;
 
   /// Retient la coopérative de la saisie : l'envoi partira vers elle, même si
   /// une autre est affichée au retour du réseau.
@@ -152,11 +156,23 @@ class OutboxService extends GetxService {
   Future<void> refreshCounts() async {
     try {
       final rows = await _db.unfinishedOutbox();
-      pendingCount.value = rows
+      final producerSession = _producerSession;
+      final account = producerSession ? _accountId : '';
+      final visible = <OutboxEntry>[];
+      for (final e in rows) {
+        if (await _db.outboxVisibleTo(
+          entry: e,
+          producerSession: producerSession,
+          accountId: account,
+        )) {
+          visible.add(e);
+        }
+      }
+      pendingCount.value = visible
           .where((e) => e.status == 'pending' || e.status == 'error')
           .length;
-      errorCount.value = rows.where((e) => e.status == 'error').length;
-      deadCount.value = rows.where((e) => e.status == 'dead').length;
+      errorCount.value = visible.where((e) => e.status == 'error').length;
+      deadCount.value = visible.where((e) => e.status == 'dead').length;
     } catch (e) {
       debugPrint('[ERROR][OutboxService.refreshCounts] $e');
     }
@@ -190,11 +206,18 @@ class OutboxService extends GetxService {
     var ok = 0;
     DateTime? soonestRetry;
     try {
-      final account = _accountId;
-      final pending = [
-        for (final e in await _db.pendingOutbox())
-          if (e.accountId.isEmpty || e.accountId == account) e
-      ];
+      final producerSession = _producerSession;
+      final account = producerSession ? _accountId : '';
+      final pending = <OutboxEntry>[];
+      for (final e in await _db.pendingOutbox()) {
+        if (await _db.outboxSendableBy(
+          entry: e,
+          producerSession: producerSession,
+          accountId: account,
+        )) {
+          pending.add(e);
+        }
+      }
       // Producteurs d'abord, puis parcelles, puis cultures (dépendent du plot).
       pending.sort((a, b) {
         int rank(OutboxEntry e) {
@@ -220,7 +243,13 @@ class OutboxService extends GetxService {
           soonestRetry = _earlier(soonestRetry, entry.nextAttemptAt);
           continue;
         }
-        if (!_sameProducerAccount(entry)) continue;
+        if (!await _db.outboxSendableBy(
+          entry: entry,
+          producerSession: _producerSession,
+          accountId: _producerSession ? _accountId : '',
+        )) {
+          continue;
+        }
         final attempts =
             entry.attempts > 0 ? entry.attempts : _attemptsOf(entry);
         if (attempts >= maxAttempts && entry.status == 'error') {
@@ -307,26 +336,12 @@ class OutboxService extends GetxService {
     final payload = jsonDecode(entry.payloadJson) as Map<String, dynamic>;
     final tenant = payload.remove(_kTenant) as String?;
     payload.remove(_kAccount);
+    payload['_plotAccount'] = entry.accountId;
     await _client.inTenant(tenant, () => _send(entry, payload));
   }
 
-  /// Une mutation taguée d'un autre compte producteur ne part jamais sous ce JWT.
-  bool _sameProducerAccount(OutboxEntry entry) {
-    final current = _accountId;
-    if (entry.accountId.isNotEmpty && entry.accountId != current) {
-      return false;
-    }
-    try {
-      final m = jsonDecode(entry.payloadJson);
-      if (m is Map && m[_kAccount] is String) {
-        final tagged = m[_kAccount] as String;
-        if (tagged.isNotEmpty && tagged != current) {
-          return false;
-        }
-      }
-    } catch (_) {}
-    return true;
-  }
+  String _plotAccountOf(Map<String, dynamic> payload) =>
+      '${payload['_plotAccount'] ?? ''}';
 
   Future<void> _send(OutboxEntry entry, Map<String, dynamic> payload) async {
     if (entry.entity == 'producer' && entry.operation == 'create') {
@@ -499,7 +514,9 @@ class OutboxService extends GetxService {
           ?.remoteId;
     }
     if (plotRemoteId == null && plotClientId != null) {
-      plotRemoteId = (await _db.plotByClientId(plotClientId))?.remoteId;
+      plotRemoteId = (await _db.plotByClientId(plotClientId,
+              accountId: _plotAccountOf(payload)))
+          ?.remoteId;
     }
     if (ownerRemoteId == null || plotRemoteId == null) {
       throw StateError('WAIT: Modification parcelle en attente d’ids serveur');
@@ -515,7 +532,9 @@ class OutboxService extends GetxService {
     var plotRemoteId = payload['plotRemoteId'] as String?;
     final plotClientId = payload['plotClientId'] as String?;
     if (plotRemoteId == null && plotClientId != null) {
-      plotRemoteId = (await _db.plotByClientId(plotClientId))?.remoteId;
+      plotRemoteId = (await _db.plotByClientId(plotClientId,
+              accountId: _plotAccountOf(payload)))
+          ?.remoteId;
     }
     if (ownerRemoteId == null || plotRemoteId == null) {
       // Jamais partie au serveur : rien à supprimer côté API.
@@ -777,10 +796,14 @@ class OutboxService extends GetxService {
       }
     }
     if (plotRemoteId == null && plotClientId != null) {
-      plotRemoteId = (await _db.plotByClientId(plotClientId))?.remoteId;
+      plotRemoteId = (await _db.plotByClientId(plotClientId,
+              accountId: _plotAccountOf(payload)))
+          ?.remoteId;
     }
     if (plotRemoteId == null && plotCode != null) {
-      plotRemoteId = (await _db.plotByCode(plotCode))?.remoteId;
+      plotRemoteId =
+          (await _db.plotByCode(plotCode, accountId: _plotAccountOf(payload)))
+              ?.remoteId;
     }
     if (ownerRemoteId == null || plotRemoteId == null) {
       throw StateError('WAIT: Cultures en attente de parcelle ($plotCode)');
@@ -907,7 +930,9 @@ class OutboxService extends GetxService {
       }
     }
     if (plotRemoteId == null && plotClientId != null) {
-      plotRemoteId = (await _db.plotByClientId(plotClientId))?.remoteId;
+      plotRemoteId = (await _db.plotByClientId(plotClientId,
+              accountId: _plotAccountOf(payload)))
+          ?.remoteId;
     }
     if (path == null && ownerRemoteId != null && plotRemoteId != null) {
       path = '/producers/$ownerRemoteId/plots/$plotRemoteId/validate';

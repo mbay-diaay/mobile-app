@@ -1,0 +1,569 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart' hide Value;
+import 'package:mbay_diaay/app/data/local/app_database.dart';
+import 'package:mbay_diaay/app/services/api_client.dart';
+import 'package:mbay_diaay/app/services/auth_service.dart';
+import 'package:mbay_diaay/app/services/network_service.dart';
+import 'package:mbay_diaay/app/services/outbox_service.dart';
+import 'package:mbay_diaay/app/services/producers_service.dart';
+import 'package:mbay_diaay/app/services/session_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+class _FakeApi extends ApiClient {
+  _FakeApi() : super(baseUrl: 'http://offline.test');
+
+  final calls = <String>[];
+
+  @override
+  bool get hasRemoteJwt => true;
+
+  @override
+  bool get isLocalSession => false;
+
+  @override
+  String? get accessToken => 'jwt-test';
+
+  @override
+  String? get tenantId => 'scoop-1';
+
+  @override
+  Future<T> inTenant<T>(String? id, Future<T> Function() run) => run();
+
+  @override
+  Future<dynamic> request(
+    String method,
+    String path, {
+    Object? body,
+    Map<String, dynamic>? query,
+    bool auth = true,
+  }) async {
+    calls.add('$method $path');
+    if (method == 'POST') return {'id': 'srv-1'};
+    if (method == 'PATCH') return {'ok': true};
+    return {'ok': true};
+  }
+}
+
+int _ts() => DateTime.utc(2026, 12, 1).millisecondsSinceEpoch ~/ 1000;
+
+String _json(Map<String, dynamic> m) => jsonEncode(m).replaceAll("'", "''");
+
+void _createV5(String path) {
+  final sql = sqlite3.open(path);
+  sql.execute('PRAGMA user_version = 5');
+  sql.execute('''
+CREATE TABLE local_producers (
+  client_id TEXT NOT NULL,
+  remote_id TEXT NULL,
+  code TEXT NOT NULL,
+  first_name TEXT NOT NULL,
+  last_name TEXT NOT NULL,
+  village TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  sex TEXT NOT NULL DEFAULT '',
+  org TEXT NOT NULL DEFAULT '',
+  age INTEGER NOT NULL DEFAULT 0,
+  is_new INTEGER NOT NULL DEFAULT 0 CHECK (is_new IN (0, 1)),
+  archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+  updated_at INTEGER NOT NULL,
+  tenant_id TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (client_id)
+)''');
+  sql.execute('''
+CREATE TABLE outbox_entries (
+  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  client_mutation_id TEXT NOT NULL,
+  entity TEXT NOT NULL,
+  operation TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  last_error TEXT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at INTEGER NULL
+)''');
+  sql.execute('''
+CREATE TABLE local_commerce (
+  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  label TEXT NOT NULL,
+  producer_name TEXT NOT NULL,
+  producer_code TEXT NOT NULL DEFAULT '',
+  amount REAL NOT NULL DEFAULT 0.0,
+  qty REAL NOT NULL DEFAULT 0.0,
+  unit TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT '',
+  at INTEGER NOT NULL,
+  tenant_id TEXT NOT NULL DEFAULT ''
+)''');
+  sql.execute('''
+CREATE TABLE local_plots (
+  client_id TEXT NOT NULL,
+  owner_client_id TEXT NOT NULL,
+  owner_remote_id TEXT NULL,
+  remote_id TEXT NULL,
+  code TEXT NOT NULL,
+  area_ha REAL NOT NULL DEFAULT 0.0,
+  lat REAL NULL,
+  lng REAL NULL,
+  contour_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT '',
+  status_bg INTEGER NOT NULL DEFAULT 0,
+  status_ink INTEGER NOT NULL DEFAULT 0,
+  crops TEXT NOT NULL DEFAULT '',
+  label TEXT NULL,
+  sync_status TEXT NOT NULL DEFAULT 'pending',
+  tenant_id TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (client_id)
+)''');
+  sql.execute('''
+CREATE TABLE local_crop_plans (
+  plot_code TEXT NOT NULL,
+  season INTEGER NOT NULL,
+  crops_json TEXT NOT NULL DEFAULT '[]',
+  owner_client_id TEXT NOT NULL DEFAULT '',
+  sync_status TEXT NOT NULL DEFAULT 'pending',
+  tenant_id TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (plot_code, season, tenant_id)
+)''');
+  final t = _ts();
+  sql.execute(
+      "INSERT INTO local_producers (client_id, remote_id, code, first_name, last_name, village, updated_at, tenant_id) "
+      "VALUES ('PR-1', 'rid-1', 'PR-1', 'Awa', 'Diop', 'Mboro', $t, 'scoop-1')");
+  sql.execute(
+      "INSERT INTO local_plots (client_id, owner_client_id, owner_remote_id, remote_id, code, area_ha, status, sync_status, tenant_id, updated_at) "
+      "VALUES ('PA-TECH', 'PR-1', 'rid-1', 'plot-tech', 'PA-TECH', 0.3, 'Relevée', 'pending', 'scoop-1', $t)");
+  sql.execute(
+      "INSERT INTO local_plots (client_id, owner_client_id, code, area_ha, status, sync_status, tenant_id, updated_at) "
+      "VALUES ('PA-MOI', 'MOI', 'PA-MOI', 0.2, 'Relevée', 'pending', 'scoop-1', $t)");
+  sql.execute(
+      "INSERT INTO local_crop_plans (plot_code, season, crops_json, owner_client_id, sync_status, tenant_id, updated_at) "
+      "VALUES ('PA-TECH', 0, '[{\"name\":\"Mil\",\"share\":100}]', 'PR-1', 'pending', 'scoop-1', $t)");
+  sql.execute(
+      "INSERT INTO local_crop_plans (plot_code, season, crops_json, owner_client_id, sync_status, tenant_id, updated_at) "
+      "VALUES ('PA-MOI', 0, '[{\"name\":\"Arachide\",\"share\":100}]', 'MOI', 'pending', 'scoop-1', $t)");
+  sql.execute(
+      "INSERT INTO outbox_entries (client_mutation_id, entity, operation, payload_json, status, created_at, updated_at) VALUES "
+      "('producer-update:PR-1', 'producer', 'update', '${_json({
+        'clientCode': 'PR-1',
+        'remoteId': 'rid-1',
+        'village': 'Notto'
+      })}', 'pending', $t, $t)");
+  sql.execute(
+      "INSERT INTO outbox_entries (client_mutation_id, entity, operation, payload_json, status, created_at, updated_at) VALUES "
+      "('plot-tech', 'plot', 'create', '${_json({
+        'clientId': 'PA-TECH',
+        'ownerClientId': 'PR-1',
+        'ownerRemoteId': 'rid-1',
+        'path': '/producers/rid-1/plots',
+        'body': {'areaHa': 0.3}
+      })}', 'pending', $t, $t)");
+  sql.execute(
+      "INSERT INTO outbox_entries (client_mutation_id, entity, operation, payload_json, status, created_at, updated_at) VALUES "
+      "('crops:PA-TECH', 'crops', 'sync', '${_json({
+        'plotCode': 'PA-TECH',
+        'plotClientId': 'PA-TECH',
+        'ownerClientId': 'PR-1',
+        'ownerRemoteId': 'rid-1',
+        'plotRemoteId': 'plot-tech',
+        'crops': [
+          {'name': 'Mil', 'sharePct': 100, 'season': 0}
+        ]
+      })}', 'pending', $t, $t)");
+  sql.execute(
+      "INSERT INTO outbox_entries (client_mutation_id, entity, operation, payload_json, status, created_at, updated_at) VALUES "
+      "('fiche-doc', 'dossier_document', 'upload', '${_json({
+        'dossierId': 'dos-tech',
+        'path': '/tmp/mbay-missing-cni.jpg',
+        'kind': 'cni'
+      })}', 'pending', $t, $t)");
+  sql.execute(
+      "INSERT INTO outbox_entries (client_mutation_id, entity, operation, payload_json, status, created_at, updated_at) VALUES "
+      "('me-exp-legacy', 'me_expense', 'create', '${_json({
+        'body': {'amountFcfa': 500}
+      })}', 'pending', $t, $t)");
+  sql.execute(
+      "INSERT INTO outbox_entries (client_mutation_id, entity, operation, payload_json, status, created_at, updated_at) VALUES "
+      "('crops:PA-MOI', 'crops', 'sync', '${_json({
+        'plotCode': 'PA-MOI',
+        'ownerClientId': 'MOI',
+        'crops': []
+      })}', 'pending', $t, $t)");
+  sql.execute(
+      "INSERT INTO outbox_entries (client_mutation_id, entity, operation, payload_json, status, created_at, updated_at) VALUES "
+      "('dossier-doc:local:1:cni', 'dossier_document', 'upload', '${_json({
+        'dossierId': 'local:1',
+        'path': '/tmp/mbay-missing-prod.jpg',
+        'kind': 'cni'
+      })}', 'pending', $t, $t)");
+  sql.dispose();
+}
+
+void _createV4(String path) {
+  final sql = sqlite3.open(path);
+  sql.execute('PRAGMA user_version = 4');
+  sql.execute('''
+CREATE TABLE local_producers (
+  client_id TEXT NOT NULL,
+  remote_id TEXT NULL,
+  code TEXT NOT NULL,
+  first_name TEXT NOT NULL,
+  last_name TEXT NOT NULL,
+  village TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  sex TEXT NOT NULL DEFAULT '',
+  org TEXT NOT NULL DEFAULT '',
+  age INTEGER NOT NULL DEFAULT 0,
+  is_new INTEGER NOT NULL DEFAULT 0 CHECK (is_new IN (0, 1)),
+  archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+  updated_at INTEGER NOT NULL,
+  tenant_id TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (client_id)
+)''');
+  sql.execute('''
+CREATE TABLE outbox_entries (
+  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  client_mutation_id TEXT NOT NULL,
+  entity TEXT NOT NULL,
+  operation TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  last_error TEXT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+)''');
+  sql.execute('''
+CREATE TABLE local_commerce (
+  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  label TEXT NOT NULL,
+  producer_name TEXT NOT NULL,
+  producer_code TEXT NOT NULL DEFAULT '',
+  amount REAL NOT NULL DEFAULT 0.0,
+  qty REAL NOT NULL DEFAULT 0.0,
+  unit TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT '',
+  at INTEGER NOT NULL,
+  tenant_id TEXT NOT NULL DEFAULT ''
+)''');
+  sql.execute('''
+CREATE TABLE local_plots (
+  client_id TEXT NOT NULL,
+  owner_client_id TEXT NOT NULL,
+  owner_remote_id TEXT NULL,
+  remote_id TEXT NULL,
+  code TEXT NOT NULL,
+  area_ha REAL NOT NULL DEFAULT 0.0,
+  lat REAL NULL,
+  lng REAL NULL,
+  contour_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT '',
+  status_bg INTEGER NOT NULL DEFAULT 0,
+  status_ink INTEGER NOT NULL DEFAULT 0,
+  crops TEXT NOT NULL DEFAULT '',
+  label TEXT NULL,
+  sync_status TEXT NOT NULL DEFAULT 'pending',
+  tenant_id TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (client_id)
+)''');
+  final t = _ts();
+  sql.execute(
+      "INSERT INTO local_producers (client_id, code, first_name, last_name, village, updated_at, tenant_id) "
+      "VALUES ('PR-4', 'PR-4', 'Bineta', 'Fall', 'Notto', $t, 'scoop-1')");
+  sql.execute(
+      "INSERT INTO local_plots (client_id, owner_client_id, code, area_ha, tenant_id, updated_at) "
+      "VALUES ('PA-4', 'PR-4', 'PA-4', 0.5, 'scoop-1', $t)");
+  sql.dispose();
+}
+
+void _createV3(String path) {
+  final sql = sqlite3.open(path);
+  sql.execute('PRAGMA user_version = 3');
+  sql.execute('''
+CREATE TABLE local_producers (
+  client_id TEXT NOT NULL,
+  remote_id TEXT NULL,
+  code TEXT NOT NULL,
+  first_name TEXT NOT NULL,
+  last_name TEXT NOT NULL,
+  village TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  sex TEXT NOT NULL DEFAULT '',
+  org TEXT NOT NULL DEFAULT '',
+  age INTEGER NOT NULL DEFAULT 0,
+  is_new INTEGER NOT NULL DEFAULT 0 CHECK (is_new IN (0, 1)),
+  archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+  updated_at INTEGER NOT NULL,
+  tenant_id TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (client_id)
+)''');
+  sql.execute('''
+CREATE TABLE outbox_entries (
+  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  client_mutation_id TEXT NOT NULL,
+  entity TEXT NOT NULL,
+  operation TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  last_error TEXT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+)''');
+  sql.execute('''
+CREATE TABLE local_commerce (
+  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  label TEXT NOT NULL,
+  producer_name TEXT NOT NULL,
+  producer_code TEXT NOT NULL DEFAULT '',
+  amount REAL NOT NULL DEFAULT 0.0,
+  qty REAL NOT NULL DEFAULT 0.0,
+  unit TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT '',
+  at INTEGER NOT NULL,
+  tenant_id TEXT NOT NULL DEFAULT ''
+)''');
+  final t = _ts();
+  sql.execute(
+      "INSERT INTO local_producers (client_id, code, first_name, last_name, village, updated_at, tenant_id) "
+      "VALUES ('PR-3', 'PR-3', 'Moussa', 'Ba', 'Mboro', $t, 'scoop-1')");
+  sql.dispose();
+}
+
+Future<AppDatabase> _openMigrated(File file) async {
+  final db = AppDatabase(NativeDatabase(file));
+  addTearDown(db.close);
+  await db.customSelect('SELECT 1').get();
+  return db;
+}
+
+Future<void> _boot(_FakeApi api, AppDatabase db,
+    {Map<String, Object> prefs = const {}}) async {
+  Get.testMode = true;
+  Get.reset();
+  SharedPreferences.setMockInitialValues(prefs);
+  Get.put<AppDatabase>(db, permanent: true);
+  Get.put<ApiClient>(api, permanent: true);
+  Get.put(NetworkService(), permanent: true);
+  Get.find<NetworkService>().online.value = true;
+  final session = SessionService();
+  await session.init();
+  Get.put<SessionService>(session, permanent: true);
+  Get.put(ProducersService(client: api), permanent: true);
+  Get.put(OutboxService(db: db, client: api), permanent: true);
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  tearDown(Get.reset);
+
+  test(
+      'migration v5 vers v6 : données, stamp, technicien, isolation producteur',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('mbay-v5-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/mbay.sqlite');
+    _createV5(file.path);
+
+    final db = await _openMigrated(file);
+    expect(db.schemaVersion, 6);
+
+    final producers = await db.allProducers(tenantId: 'scoop-1');
+    expect(producers, hasLength(1));
+    expect(producers.single.village, 'Mboro');
+
+    final techPlots = await db.allPlots(tenantId: 'scoop-1', accountId: '');
+    expect(techPlots.map((p) => p.clientId), contains('PA-TECH'));
+    expect(techPlots.any((p) => p.ownerClientId == 'MOI'), isFalse);
+
+    final techCrops = await db.allCropPlans(tenantId: 'scoop-1', accountId: '');
+    expect(techCrops.map((c) => c.plotCode), contains('PA-TECH'));
+    expect(techCrops.any((c) => c.ownerClientId == 'MOI'), isFalse);
+
+    final moiBefore = await db.plotsForOwner('MOI', tenantId: 'scoop-1');
+    expect(moiBefore, hasLength(1));
+    expect(moiBefore.single.accountId, '');
+    expect((await db.cropPlansForPlot('PA-MOI')).single.ownerClientId, 'MOI');
+
+    final api = _FakeApi();
+    await _boot(api, db, prefs: {'producer_last_id': 'prod-A'});
+    final session = Get.find<SessionService>();
+    final outbox = Get.find<OutboxService>();
+
+    session.appRole.value = AppRole.technician;
+    api.calls.clear();
+    expect(await outbox.flush(), greaterThan(0));
+    expect(api.calls.any((c) => c.contains('/me/expenses')), isFalse);
+    expect(api.calls.any((c) => c.contains('/producers/rid-1/plots')), isTrue);
+    expect(api.calls.any((c) => c.contains('/producers/rid-1/crops')), isTrue);
+
+    expect((await db.outboxByMutationId('me-exp-legacy'))?.status, 'pending');
+    expect((await db.outboxByMutationId('crops:PA-TECH'))?.accountId, '');
+    expect((await db.outboxByMutationId('fiche-doc'))?.accountId, '');
+    expect(
+        await db.isProducerScopedOutbox(
+            (await db.outboxByMutationId('crops:PA-TECH'))!),
+        isFalse);
+    expect(
+        await db.isProducerScopedOutbox(
+            (await db.outboxByMutationId('fiche-doc'))!),
+        isFalse);
+
+    session.appRole.value = AppRole.producer;
+    await session.adoptProducerAccount('prod-A');
+    await session.saveProducerUser(const AuthUser(
+      id: 'prod-A',
+      email: 'a@test',
+      name: 'Awa',
+      role: AuthUser.producerRole,
+    ));
+    expect((await db.outboxByMutationId('me-exp-legacy'))?.accountId, 'prod-A');
+    expect((await db.outboxByMutationId('crops:PA-MOI'))?.accountId, 'prod-A');
+    expect((await db.outboxByMutationId('crops:PA-TECH'))?.accountId, '');
+    expect((await db.outboxByMutationId('fiche-doc'))?.accountId, '');
+    expect(
+        (await db.plotsForOwner('MOI', accountId: 'prod-A')).single.accountId,
+        'prod-A');
+    expect((await db.cropPlansForPlot('PA-MOI')).single.accountId, 'prod-A');
+
+    await session.adoptProducerAccount('prod-B');
+    await session.saveProducerUser(const AuthUser(
+      id: 'prod-B',
+      email: 'b@test',
+      name: 'Bineta',
+      role: AuthUser.producerRole,
+    ));
+    api.calls.clear();
+    expect(await outbox.flush(), 0);
+    expect(api.calls.where((c) => c.contains('/me/')), isEmpty);
+    expect((await db.outboxByMutationId('me-exp-legacy'))?.accountId, 'prod-A');
+
+    await outbox.refreshCounts();
+    expect(outbox.pendingCount.value, 0);
+
+    session.appRole.value = AppRole.technician;
+    api.calls.clear();
+    expect(
+        await db.outboxSendableBy(
+          entry: (await db.outboxByMutationId('crops:PA-TECH'))!,
+          producerSession: false,
+          accountId: '',
+        ),
+        isTrue);
+  });
+
+  test('cold start producteur : stamp des lignes legacy sans nouveau login',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('mbay-v5-cold-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/mbay.sqlite');
+    _createV5(file.path);
+    final db = await _openMigrated(file);
+
+    final api = _FakeApi();
+    await _boot(api, db, prefs: {
+      'producer_user_id': 'prod-A',
+      'producer_last_id': 'prod-A',
+      'app_role': 'producer',
+    });
+    final session = Get.find<SessionService>();
+    expect(session.producerAccountId, 'prod-A');
+    await session.restoreProducerSpace();
+    expect((await db.outboxByMutationId('me-exp-legacy'))?.accountId, 'prod-A');
+    expect((await db.plotsForOwner('MOI', accountId: 'prod-A')), isNotEmpty);
+    expect((await db.outboxByMutationId('crops:PA-TECH'))?.accountId, '');
+  });
+
+  test('plusieurs comptes connus : lignes producteur legacy restent sans envoi',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('mbay-v5-multi-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/mbay.sqlite');
+    _createV5(file.path);
+    final db = await _openMigrated(file);
+
+    final api = _FakeApi();
+    await _boot(api, db, prefs: {
+      'producer_known_ids_v1': ['prod-A', 'prod-B'],
+      'producer_last_id': 'prod-A',
+    });
+    final session = Get.find<SessionService>();
+    final outbox = Get.find<OutboxService>();
+
+    session.appRole.value = AppRole.producer;
+    await session.adoptProducerAccount('prod-B');
+    await session.saveProducerUser(const AuthUser(
+      id: 'prod-B',
+      email: 'b@test',
+      name: 'Bineta',
+      role: AuthUser.producerRole,
+    ));
+    expect((await db.outboxByMutationId('me-exp-legacy'))?.accountId, '');
+    api.calls.clear();
+    expect(await outbox.flush(), 0);
+    expect(api.calls.where((c) => c.contains('/me/expenses')), isEmpty);
+    await outbox.refreshCounts();
+    expect(outbox.pendingCount.value, greaterThan(0));
+  });
+
+  test('plotByClientId : deux comptes, même clientId, pas d’exception',
+      () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    await db.upsertPlot(LocalPlotsCompanion.insert(
+      clientId: 'PA-X',
+      ownerClientId: 'PR-1',
+      code: 'PA-X',
+      updatedAt: DateTime.now(),
+    ));
+    await db.upsertPlot(LocalPlotsCompanion.insert(
+      clientId: 'PA-X',
+      ownerClientId: 'MOI',
+      code: 'PA-X',
+      accountId: const Value('prod-A'),
+      updatedAt: DateTime.now(),
+    ));
+    expect(await db.plotByClientId('PA-X'), equals(null));
+    expect((await db.plotByClientId('PA-X', accountId: ''))?.ownerClientId,
+        'PR-1');
+    expect(
+        (await db.plotByClientId('PA-X', accountId: 'prod-A'))?.ownerClientId,
+        'MOI');
+  });
+
+  test('migration v4 vers v6 sans double addColumn', () async {
+    final dir = await Directory.systemTemp.createTemp('mbay-v4-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/mbay.sqlite');
+    _createV4(file.path);
+    final db = await _openMigrated(file);
+    expect(db.schemaVersion, 6);
+    final producers = await db.allProducers(tenantId: 'scoop-1');
+    expect(producers.single.code, 'PR-4');
+    final plots = await db.allPlots(tenantId: 'scoop-1', accountId: '');
+    expect(plots.single.clientId, 'PA-4');
+    expect(plots.single.accountId, '');
+  });
+
+  test('migration v3 vers v6 sans double addColumn', () async {
+    final dir = await Directory.systemTemp.createTemp('mbay-v3-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/mbay.sqlite');
+    _createV3(file.path);
+    final db = await _openMigrated(file);
+    expect(db.schemaVersion, 6);
+    expect((await db.allProducers(tenantId: 'scoop-1')).single.code, 'PR-3');
+    expect(await db.allPlots(tenantId: 'scoop-1'), isEmpty);
+  });
+}
