@@ -17,7 +17,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? driftDatabase(name: 'mbay_diaay_tech'));
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -39,8 +39,86 @@ class AppDatabase extends _$AppDatabase {
             await m.addColumn(outboxEntries, outboxEntries.attempts);
             await m.addColumn(outboxEntries, outboxEntries.nextAttemptAt);
           }
+          if (from < 6) {
+            await m.addColumn(outboxEntries, outboxEntries.accountId);
+            // Tables déjà présentes avant v6 : ajouter accountId puis recréer
+            // pour appliquer les nouvelles clés primaires.
+            if (from >= 4) {
+              await m.addColumn(localPlots, localPlots.accountId);
+              await _recreateLocalPlotsV6();
+            }
+            if (from >= 5) {
+              await m.addColumn(localCropPlans, localCropPlans.accountId);
+              await _recreateLocalCropPlansV6();
+            }
+          }
         },
       );
+
+  Future<void> _recreateLocalPlotsV6() async {
+    await customStatement('''
+CREATE TABLE local_plots_v6 (
+  client_id TEXT NOT NULL,
+  owner_client_id TEXT NOT NULL,
+  owner_remote_id TEXT NULL,
+  remote_id TEXT NULL,
+  code TEXT NOT NULL,
+  area_ha REAL NOT NULL DEFAULT 0.0,
+  lat REAL NULL,
+  lng REAL NULL,
+  contour_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT '',
+  status_bg INTEGER NOT NULL DEFAULT 0,
+  status_ink INTEGER NOT NULL DEFAULT 0,
+  crops TEXT NOT NULL DEFAULT '',
+  label TEXT NULL,
+  sync_status TEXT NOT NULL DEFAULT 'pending',
+  tenant_id TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL,
+  account_id TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (client_id, account_id)
+)''');
+    await customStatement('''
+INSERT INTO local_plots_v6 (
+  client_id, owner_client_id, owner_remote_id, remote_id, code, area_ha,
+  lat, lng, contour_json, status, status_bg, status_ink, crops, label,
+  sync_status, tenant_id, updated_at, account_id
+)
+SELECT
+  client_id, owner_client_id, owner_remote_id, remote_id, code, area_ha,
+  lat, lng, contour_json, status, status_bg, status_ink, crops, label,
+  sync_status, tenant_id, updated_at, IFNULL(account_id, '')
+FROM local_plots''');
+    await customStatement('DROP TABLE local_plots');
+    await customStatement('ALTER TABLE local_plots_v6 RENAME TO local_plots');
+  }
+
+  Future<void> _recreateLocalCropPlansV6() async {
+    await customStatement('''
+CREATE TABLE local_crop_plans_v6 (
+  plot_code TEXT NOT NULL,
+  season INTEGER NOT NULL,
+  crops_json TEXT NOT NULL DEFAULT '[]',
+  owner_client_id TEXT NOT NULL DEFAULT '',
+  sync_status TEXT NOT NULL DEFAULT 'pending',
+  tenant_id TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL,
+  account_id TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (plot_code, season, tenant_id, account_id)
+)''');
+    await customStatement('''
+INSERT INTO local_crop_plans_v6 (
+  plot_code, season, crops_json, owner_client_id, sync_status,
+  tenant_id, updated_at, account_id
+)
+SELECT
+  plot_code, season, crops_json, owner_client_id, sync_status,
+  tenant_id, updated_at, IFNULL(account_id, '')
+FROM local_crop_plans''');
+    await customStatement('DROP TABLE local_crop_plans');
+    await customStatement(
+        'ALTER TABLE local_crop_plans_v6 RENAME TO local_crop_plans');
+  }
 
   Future<List<OutboxEntry>> pendingOutbox() => (select(outboxEntries)
         ..where((t) => t.status.equals('pending') | t.status.equals('error'))
@@ -66,6 +144,7 @@ class AppDatabase extends _$AppDatabase {
     required String entity,
     required String operation,
     required String payloadJson,
+    String accountId = '',
   }) {
     final now = DateTime.now();
     return into(outboxEntries).insert(
@@ -76,6 +155,7 @@ class AppDatabase extends _$AppDatabase {
         payloadJson: payloadJson,
         createdAt: now,
         updatedAt: now,
+        accountId: Value(accountId),
       ),
     );
   }
@@ -86,6 +166,7 @@ class AppDatabase extends _$AppDatabase {
     required String entity,
     required String operation,
     required String payloadJson,
+    String accountId = '',
   }) async {
     final existing = await outboxByMutationId(clientMutationId);
     if (existing == null) {
@@ -94,9 +175,11 @@ class AppDatabase extends _$AppDatabase {
         entity: entity,
         operation: operation,
         payloadJson: payloadJson,
+        accountId: accountId,
       );
       return;
     }
+    // `skipped` : anciennes lignes déjà en base, encore lues pour ne pas les rejouer.
     if (existing.status == 'sent' || existing.status == 'skipped') {
       await enqueueOutbox(
         clientMutationId:
@@ -104,6 +187,7 @@ class AppDatabase extends _$AppDatabase {
         entity: entity,
         operation: operation,
         payloadJson: payloadJson,
+        accountId: accountId,
       );
       return;
     }
@@ -114,6 +198,7 @@ class AppDatabase extends _$AppDatabase {
         lastError: const Value(null),
         nextAttemptAt: const Value(null),
         updatedAt: Value(DateTime.now()),
+        accountId: accountId.isEmpty ? const Value.absent() : Value(accountId),
       ),
     );
   }
@@ -192,45 +277,74 @@ class AppDatabase extends _$AppDatabase {
   Future<void> upsertPlot(LocalPlotsCompanion row) =>
       into(localPlots).insertOnConflictUpdate(row);
 
-  Future<List<LocalPlot>> allPlots({String? tenantId}) {
+  Future<List<LocalPlot>> allPlots({String? tenantId, String? accountId}) {
     final query = select(localPlots)
       ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)]);
     if (tenantId != null) query.where((t) => t.tenantId.equals(tenantId));
+    if (accountId != null) {
+      query.where((t) =>
+          t.ownerClientId.equals('MOI').not() |
+          t.accountId.equals(accountId) |
+          t.accountId.equals(''));
+    }
     return query.get();
   }
 
   Future<List<LocalPlot>> plotsForOwner(String ownerClientId,
-      {String? tenantId}) {
+      {String? tenantId, String? accountId}) {
     final query = select(localPlots)
       ..where((t) => t.ownerClientId.equals(ownerClientId))
       ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)]);
     if (tenantId != null) query.where((t) => t.tenantId.equals(tenantId));
+    if (accountId != null) {
+      query
+          .where((t) => t.accountId.equals(accountId) | t.accountId.equals(''));
+    }
     return query.get();
   }
 
-  Future<LocalPlot?> plotByClientId(String clientId) =>
-      (select(localPlots)..where((t) => t.clientId.equals(clientId)))
-          .getSingleOrNull();
+  Future<LocalPlot?> plotByClientId(String clientId, {String? accountId}) {
+    final query = select(localPlots)..where((t) => t.clientId.equals(clientId));
+    if (accountId != null) {
+      query
+          .where((t) => t.accountId.equals(accountId) | t.accountId.equals(''));
+    }
+    return query.getSingleOrNull();
+  }
 
-  Future<LocalPlot?> plotByCode(String code) =>
-      (select(localPlots)..where((t) => t.code.equals(code))).getSingleOrNull();
+  Future<LocalPlot?> plotByCode(String code, {String? accountId}) {
+    final query = select(localPlots)..where((t) => t.code.equals(code));
+    if (accountId != null) {
+      query
+          .where((t) => t.accountId.equals(accountId) | t.accountId.equals(''));
+    }
+    return query.getSingleOrNull();
+  }
 
-  Future<void> markPlotSent(String clientId, String remoteId) =>
-      (update(localPlots)..where((t) => t.clientId.equals(clientId))).write(
-        LocalPlotsCompanion(
-          remoteId: Value(remoteId),
-          syncStatus: const Value('synced'),
-          updatedAt: Value(DateTime.now()),
-        ),
-      );
+  Future<void> markPlotSent(String clientId, String remoteId,
+      {String? accountId}) {
+    final q = update(localPlots)..where((t) => t.clientId.equals(clientId));
+    if (accountId != null) q.where((t) => t.accountId.equals(accountId));
+    return q.write(
+      LocalPlotsCompanion(
+        remoteId: Value(remoteId),
+        syncStatus: const Value('synced'),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+  }
 
-  Future<void> setPlotSyncStatus(String clientId, String status) =>
-      (update(localPlots)..where((t) => t.clientId.equals(clientId))).write(
-        LocalPlotsCompanion(
-          syncStatus: Value(status),
-          updatedAt: Value(DateTime.now()),
-        ),
-      );
+  Future<void> setPlotSyncStatus(String clientId, String status,
+      {String? accountId}) {
+    final q = update(localPlots)..where((t) => t.clientId.equals(clientId));
+    if (accountId != null) q.where((t) => t.accountId.equals(accountId));
+    return q.write(
+      LocalPlotsCompanion(
+        syncStatus: Value(status),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+  }
 
   Future<void> setPlotOwnerRemote(String ownerClientId, String ownerRemoteId) =>
       (update(localPlots)..where((t) => t.ownerClientId.equals(ownerClientId)))
@@ -239,16 +353,57 @@ class AppDatabase extends _$AppDatabase {
         updatedAt: Value(DateTime.now()),
       ));
 
-  Future<void> deletePlot(String clientId) =>
-      (delete(localPlots)..where((t) => t.clientId.equals(clientId))).go();
+  Future<void> deletePlot(String clientId, {String? accountId}) {
+    final q = delete(localPlots)..where((t) => t.clientId.equals(clientId));
+    if (accountId != null) q.where((t) => t.accountId.equals(accountId));
+    return q.go();
+  }
 
-  /// Parcelles et cultures d'un propriétaire (ex. `MOI` au changement de compte).
-  Future<void> deletePlotsForOwner(String ownerClientId) async {
-    final rows = await plotsForOwner(ownerClientId);
+  /// Parcelles et cultures d'un propriétaire (ex. `MOI` d'un compte).
+  Future<void> deletePlotsForOwner(String ownerClientId,
+      {String? accountId}) async {
+    final rows = await plotsForOwner(ownerClientId, accountId: accountId);
     for (final r in rows) {
-      await deleteCropPlans(r.code);
-      await deletePlot(r.clientId);
+      await deleteCropPlans(r.code, accountId: r.accountId);
+      await deletePlot(r.clientId, accountId: r.accountId);
     }
+  }
+
+  static const producerOutboxEntities = {
+    'me_expense',
+    'me_sale',
+    'me_campaign',
+    'me_plan',
+    'me_producer',
+    'me_piece',
+    'dossier',
+    'dossier_document',
+    'crops',
+  };
+
+  /// Rattache les lignes producteur encore sans compte (migration / 1er login).
+  Future<void> stampProducerAccount(String accountId) async {
+    if (accountId.isEmpty) return;
+    final open = await unfinishedOutbox();
+    for (final e in open) {
+      if (e.accountId.isNotEmpty) continue;
+      var producerScoped = producerOutboxEntities.contains(e.entity);
+      if (!producerScoped && e.entity == 'plot') {
+        producerScoped = e.payloadJson.contains('"ownerClientId":"MOI"') ||
+            e.payloadJson.contains('"path":"/me/plots"');
+      }
+      if (!producerScoped) continue;
+      await (update(outboxEntries)..where((t) => t.id.equals(e.id)))
+          .write(OutboxEntriesCompanion(accountId: Value(accountId)));
+    }
+    await (update(localPlots)
+          ..where(
+              (t) => t.ownerClientId.equals('MOI') & t.accountId.equals('')))
+        .write(LocalPlotsCompanion(accountId: Value(accountId)));
+    await (update(localCropPlans)
+          ..where(
+              (t) => t.ownerClientId.equals('MOI') & t.accountId.equals('')))
+        .write(LocalCropPlansCompanion(accountId: Value(accountId)));
   }
 
   Future<void> deleteProducerRow(String code) =>
@@ -271,9 +426,16 @@ class AppDatabase extends _$AppDatabase {
   Future<void> upsertCropPlan(LocalCropPlansCompanion row) =>
       into(localCropPlans).insertOnConflictUpdate(row);
 
-  Future<List<LocalCropPlan>> allCropPlans({String? tenantId}) {
+  Future<List<LocalCropPlan>> allCropPlans(
+      {String? tenantId, String? accountId}) {
     final query = select(localCropPlans);
     if (tenantId != null) query.where((t) => t.tenantId.equals(tenantId));
+    if (accountId != null) {
+      query.where((t) =>
+          t.ownerClientId.equals('MOI').not() |
+          t.accountId.equals(accountId) |
+          t.accountId.equals(''));
+    }
     return query.get();
   }
 
@@ -302,9 +464,11 @@ class AppDatabase extends _$AppDatabase {
     ));
   }
 
-  Future<void> deleteCropPlans(String plotCode, {String? tenantId}) {
+  Future<void> deleteCropPlans(String plotCode,
+      {String? tenantId, String? accountId}) {
     final q = delete(localCropPlans)..where((t) => t.plotCode.equals(plotCode));
     if (tenantId != null) q.where((t) => t.tenantId.equals(tenantId));
+    if (accountId != null) q.where((t) => t.accountId.equals(accountId));
     return q.go();
   }
 

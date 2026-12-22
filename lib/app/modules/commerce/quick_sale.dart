@@ -47,7 +47,7 @@ class QuickSaleController extends GetxController {
       product.text.trim().isNotEmpty &&
       (double.tryParse(qty.text.replaceAll(',', '.')) ?? 0) > 0;
 
-  void save({bool addAnother = false}) {
+  Future<void> save({bool addAnother = false}) async {
     if (!valid) {
       shake.value++;
       return;
@@ -61,7 +61,7 @@ class QuickSaleController extends GetxController {
     final label =
         'Vente · ${p.name} · ${product.text.trim()} · ${qty.text} ${unit.value}'
         '${sellerName.isEmpty ? '' : ' · vendeur $sellerName'}';
-    Get.find<SessionService>().recordCommerce(
+    final confirmed = await Get.find<SessionService>().recordCommerce(
       CommerceEntry(
         kind: 'sale',
         label: label,
@@ -87,8 +87,9 @@ class QuickSaleController extends GetxController {
     }
     Get.offNamed(Routes.success, arguments: {
       'title': 'Vente enregistrée',
-      'sub':
-          '$label\n${'offline.commerceWait'.tr}\nÉcriture non modifiable : une contre-écriture corrigera si besoin.',
+      'sub': confirmed
+          ? '$label\nÉcriture non modifiable : une contre-écriture corrigera si besoin.'
+          : '$label\n${'offline.commerceWait'.tr}\nÉcriture non modifiable : une contre-écriture corrigera si besoin.',
       'cta': "Retour à l'accueil",
     });
   }

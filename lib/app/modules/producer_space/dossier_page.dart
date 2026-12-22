@@ -15,6 +15,7 @@ import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../core/phone_sn.dart';
+import '../../data/local/app_database.dart';
 import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
 import '../../services/offline.dart';
@@ -40,6 +41,22 @@ ProducerMeService get _me => Get.isRegistered<ProducerMeService>()
     : Get.put(ProducerMeService(), permanent: true);
 
 // ───────────────────────────── modèle
+
+/// Fusionne un GET serveur avec les brouillons locaux encore ouverts.
+List<Dossier> mergeDossierLists(
+  List<Dossier> local,
+  List<Dossier> server,
+  Set<String> pendingIds,
+) {
+  final serverIds = {for (final d in server) d.id};
+  return [
+    for (final d in local)
+      if ((d.id.startsWith('local:') || pendingIds.contains(d.id)) &&
+          !serverIds.contains(d.id))
+        d,
+    ...server,
+  ];
+}
 
 /// Dossier d'adhésion (`GET /dossiers`, vue `DossierDto`).
 class Dossier {
@@ -259,10 +276,33 @@ class _DossierController extends GetxController {
         _me.dossiers(),
         Get.find<ApiClient>().get('/me'),
       ]);
+      if (items.isEmpty) await _restoreLocal();
+      final pending = <String>{};
+      if (Get.isRegistered<AppDatabase>()) {
+        final account = Get.isRegistered<SessionService>()
+            ? Get.find<SessionService>().producerAccountId
+            : '';
+        for (final e in await Get.find<AppDatabase>().unfinishedOutbox()) {
+          if (e.accountId.isNotEmpty && e.accountId != account) continue;
+          pending.add(e.clientMutationId);
+          try {
+            final m = jsonDecode(e.payloadJson);
+            if (m is Map) {
+              for (final k in ['localId', 'dossierId', 'id']) {
+                if (m[k] != null) pending.add('${m[k]}');
+              }
+            }
+          } catch (_) {}
+        }
+      }
+      final keepLocal = [
+        for (final d in items)
+          if (d.id.startsWith('local:') || pending.contains(d.id)) d
+      ];
       final list = [
         for (final m in res[0] as List<Map<String, dynamic>>) Dossier(m)
       ]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-      items.assignAll(list);
+      items.assignAll(mergeDossierLists(keepLocal, list, pending));
       await _loadPieces();
       if (res[1] is Map) me = Map<String, dynamic>.from(res[1] as Map);
       scoopId = '${me['scoopId'] ?? ''}';
@@ -281,7 +321,12 @@ class _DossierController extends GetxController {
     }
   }
 
-  static const _kDossier = 'producer_dossier_cache_v1';
+  static const _kDossierBase = 'producer_dossier_cache_v1';
+
+  String get _kDossier {
+    if (!Get.isRegistered<SessionService>()) return _kDossierBase;
+    return Get.find<SessionService>().producerScopedKey(_kDossierBase);
+  }
 
   Future<void> _persistLocal() async {
     try {

@@ -732,6 +732,14 @@ class $OutboxEntriesTable extends OutboxEntries
   late final GeneratedColumn<DateTime> nextAttemptAt =
       GeneratedColumn<DateTime>('next_attempt_at', aliasedName, true,
           type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _accountIdMeta =
+      const VerificationMeta('accountId');
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+      'account_id', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
   @override
   List<GeneratedColumn> get $columns => [
         id,
@@ -744,7 +752,8 @@ class $OutboxEntriesTable extends OutboxEntries
         createdAt,
         updatedAt,
         attempts,
-        nextAttemptAt
+        nextAttemptAt,
+        accountId
       ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -817,6 +826,10 @@ class $OutboxEntriesTable extends OutboxEntries
           nextAttemptAt.isAcceptableOrUnknown(
               data['next_attempt_at']!, _nextAttemptAtMeta));
     }
+    if (data.containsKey('account_id')) {
+      context.handle(_accountIdMeta,
+          accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
+    }
     return context;
   }
 
@@ -848,6 +861,8 @@ class $OutboxEntriesTable extends OutboxEntries
           .read(DriftSqlType.int, data['${effectivePrefix}attempts'])!,
       nextAttemptAt: attachedDatabase.typeMapping.read(
           DriftSqlType.dateTime, data['${effectivePrefix}next_attempt_at']),
+      accountId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
     );
   }
 
@@ -873,6 +888,9 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
 
   /// Prochain essai autorisé (null = tout de suite).
   final DateTime? nextAttemptAt;
+
+  /// Compte producteur propriétaire de la mutation. Vide = technicien / legacy.
+  final String accountId;
   const OutboxEntry(
       {required this.id,
       required this.clientMutationId,
@@ -884,7 +902,8 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
       required this.createdAt,
       required this.updatedAt,
       required this.attempts,
-      this.nextAttemptAt});
+      this.nextAttemptAt,
+      required this.accountId});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -903,6 +922,7 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
     if (!nullToAbsent || nextAttemptAt != null) {
       map['next_attempt_at'] = Variable<DateTime>(nextAttemptAt);
     }
+    map['account_id'] = Variable<String>(accountId);
     return map;
   }
 
@@ -923,6 +943,7 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
       nextAttemptAt: nextAttemptAt == null && nullToAbsent
           ? const Value.absent()
           : Value(nextAttemptAt),
+      accountId: Value(accountId),
     );
   }
 
@@ -941,6 +962,7 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
       attempts: serializer.fromJson<int>(json['attempts']),
       nextAttemptAt: serializer.fromJson<DateTime?>(json['nextAttemptAt']),
+      accountId: serializer.fromJson<String>(json['accountId']),
     );
   }
   @override
@@ -958,6 +980,7 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
       'attempts': serializer.toJson<int>(attempts),
       'nextAttemptAt': serializer.toJson<DateTime?>(nextAttemptAt),
+      'accountId': serializer.toJson<String>(accountId),
     };
   }
 
@@ -972,7 +995,8 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
           DateTime? createdAt,
           DateTime? updatedAt,
           int? attempts,
-          Value<DateTime?> nextAttemptAt = const Value.absent()}) =>
+          Value<DateTime?> nextAttemptAt = const Value.absent(),
+          String? accountId}) =>
       OutboxEntry(
         id: id ?? this.id,
         clientMutationId: clientMutationId ?? this.clientMutationId,
@@ -986,6 +1010,7 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
         attempts: attempts ?? this.attempts,
         nextAttemptAt:
             nextAttemptAt.present ? nextAttemptAt.value : this.nextAttemptAt,
+        accountId: accountId ?? this.accountId,
       );
   OutboxEntry copyWithCompanion(OutboxEntriesCompanion data) {
     return OutboxEntry(
@@ -1005,6 +1030,7 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
       nextAttemptAt: data.nextAttemptAt.present
           ? data.nextAttemptAt.value
           : this.nextAttemptAt,
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
     );
   }
 
@@ -1021,7 +1047,8 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('attempts: $attempts, ')
-          ..write('nextAttemptAt: $nextAttemptAt')
+          ..write('nextAttemptAt: $nextAttemptAt, ')
+          ..write('accountId: $accountId')
           ..write(')'))
         .toString();
   }
@@ -1038,7 +1065,8 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
       createdAt,
       updatedAt,
       attempts,
-      nextAttemptAt);
+      nextAttemptAt,
+      accountId);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -1053,7 +1081,8 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt &&
           other.attempts == this.attempts &&
-          other.nextAttemptAt == this.nextAttemptAt);
+          other.nextAttemptAt == this.nextAttemptAt &&
+          other.accountId == this.accountId);
 }
 
 class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
@@ -1068,6 +1097,7 @@ class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
   final Value<DateTime> updatedAt;
   final Value<int> attempts;
   final Value<DateTime?> nextAttemptAt;
+  final Value<String> accountId;
   const OutboxEntriesCompanion({
     this.id = const Value.absent(),
     this.clientMutationId = const Value.absent(),
@@ -1080,6 +1110,7 @@ class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
     this.updatedAt = const Value.absent(),
     this.attempts = const Value.absent(),
     this.nextAttemptAt = const Value.absent(),
+    this.accountId = const Value.absent(),
   });
   OutboxEntriesCompanion.insert({
     this.id = const Value.absent(),
@@ -1093,6 +1124,7 @@ class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
     required DateTime updatedAt,
     this.attempts = const Value.absent(),
     this.nextAttemptAt = const Value.absent(),
+    this.accountId = const Value.absent(),
   })  : clientMutationId = Value(clientMutationId),
         entity = Value(entity),
         operation = Value(operation),
@@ -1111,6 +1143,7 @@ class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
     Expression<DateTime>? updatedAt,
     Expression<int>? attempts,
     Expression<DateTime>? nextAttemptAt,
+    Expression<String>? accountId,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -1124,6 +1157,7 @@ class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
       if (updatedAt != null) 'updated_at': updatedAt,
       if (attempts != null) 'attempts': attempts,
       if (nextAttemptAt != null) 'next_attempt_at': nextAttemptAt,
+      if (accountId != null) 'account_id': accountId,
     });
   }
 
@@ -1138,7 +1172,8 @@ class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
       Value<DateTime>? createdAt,
       Value<DateTime>? updatedAt,
       Value<int>? attempts,
-      Value<DateTime?>? nextAttemptAt}) {
+      Value<DateTime?>? nextAttemptAt,
+      Value<String>? accountId}) {
     return OutboxEntriesCompanion(
       id: id ?? this.id,
       clientMutationId: clientMutationId ?? this.clientMutationId,
@@ -1151,6 +1186,7 @@ class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
       updatedAt: updatedAt ?? this.updatedAt,
       attempts: attempts ?? this.attempts,
       nextAttemptAt: nextAttemptAt ?? this.nextAttemptAt,
+      accountId: accountId ?? this.accountId,
     );
   }
 
@@ -1190,6 +1226,9 @@ class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
     if (nextAttemptAt.present) {
       map['next_attempt_at'] = Variable<DateTime>(nextAttemptAt.value);
     }
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
     return map;
   }
 
@@ -1206,7 +1245,8 @@ class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('attempts: $attempts, ')
-          ..write('nextAttemptAt: $nextAttemptAt')
+          ..write('nextAttemptAt: $nextAttemptAt, ')
+          ..write('accountId: $accountId')
           ..write(')'))
         .toString();
   }
@@ -1860,6 +1900,14 @@ class $LocalPlotsTable extends LocalPlots
   late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
       'updated_at', aliasedName, false,
       type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  static const VerificationMeta _accountIdMeta =
+      const VerificationMeta('accountId');
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+      'account_id', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
   @override
   List<GeneratedColumn> get $columns => [
         clientId,
@@ -1878,7 +1926,8 @@ class $LocalPlotsTable extends LocalPlots
         label,
         syncStatus,
         tenantId,
-        updatedAt
+        updatedAt,
+        accountId
       ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1974,11 +2023,15 @@ class $LocalPlotsTable extends LocalPlots
     } else if (isInserting) {
       context.missing(_updatedAtMeta);
     }
+    if (data.containsKey('account_id')) {
+      context.handle(_accountIdMeta,
+          accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
+    }
     return context;
   }
 
   @override
-  Set<GeneratedColumn> get $primaryKey => {clientId};
+  Set<GeneratedColumn> get $primaryKey => {clientId, accountId};
   @override
   LocalPlot map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
@@ -2017,6 +2070,8 @@ class $LocalPlotsTable extends LocalPlots
           .read(DriftSqlType.string, data['${effectivePrefix}tenant_id'])!,
       updatedAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}updated_at'])!,
+      accountId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
     );
   }
 
@@ -2046,6 +2101,9 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
   final String syncStatus;
   final String tenantId;
   final DateTime updatedAt;
+
+  /// Compte producteur (parcelles `MOI`). Vide = technicien / legacy.
+  final String accountId;
   const LocalPlot(
       {required this.clientId,
       required this.ownerClientId,
@@ -2063,7 +2121,8 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
       this.label,
       required this.syncStatus,
       required this.tenantId,
-      required this.updatedAt});
+      required this.updatedAt,
+      required this.accountId});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -2094,6 +2153,7 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
     map['sync_status'] = Variable<String>(syncStatus);
     map['tenant_id'] = Variable<String>(tenantId);
     map['updated_at'] = Variable<DateTime>(updatedAt);
+    map['account_id'] = Variable<String>(accountId);
     return map;
   }
 
@@ -2121,6 +2181,7 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
       syncStatus: Value(syncStatus),
       tenantId: Value(tenantId),
       updatedAt: Value(updatedAt),
+      accountId: Value(accountId),
     );
   }
 
@@ -2145,6 +2206,7 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
       syncStatus: serializer.fromJson<String>(json['syncStatus']),
       tenantId: serializer.fromJson<String>(json['tenantId']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      accountId: serializer.fromJson<String>(json['accountId']),
     );
   }
   @override
@@ -2168,6 +2230,7 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
       'syncStatus': serializer.toJson<String>(syncStatus),
       'tenantId': serializer.toJson<String>(tenantId),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'accountId': serializer.toJson<String>(accountId),
     };
   }
 
@@ -2188,7 +2251,8 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
           Value<String?> label = const Value.absent(),
           String? syncStatus,
           String? tenantId,
-          DateTime? updatedAt}) =>
+          DateTime? updatedAt,
+          String? accountId}) =>
       LocalPlot(
         clientId: clientId ?? this.clientId,
         ownerClientId: ownerClientId ?? this.ownerClientId,
@@ -2208,6 +2272,7 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
         syncStatus: syncStatus ?? this.syncStatus,
         tenantId: tenantId ?? this.tenantId,
         updatedAt: updatedAt ?? this.updatedAt,
+        accountId: accountId ?? this.accountId,
       );
   LocalPlot copyWithCompanion(LocalPlotsCompanion data) {
     return LocalPlot(
@@ -2234,6 +2299,7 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
           data.syncStatus.present ? data.syncStatus.value : this.syncStatus,
       tenantId: data.tenantId.present ? data.tenantId.value : this.tenantId,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
     );
   }
 
@@ -2256,7 +2322,8 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
           ..write('label: $label, ')
           ..write('syncStatus: $syncStatus, ')
           ..write('tenantId: $tenantId, ')
-          ..write('updatedAt: $updatedAt')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('accountId: $accountId')
           ..write(')'))
         .toString();
   }
@@ -2279,7 +2346,8 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
       label,
       syncStatus,
       tenantId,
-      updatedAt);
+      updatedAt,
+      accountId);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -2300,7 +2368,8 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
           other.label == this.label &&
           other.syncStatus == this.syncStatus &&
           other.tenantId == this.tenantId &&
-          other.updatedAt == this.updatedAt);
+          other.updatedAt == this.updatedAt &&
+          other.accountId == this.accountId);
 }
 
 class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
@@ -2321,6 +2390,7 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
   final Value<String> syncStatus;
   final Value<String> tenantId;
   final Value<DateTime> updatedAt;
+  final Value<String> accountId;
   final Value<int> rowid;
   const LocalPlotsCompanion({
     this.clientId = const Value.absent(),
@@ -2340,6 +2410,7 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
     this.syncStatus = const Value.absent(),
     this.tenantId = const Value.absent(),
     this.updatedAt = const Value.absent(),
+    this.accountId = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   LocalPlotsCompanion.insert({
@@ -2360,6 +2431,7 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
     this.syncStatus = const Value.absent(),
     this.tenantId = const Value.absent(),
     required DateTime updatedAt,
+    this.accountId = const Value.absent(),
     this.rowid = const Value.absent(),
   })  : clientId = Value(clientId),
         ownerClientId = Value(ownerClientId),
@@ -2383,6 +2455,7 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
     Expression<String>? syncStatus,
     Expression<String>? tenantId,
     Expression<DateTime>? updatedAt,
+    Expression<String>? accountId,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -2403,6 +2476,7 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
       if (syncStatus != null) 'sync_status': syncStatus,
       if (tenantId != null) 'tenant_id': tenantId,
       if (updatedAt != null) 'updated_at': updatedAt,
+      if (accountId != null) 'account_id': accountId,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -2425,6 +2499,7 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
       Value<String>? syncStatus,
       Value<String>? tenantId,
       Value<DateTime>? updatedAt,
+      Value<String>? accountId,
       Value<int>? rowid}) {
     return LocalPlotsCompanion(
       clientId: clientId ?? this.clientId,
@@ -2444,6 +2519,7 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
       syncStatus: syncStatus ?? this.syncStatus,
       tenantId: tenantId ?? this.tenantId,
       updatedAt: updatedAt ?? this.updatedAt,
+      accountId: accountId ?? this.accountId,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -2502,6 +2578,9 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
     if (updatedAt.present) {
       map['updated_at'] = Variable<DateTime>(updatedAt.value);
     }
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -2528,6 +2607,7 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
           ..write('syncStatus: $syncStatus, ')
           ..write('tenantId: $tenantId, ')
           ..write('updatedAt: $updatedAt, ')
+          ..write('accountId: $accountId, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -2589,6 +2669,14 @@ class $LocalCropPlansTable extends LocalCropPlans
   late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
       'updated_at', aliasedName, false,
       type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  static const VerificationMeta _accountIdMeta =
+      const VerificationMeta('accountId');
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+      'account_id', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
   @override
   List<GeneratedColumn> get $columns => [
         plotCode,
@@ -2597,7 +2685,8 @@ class $LocalCropPlansTable extends LocalCropPlans
         ownerClientId,
         syncStatus,
         tenantId,
-        updatedAt
+        updatedAt,
+        accountId
       ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -2647,11 +2736,16 @@ class $LocalCropPlansTable extends LocalCropPlans
     } else if (isInserting) {
       context.missing(_updatedAtMeta);
     }
+    if (data.containsKey('account_id')) {
+      context.handle(_accountIdMeta,
+          accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
+    }
     return context;
   }
 
   @override
-  Set<GeneratedColumn> get $primaryKey => {plotCode, season, tenantId};
+  Set<GeneratedColumn> get $primaryKey =>
+      {plotCode, season, tenantId, accountId};
   @override
   LocalCropPlan map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
@@ -2670,6 +2764,8 @@ class $LocalCropPlansTable extends LocalCropPlans
           .read(DriftSqlType.string, data['${effectivePrefix}tenant_id'])!,
       updatedAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}updated_at'])!,
+      accountId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
     );
   }
 
@@ -2689,6 +2785,9 @@ class LocalCropPlan extends DataClass implements Insertable<LocalCropPlan> {
   final String syncStatus;
   final String tenantId;
   final DateTime updatedAt;
+
+  /// Compte producteur. Vide = technicien / legacy.
+  final String accountId;
   const LocalCropPlan(
       {required this.plotCode,
       required this.season,
@@ -2696,7 +2795,8 @@ class LocalCropPlan extends DataClass implements Insertable<LocalCropPlan> {
       required this.ownerClientId,
       required this.syncStatus,
       required this.tenantId,
-      required this.updatedAt});
+      required this.updatedAt,
+      required this.accountId});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -2707,6 +2807,7 @@ class LocalCropPlan extends DataClass implements Insertable<LocalCropPlan> {
     map['sync_status'] = Variable<String>(syncStatus);
     map['tenant_id'] = Variable<String>(tenantId);
     map['updated_at'] = Variable<DateTime>(updatedAt);
+    map['account_id'] = Variable<String>(accountId);
     return map;
   }
 
@@ -2719,6 +2820,7 @@ class LocalCropPlan extends DataClass implements Insertable<LocalCropPlan> {
       syncStatus: Value(syncStatus),
       tenantId: Value(tenantId),
       updatedAt: Value(updatedAt),
+      accountId: Value(accountId),
     );
   }
 
@@ -2733,6 +2835,7 @@ class LocalCropPlan extends DataClass implements Insertable<LocalCropPlan> {
       syncStatus: serializer.fromJson<String>(json['syncStatus']),
       tenantId: serializer.fromJson<String>(json['tenantId']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      accountId: serializer.fromJson<String>(json['accountId']),
     );
   }
   @override
@@ -2746,6 +2849,7 @@ class LocalCropPlan extends DataClass implements Insertable<LocalCropPlan> {
       'syncStatus': serializer.toJson<String>(syncStatus),
       'tenantId': serializer.toJson<String>(tenantId),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'accountId': serializer.toJson<String>(accountId),
     };
   }
 
@@ -2756,7 +2860,8 @@ class LocalCropPlan extends DataClass implements Insertable<LocalCropPlan> {
           String? ownerClientId,
           String? syncStatus,
           String? tenantId,
-          DateTime? updatedAt}) =>
+          DateTime? updatedAt,
+          String? accountId}) =>
       LocalCropPlan(
         plotCode: plotCode ?? this.plotCode,
         season: season ?? this.season,
@@ -2765,6 +2870,7 @@ class LocalCropPlan extends DataClass implements Insertable<LocalCropPlan> {
         syncStatus: syncStatus ?? this.syncStatus,
         tenantId: tenantId ?? this.tenantId,
         updatedAt: updatedAt ?? this.updatedAt,
+        accountId: accountId ?? this.accountId,
       );
   LocalCropPlan copyWithCompanion(LocalCropPlansCompanion data) {
     return LocalCropPlan(
@@ -2778,6 +2884,7 @@ class LocalCropPlan extends DataClass implements Insertable<LocalCropPlan> {
           data.syncStatus.present ? data.syncStatus.value : this.syncStatus,
       tenantId: data.tenantId.present ? data.tenantId.value : this.tenantId,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
     );
   }
 
@@ -2790,14 +2897,15 @@ class LocalCropPlan extends DataClass implements Insertable<LocalCropPlan> {
           ..write('ownerClientId: $ownerClientId, ')
           ..write('syncStatus: $syncStatus, ')
           ..write('tenantId: $tenantId, ')
-          ..write('updatedAt: $updatedAt')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('accountId: $accountId')
           ..write(')'))
         .toString();
   }
 
   @override
   int get hashCode => Object.hash(plotCode, season, cropsJson, ownerClientId,
-      syncStatus, tenantId, updatedAt);
+      syncStatus, tenantId, updatedAt, accountId);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -2808,7 +2916,8 @@ class LocalCropPlan extends DataClass implements Insertable<LocalCropPlan> {
           other.ownerClientId == this.ownerClientId &&
           other.syncStatus == this.syncStatus &&
           other.tenantId == this.tenantId &&
-          other.updatedAt == this.updatedAt);
+          other.updatedAt == this.updatedAt &&
+          other.accountId == this.accountId);
 }
 
 class LocalCropPlansCompanion extends UpdateCompanion<LocalCropPlan> {
@@ -2819,6 +2928,7 @@ class LocalCropPlansCompanion extends UpdateCompanion<LocalCropPlan> {
   final Value<String> syncStatus;
   final Value<String> tenantId;
   final Value<DateTime> updatedAt;
+  final Value<String> accountId;
   final Value<int> rowid;
   const LocalCropPlansCompanion({
     this.plotCode = const Value.absent(),
@@ -2828,6 +2938,7 @@ class LocalCropPlansCompanion extends UpdateCompanion<LocalCropPlan> {
     this.syncStatus = const Value.absent(),
     this.tenantId = const Value.absent(),
     this.updatedAt = const Value.absent(),
+    this.accountId = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   LocalCropPlansCompanion.insert({
@@ -2838,6 +2949,7 @@ class LocalCropPlansCompanion extends UpdateCompanion<LocalCropPlan> {
     this.syncStatus = const Value.absent(),
     this.tenantId = const Value.absent(),
     required DateTime updatedAt,
+    this.accountId = const Value.absent(),
     this.rowid = const Value.absent(),
   })  : plotCode = Value(plotCode),
         season = Value(season),
@@ -2850,6 +2962,7 @@ class LocalCropPlansCompanion extends UpdateCompanion<LocalCropPlan> {
     Expression<String>? syncStatus,
     Expression<String>? tenantId,
     Expression<DateTime>? updatedAt,
+    Expression<String>? accountId,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -2860,6 +2973,7 @@ class LocalCropPlansCompanion extends UpdateCompanion<LocalCropPlan> {
       if (syncStatus != null) 'sync_status': syncStatus,
       if (tenantId != null) 'tenant_id': tenantId,
       if (updatedAt != null) 'updated_at': updatedAt,
+      if (accountId != null) 'account_id': accountId,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -2872,6 +2986,7 @@ class LocalCropPlansCompanion extends UpdateCompanion<LocalCropPlan> {
       Value<String>? syncStatus,
       Value<String>? tenantId,
       Value<DateTime>? updatedAt,
+      Value<String>? accountId,
       Value<int>? rowid}) {
     return LocalCropPlansCompanion(
       plotCode: plotCode ?? this.plotCode,
@@ -2881,6 +2996,7 @@ class LocalCropPlansCompanion extends UpdateCompanion<LocalCropPlan> {
       syncStatus: syncStatus ?? this.syncStatus,
       tenantId: tenantId ?? this.tenantId,
       updatedAt: updatedAt ?? this.updatedAt,
+      accountId: accountId ?? this.accountId,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -2909,6 +3025,9 @@ class LocalCropPlansCompanion extends UpdateCompanion<LocalCropPlan> {
     if (updatedAt.present) {
       map['updated_at'] = Variable<DateTime>(updatedAt.value);
     }
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -2925,6 +3044,7 @@ class LocalCropPlansCompanion extends UpdateCompanion<LocalCropPlan> {
           ..write('syncStatus: $syncStatus, ')
           ..write('tenantId: $tenantId, ')
           ..write('updatedAt: $updatedAt, ')
+          ..write('accountId: $accountId, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -3274,6 +3394,7 @@ typedef $$OutboxEntriesTableCreateCompanionBuilder = OutboxEntriesCompanion
   required DateTime updatedAt,
   Value<int> attempts,
   Value<DateTime?> nextAttemptAt,
+  Value<String> accountId,
 });
 typedef $$OutboxEntriesTableUpdateCompanionBuilder = OutboxEntriesCompanion
     Function({
@@ -3288,6 +3409,7 @@ typedef $$OutboxEntriesTableUpdateCompanionBuilder = OutboxEntriesCompanion
   Value<DateTime> updatedAt,
   Value<int> attempts,
   Value<DateTime?> nextAttemptAt,
+  Value<String> accountId,
 });
 
 class $$OutboxEntriesTableFilterComposer
@@ -3332,6 +3454,9 @@ class $$OutboxEntriesTableFilterComposer
 
   ColumnFilters<DateTime> get nextAttemptAt => $composableBuilder(
       column: $table.nextAttemptAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnFilters(column));
 }
 
 class $$OutboxEntriesTableOrderingComposer
@@ -3377,6 +3502,9 @@ class $$OutboxEntriesTableOrderingComposer
   ColumnOrderings<DateTime> get nextAttemptAt => $composableBuilder(
       column: $table.nextAttemptAt,
       builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnOrderings(column));
 }
 
 class $$OutboxEntriesTableAnnotationComposer
@@ -3420,6 +3548,9 @@ class $$OutboxEntriesTableAnnotationComposer
 
   GeneratedColumn<DateTime> get nextAttemptAt => $composableBuilder(
       column: $table.nextAttemptAt, builder: (column) => column);
+
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
 }
 
 class $$OutboxEntriesTableTableManager extends RootTableManager<
@@ -3459,6 +3590,7 @@ class $$OutboxEntriesTableTableManager extends RootTableManager<
             Value<DateTime> updatedAt = const Value.absent(),
             Value<int> attempts = const Value.absent(),
             Value<DateTime?> nextAttemptAt = const Value.absent(),
+            Value<String> accountId = const Value.absent(),
           }) =>
               OutboxEntriesCompanion(
             id: id,
@@ -3472,6 +3604,7 @@ class $$OutboxEntriesTableTableManager extends RootTableManager<
             updatedAt: updatedAt,
             attempts: attempts,
             nextAttemptAt: nextAttemptAt,
+            accountId: accountId,
           ),
           createCompanionCallback: ({
             Value<int> id = const Value.absent(),
@@ -3485,6 +3618,7 @@ class $$OutboxEntriesTableTableManager extends RootTableManager<
             required DateTime updatedAt,
             Value<int> attempts = const Value.absent(),
             Value<DateTime?> nextAttemptAt = const Value.absent(),
+            Value<String> accountId = const Value.absent(),
           }) =>
               OutboxEntriesCompanion.insert(
             id: id,
@@ -3498,6 +3632,7 @@ class $$OutboxEntriesTableTableManager extends RootTableManager<
             updatedAt: updatedAt,
             attempts: attempts,
             nextAttemptAt: nextAttemptAt,
+            accountId: accountId,
           ),
           withReferenceMapper: (p0) => p0
               .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
@@ -3798,6 +3933,7 @@ typedef $$LocalPlotsTableCreateCompanionBuilder = LocalPlotsCompanion Function({
   Value<String> syncStatus,
   Value<String> tenantId,
   required DateTime updatedAt,
+  Value<String> accountId,
   Value<int> rowid,
 });
 typedef $$LocalPlotsTableUpdateCompanionBuilder = LocalPlotsCompanion Function({
@@ -3818,6 +3954,7 @@ typedef $$LocalPlotsTableUpdateCompanionBuilder = LocalPlotsCompanion Function({
   Value<String> syncStatus,
   Value<String> tenantId,
   Value<DateTime> updatedAt,
+  Value<String> accountId,
   Value<int> rowid,
 });
 
@@ -3880,6 +4017,9 @@ class $$LocalPlotsTableFilterComposer
 
   ColumnFilters<DateTime> get updatedAt => $composableBuilder(
       column: $table.updatedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnFilters(column));
 }
 
 class $$LocalPlotsTableOrderingComposer
@@ -3943,6 +4083,9 @@ class $$LocalPlotsTableOrderingComposer
 
   ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
       column: $table.updatedAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnOrderings(column));
 }
 
 class $$LocalPlotsTableAnnotationComposer
@@ -4004,6 +4147,9 @@ class $$LocalPlotsTableAnnotationComposer
 
   GeneratedColumn<DateTime> get updatedAt =>
       $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
 }
 
 class $$LocalPlotsTableTableManager extends RootTableManager<
@@ -4046,6 +4192,7 @@ class $$LocalPlotsTableTableManager extends RootTableManager<
             Value<String> syncStatus = const Value.absent(),
             Value<String> tenantId = const Value.absent(),
             Value<DateTime> updatedAt = const Value.absent(),
+            Value<String> accountId = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               LocalPlotsCompanion(
@@ -4066,6 +4213,7 @@ class $$LocalPlotsTableTableManager extends RootTableManager<
             syncStatus: syncStatus,
             tenantId: tenantId,
             updatedAt: updatedAt,
+            accountId: accountId,
             rowid: rowid,
           ),
           createCompanionCallback: ({
@@ -4086,6 +4234,7 @@ class $$LocalPlotsTableTableManager extends RootTableManager<
             Value<String> syncStatus = const Value.absent(),
             Value<String> tenantId = const Value.absent(),
             required DateTime updatedAt,
+            Value<String> accountId = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               LocalPlotsCompanion.insert(
@@ -4106,6 +4255,7 @@ class $$LocalPlotsTableTableManager extends RootTableManager<
             syncStatus: syncStatus,
             tenantId: tenantId,
             updatedAt: updatedAt,
+            accountId: accountId,
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
@@ -4136,6 +4286,7 @@ typedef $$LocalCropPlansTableCreateCompanionBuilder = LocalCropPlansCompanion
   Value<String> syncStatus,
   Value<String> tenantId,
   required DateTime updatedAt,
+  Value<String> accountId,
   Value<int> rowid,
 });
 typedef $$LocalCropPlansTableUpdateCompanionBuilder = LocalCropPlansCompanion
@@ -4147,6 +4298,7 @@ typedef $$LocalCropPlansTableUpdateCompanionBuilder = LocalCropPlansCompanion
   Value<String> syncStatus,
   Value<String> tenantId,
   Value<DateTime> updatedAt,
+  Value<String> accountId,
   Value<int> rowid,
 });
 
@@ -4179,6 +4331,9 @@ class $$LocalCropPlansTableFilterComposer
 
   ColumnFilters<DateTime> get updatedAt => $composableBuilder(
       column: $table.updatedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnFilters(column));
 }
 
 class $$LocalCropPlansTableOrderingComposer
@@ -4211,6 +4366,9 @@ class $$LocalCropPlansTableOrderingComposer
 
   ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
       column: $table.updatedAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get accountId => $composableBuilder(
+      column: $table.accountId, builder: (column) => ColumnOrderings(column));
 }
 
 class $$LocalCropPlansTableAnnotationComposer
@@ -4242,6 +4400,9 @@ class $$LocalCropPlansTableAnnotationComposer
 
   GeneratedColumn<DateTime> get updatedAt =>
       $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
 }
 
 class $$LocalCropPlansTableTableManager extends RootTableManager<
@@ -4278,6 +4439,7 @@ class $$LocalCropPlansTableTableManager extends RootTableManager<
             Value<String> syncStatus = const Value.absent(),
             Value<String> tenantId = const Value.absent(),
             Value<DateTime> updatedAt = const Value.absent(),
+            Value<String> accountId = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               LocalCropPlansCompanion(
@@ -4288,6 +4450,7 @@ class $$LocalCropPlansTableTableManager extends RootTableManager<
             syncStatus: syncStatus,
             tenantId: tenantId,
             updatedAt: updatedAt,
+            accountId: accountId,
             rowid: rowid,
           ),
           createCompanionCallback: ({
@@ -4298,6 +4461,7 @@ class $$LocalCropPlansTableTableManager extends RootTableManager<
             Value<String> syncStatus = const Value.absent(),
             Value<String> tenantId = const Value.absent(),
             required DateTime updatedAt,
+            Value<String> accountId = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               LocalCropPlansCompanion.insert(
@@ -4308,6 +4472,7 @@ class $$LocalCropPlansTableTableManager extends RootTableManager<
             syncStatus: syncStatus,
             tenantId: tenantId,
             updatedAt: updatedAt,
+            accountId: accountId,
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0

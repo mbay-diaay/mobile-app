@@ -79,7 +79,7 @@ class QuickExpenseController extends GetxController {
     return true;
   }
 
-  void save({bool addAnother = false}) {
+  Future<void> save({bool addAnother = false}) async {
     if (!valid) {
       shake.value++;
       return;
@@ -95,7 +95,7 @@ class QuickExpenseController extends GetxController {
             : detail.value);
     final label =
         'Charge · ${p.name} · ${category.value} · $detailLabel · ${amount.text} FCFA';
-    Get.find<SessionService>().recordCommerce(
+    final confirmed = await Get.find<SessionService>().recordCommerce(
       CommerceEntry(
         kind: 'expense',
         label: label,
@@ -117,8 +117,9 @@ class QuickExpenseController extends GetxController {
     }
     Get.offNamed(Routes.success, arguments: {
       'title': 'Charge enregistrée',
-      'sub':
-          '$label\n${'offline.commerceWait'.tr}\nÉcriture non modifiable : correction par contre-écriture seulement.',
+      'sub': confirmed
+          ? '$label\nÉcriture non modifiable : correction par contre-écriture seulement.'
+          : '$label\n${'offline.commerceWait'.tr}\nÉcriture non modifiable : correction par contre-écriture seulement.',
       'cta': "Retour à l'accueil",
     });
   }

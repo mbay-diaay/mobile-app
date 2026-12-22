@@ -113,11 +113,9 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
                 : null);
         final stored = (id == null ? plot : plot.withRemoteId(id))
             .copyWith(clientId: plot.clientId ?? plot.code);
-        session.addPlot(owner, stored, stored.areaHa);
+        await session.addPlot(owner, stored, stored.areaHa);
         _saved = stored;
-      },
-          title: 'Parcelle non enregistrée',
-          acceptNetworkAsSuccess: true);
+      }, title: 'Parcelle non enregistrée', acceptNetworkAsSuccess: true);
       if (!sent) return;
     }
     if (hasContour && !isProducer) {

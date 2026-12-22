@@ -166,6 +166,8 @@ class _PlanFormViewState extends State<PlanFormView> {
 
   /// Parcelles enregistrées côté API (si le compte peut les lire).
   List<_PlotOpt> serverPlots = const [];
+  bool _plotsFromCache = false;
+  bool _plotsNeverLoaded = false;
   Worker? _plotsWatch;
 
   /// Mes parcelles : celles de la coopérative (API, ou citées dans mes plans)
@@ -212,39 +214,12 @@ class _PlanFormViewState extends State<PlanFormView> {
     try {
       if (appOffline) {
         if (!mounted) return;
-        setState(() => serverPlots = [
-              for (final p in MyPlots.list())
-                _PlotOpt(
-                  key: p.remoteId ?? p.localId,
-                  serverId: p.remoteId,
-                  title: p.title,
-                  ha: p.areaHa,
-                  phone: true,
-                ),
-            ]);
-        return;
-      }
-      final items = await Get.find<ProducerMeService>().myPlots();
-      double n(dynamic v) =>
-          v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
-      if (!mounted) return;
-      setState(() => serverPlots = [
-            for (final m in items)
-              if ('${m['id'] ?? ''}'.isNotEmpty)
-                _PlotOpt(
-                  key: '${m['id']}',
-                  serverId: '${m['id']}',
-                  title: '${m['landmark'] ?? ''}'.trim().isNotEmpty
-                      ? '${m['landmark']}'.trim()
-                      : 'Parcelle ${m['number'] ?? m['code'] ?? ''}'.trim(),
-                  ha: n(m['areaHa'] ?? m['declaredAreaHa']),
-                  phone: false,
-                ),
-          ]);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => serverPlots = [
-            for (final p in MyPlots.list())
+        final local = MyPlots.list();
+        setState(() {
+          _plotsFromCache = local.isNotEmpty;
+          _plotsNeverLoaded = local.isEmpty;
+          serverPlots = [
+            for (final p in local)
               _PlotOpt(
                 key: p.remoteId ?? p.localId,
                 serverId: p.remoteId,
@@ -252,7 +227,49 @@ class _PlanFormViewState extends State<PlanFormView> {
                 ha: p.areaHa,
                 phone: true,
               ),
-          ]);
+          ];
+        });
+        return;
+      }
+      final items = await Get.find<ProducerMeService>().myPlots();
+      await Get.find<SessionService>().persistServerMyPlots(items);
+      double n(dynamic v) =>
+          v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
+      if (!mounted) return;
+      setState(() {
+        _plotsFromCache = false;
+        _plotsNeverLoaded = false;
+        serverPlots = [
+          for (final m in items)
+            if ('${m['id'] ?? ''}'.isNotEmpty)
+              _PlotOpt(
+                key: '${m['id']}',
+                serverId: '${m['id']}',
+                title: '${m['landmark'] ?? ''}'.trim().isNotEmpty
+                    ? '${m['landmark']}'.trim()
+                    : 'Parcelle ${m['number'] ?? m['code'] ?? ''}'.trim(),
+                ha: n(m['areaHa'] ?? m['declaredAreaHa']),
+                phone: false,
+              ),
+        ];
+      });
+    } catch (_) {
+      if (!mounted) return;
+      final local = MyPlots.list();
+      setState(() {
+        _plotsFromCache = local.isNotEmpty;
+        _plotsNeverLoaded = local.isEmpty;
+        serverPlots = [
+          for (final p in local)
+            _PlotOpt(
+              key: p.remoteId ?? p.localId,
+              serverId: p.remoteId,
+              title: p.title,
+              ha: p.areaHa,
+              phone: true,
+            ),
+        ];
+      });
     }
   }
 
@@ -502,6 +519,14 @@ class _PlanFormViewState extends State<PlanFormView> {
                               weight: FontWeight.w700,
                               color: AppColors.white(.7))),
                     ]),
+                    if (_plotsFromCache || _plotsNeverLoaded) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                          _plotsNeverLoaded
+                              ? 'offline.neverLoaded'.tr
+                              : 'offline.cacheHint'.tr,
+                          style: jakarta(13, color: AppColors.white(.8))),
+                    ],
                     const SizedBox(height: 14),
                     AnimatedSwitcher(
                       duration: Motion.fast,

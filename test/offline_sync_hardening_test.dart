@@ -11,6 +11,11 @@ import 'package:mbay_diaay/app/services/api_client.dart';
 import 'package:mbay_diaay/app/services/network_service.dart';
 import 'package:mbay_diaay/app/services/outbox_service.dart';
 import 'package:mbay_diaay/app/services/producers_service.dart';
+import 'package:mbay_diaay/app/modules/producer_space/dossier_page.dart';
+import 'package:mbay_diaay/app/modules/producer_space/my_plots.dart';
+import 'package:mbay_diaay/app/modules/producer_space/space_data.dart';
+import 'package:mbay_diaay/app/services/auth_service.dart';
+import 'package:mbay_diaay/app/services/producer_me_service.dart';
 import 'package:mbay_diaay/app/services/session_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -25,6 +30,7 @@ class FakeApiClient extends ApiClient {
     'items': <Map<String, dynamic>>[],
     'pages': 1,
   };
+  final mePlans = <Map<String, dynamic>>[];
 
   @override
   bool get hasRemoteJwt => true;
@@ -73,6 +79,48 @@ class FakeApiClient extends ApiClient {
       return {'ok': true};
     }
     if (method == 'PATCH') return {'ok': true};
+    if (method == 'GET' && path == '/me/producer') {
+      return {
+        'village': 'Mboro',
+        'phone': '77',
+        'missing': <String>[],
+      };
+    }
+    if (method == 'GET' && (path == '/me/summary' || path == '/me/stats')) {
+      return {
+        'producer': {'producerName': 'Awa', 'producerId': 'prod-A'},
+      };
+    }
+    if (method == 'GET' &&
+        (path == '/me/expenses' ||
+            path == '/me/sales' ||
+            path == '/me/credits' ||
+            path == '/me/campaigns' ||
+            path == '/me/plans')) {
+      if (path == '/me/plans') return mePlans;
+      return <Map<String, dynamic>>[];
+    }
+    if (method == 'GET' && path == '/me/plots') {
+      return [
+        {
+          'id': 'plot-srv',
+          'code': 'PA-SRV',
+          'landmark': 'Nord',
+          'areaHa': 0.4,
+        }
+      ];
+    }
+    if (method == 'POST' && path == '/me/plans') {
+      final created = {
+        'id': 'plan-srv',
+        'campaign': 'Hivernage',
+        'lines': <Map<String, dynamic>>[],
+      };
+      mePlans
+        ..clear()
+        ..add(created);
+      return created;
+    }
     if (method == 'POST') return {'id': 'srv-1'};
     return {'ok': true};
   }
@@ -81,6 +129,7 @@ class FakeApiClient extends ApiClient {
 Future<void> _boot(FakeApiClient api, AppDatabase db) async {
   Get.testMode = true;
   Get.reset();
+  addTearDown(Get.reset);
   SharedPreferences.setMockInitialValues({});
   Get.put<AppDatabase>(db, permanent: true);
   Get.put<ApiClient>(api, permanent: true);
@@ -371,5 +420,187 @@ void main() {
     expect(rows, isNotEmpty);
     expect(rows.single.operation, 'validate');
     expect(rows.single.clientMutationId, 'plot-validate:PA-LOC');
+  });
+
+  test(
+      'changement de compte : l’outbox du précédent ne part pas sous le nouveau JWT',
+      () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final api = FakeApiClient();
+    await _boot(api, db);
+    final session = Get.find<SessionService>();
+    final outbox = Get.find<OutboxService>();
+    session.appRole.value = AppRole.producer;
+    await session.saveProducerUser(const AuthUser(
+      id: 'prod-A',
+      email: 'a@test',
+      name: 'Awa',
+      role: AuthUser.producerRole,
+    ));
+    await outbox.enqueueOrReplace(
+      clientMutationId: 'me-exp-A',
+      entity: 'me_expense',
+      operation: 'create',
+      payload: {
+        'body': {'amountFcfa': 500}
+      },
+    );
+    expect((await db.unfinishedOutbox()).single.accountId, 'prod-A');
+
+    await session.adoptProducerAccount('prod-B');
+    await session.saveProducerUser(const AuthUser(
+      id: 'prod-B',
+      email: 'b@test',
+      name: 'Bineta',
+      role: AuthUser.producerRole,
+    ));
+    api.calls.clear();
+    expect(await outbox.flush(), 0);
+    expect(api.calls.where((c) => c.contains('/me/expenses')), isEmpty);
+    expect((await db.unfinishedOutbox()).single.accountId, 'prod-A');
+
+    await session.adoptProducerAccount('prod-A');
+    await session.saveProducerUser(const AuthUser(
+      id: 'prod-A',
+      email: 'a@test',
+      name: 'Awa',
+      role: AuthUser.producerRole,
+    ));
+    expect(await outbox.flush(), 1);
+    expect(api.calls.where((c) => c == 'POST /me/expenses'), hasLength(1));
+  });
+
+  test('GET dossiers garde un brouillon local', () {
+    final merged = mergeDossierLists(
+      [
+        Dossier({'id': 'local:abc', 'status': 'brouillon'})
+      ],
+      [
+        Dossier({'id': 'dos-1', 'status': 'soumis'})
+      ],
+      {'local:abc'},
+    );
+    expect(merged.map((d) => d.id), ['local:abc', 'dos-1']);
+  });
+
+  test('GET annuaire en ligne applique le serveur si l’outbox est sent',
+      () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final api = FakeApiClient();
+    await _boot(api, db);
+    final session = Get.find<SessionService>();
+    session.producers.assignAll([
+      const Producer(
+        initials: 'AD',
+        name: 'Awa Diop',
+        village: 'Notto',
+        age: 30,
+        tint: AppColors.lime,
+        code: 'PR-1',
+        remoteId: 'rid-1',
+      ),
+    ]);
+    await db.upsertProducer(LocalProducersCompanion.insert(
+      clientId: 'PR-1',
+      code: 'PR-1',
+      firstName: 'Awa',
+      lastName: 'Diop',
+      village: const Value('Notto'),
+      remoteId: const Value('rid-1'),
+      tenantId: const Value('scoop-1'),
+      updatedAt: DateTime.now(),
+    ));
+    await db.enqueueOutbox(
+      clientMutationId: 'producer-update:PR-1',
+      entity: 'producer',
+      operation: 'update',
+      payloadJson: jsonEncode({'clientCode': 'PR-1', 'village': 'Notto'}),
+    );
+    final row = (await db.unfinishedOutbox()).single;
+    await db.markOutbox(row.id, status: 'sent');
+
+    session.applyServerProducers([
+      const Producer(
+        initials: 'AD',
+        name: 'Awa Diop',
+        village: 'Mboro',
+        age: 30,
+        tint: AppColors.lime,
+        code: 'PR-1',
+        remoteId: 'rid-1',
+      ),
+    ]);
+    await session.hydrateLocalProducers();
+    expect(session.producers.single.village, 'Mboro');
+  });
+
+  test('loadFiche garde un me_producer pending', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final api = FakeApiClient();
+    await _boot(api, db);
+    Get.put(ProducerMeService(), permanent: true);
+    final space = ProducerSpace();
+    space.fiche.assignAll({'village': 'Notto', 'phone': '77'});
+    await Get.find<OutboxService>().enqueueOrReplace(
+      clientMutationId: 'me-producer',
+      entity: 'me_producer',
+      operation: 'update',
+      payload: {
+        'body': {'village': 'Notto'}
+      },
+    );
+    await space.loadFiche();
+    expect(space.fiche['village'], 'Notto');
+  });
+
+  test('pas de doublon de plan après envoi', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final api = FakeApiClient();
+    await _boot(api, db);
+    Get.put(ProducerMeService(), permanent: true);
+    final space = ProducerSpace();
+    await space.savePlanLocal(
+      campaign: 'Hivernage',
+      lines: [
+        {'crop': 'Mil', 'areaHa': 0.2, 'plotCode': 'PA-1'}
+      ],
+      notes: '',
+    );
+    expect(space.plans.where((p) => p.id.startsWith('local:')), isEmpty);
+    expect(space.plans.where((p) => p.id == 'plan-srv'), hasLength(1));
+  });
+
+  test('GET /me/plots relu hors ligne depuis Drift', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final api = FakeApiClient();
+    await _boot(api, db);
+    final session = Get.find<SessionService>();
+    session.appRole.value = AppRole.producer;
+    await session.saveProducerUser(const AuthUser(
+      id: 'prod-A',
+      email: 'a@test',
+      name: 'Awa',
+      role: AuthUser.producerRole,
+    ));
+    await session.persistServerMyPlots([
+      {
+        'id': 'plot-srv',
+        'code': 'PA-SRV',
+        'landmark': 'Nord',
+        'areaHa': 0.4,
+      }
+    ]);
+    session.plots.remove('MOI');
+    Get.find<NetworkService>().online.value = false;
+    await session.restoreProducerSpace();
+    expect(
+        MyPlots.list()
+            .any((p) => p.remoteId == 'plot-srv' || p.code == 'PA-SRV'),
+        isTrue);
   });
 }

@@ -55,11 +55,21 @@ class OutboxService extends GetxService {
   }
 
   static const _kTenant = '_tenant';
+  static const _kAccount = '_account';
+
+  /// Compte producteur courant, vide pour le technicien.
+  String get _accountId {
+    if (!Get.isRegistered<SessionService>()) return '';
+    final s = Get.find<SessionService>();
+    if (s.appRole.value != AppRole.producer) return '';
+    return s.producerUser.value?.id ?? '';
+  }
 
   /// Retient la coopérative de la saisie : l'envoi partira vers elle, même si
   /// une autre est affichée au retour du réseau.
   Map<String, dynamic> _tagged(Map<String, dynamic> payload) => {
         if (_client.tenantId != null) _kTenant: _client.tenantId,
+        if (_accountId.isNotEmpty) _kAccount: _accountId,
         ...payload,
       };
 
@@ -70,6 +80,7 @@ class OutboxService extends GetxService {
       entity: 'producer',
       operation: 'create',
       payloadJson: jsonEncode(_tagged(payload)),
+      accountId: _accountId,
     );
     await refreshCounts();
     return id;
@@ -87,6 +98,7 @@ class OutboxService extends GetxService {
       entity: entity,
       operation: operation,
       payloadJson: jsonEncode(_tagged(payload)),
+      accountId: _accountId,
     );
     await refreshCounts();
     return id;
@@ -104,6 +116,7 @@ class OutboxService extends GetxService {
       entity: entity,
       operation: operation,
       payloadJson: jsonEncode(_tagged(payload)),
+      accountId: _accountId,
     );
     await refreshCounts();
     return clientMutationId;
@@ -130,6 +143,7 @@ class OutboxService extends GetxService {
       String clientMutationId, Map<String, dynamic> payload) async {
     final existing = await _db.outboxByMutationId(clientMutationId);
     if (existing == null) return;
+    // `skipped` : anciennes lignes, encore lues pour ne pas les réécrire.
     if (existing.status == 'sent' || existing.status == 'skipped') return;
     await _db.updateOutboxPayload(existing.id, jsonEncode(_tagged(payload)));
     await refreshCounts();
@@ -176,7 +190,11 @@ class OutboxService extends GetxService {
     var ok = 0;
     DateTime? soonestRetry;
     try {
-      final pending = await _db.pendingOutbox();
+      final account = _accountId;
+      final pending = [
+        for (final e in await _db.pendingOutbox())
+          if (e.accountId.isEmpty || e.accountId == account) e
+      ];
       // Producteurs d'abord, puis parcelles, puis cultures (dépendent du plot).
       pending.sort((a, b) {
         int rank(OutboxEntry e) {
@@ -202,6 +220,7 @@ class OutboxService extends GetxService {
           soonestRetry = _earlier(soonestRetry, entry.nextAttemptAt);
           continue;
         }
+        if (!_sameProducerAccount(entry)) continue;
         final attempts =
             entry.attempts > 0 ? entry.attempts : _attemptsOf(entry);
         if (attempts >= maxAttempts && entry.status == 'error') {
@@ -287,7 +306,26 @@ class OutboxService extends GetxService {
   Future<void> _dispatch(OutboxEntry entry) async {
     final payload = jsonDecode(entry.payloadJson) as Map<String, dynamic>;
     final tenant = payload.remove(_kTenant) as String?;
+    payload.remove(_kAccount);
     await _client.inTenant(tenant, () => _send(entry, payload));
+  }
+
+  /// Une mutation taguée d'un autre compte producteur ne part jamais sous ce JWT.
+  bool _sameProducerAccount(OutboxEntry entry) {
+    final current = _accountId;
+    if (entry.accountId.isNotEmpty && entry.accountId != current) {
+      return false;
+    }
+    try {
+      final m = jsonDecode(entry.payloadJson);
+      if (m is Map && m[_kAccount] is String) {
+        final tagged = m[_kAccount] as String;
+        if (tagged.isNotEmpty && tagged != current) {
+          return false;
+        }
+      }
+    } catch (_) {}
+    return true;
   }
 
   Future<void> _send(OutboxEntry entry, Map<String, dynamic> payload) async {
@@ -817,17 +855,24 @@ class OutboxService extends GetxService {
         );
       }
     }
+    final uploaded = {
+      for (final s in (payload['uploadedSides'] as List? ?? const [])) '$s'
+    };
     for (final (side, kind) in [
       ('cniFrontPath', 'cni'),
       ('cniBackPath', 'cni'),
       ('portraitPath', 'photo'),
       ('terrainPath', 'terrain'),
     ]) {
+      if (uploaded.contains(side)) continue;
       final path = payload[side] as String?;
       if (path == null || path.isEmpty) continue;
       if (!File(path).existsSync()) continue;
       try {
         await svc.uploadDossierDocument(dossierId, path, kind: kind);
+        uploaded.add(side);
+        payload['uploadedSides'] = uploaded.toList();
+        await updatePayload(entry.clientMutationId, payload);
       } catch (e) {
         await enqueueGeneric(
           entity: 'dossier_document',

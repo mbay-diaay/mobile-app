@@ -494,7 +494,7 @@ class _HarvestSheet {
                   SwipeCta(
                     label: 'Glissez pour enregistrer',
                     icon: Symbols.agriculture_rounded,
-                    onConfirm: () {
+                    onConfirm: () async {
                       final p = producer.value;
                       final q =
                           double.tryParse(qty.text.replaceAll(',', '.')) ?? 0;
@@ -505,7 +505,7 @@ class _HarvestSheet {
                       }
                       final label =
                           'Récolte, ${p.name}, ${product.text.trim()}, ${qty.text} ${unit.value}';
-                      session.recordCommerce(
+                      await session.recordCommerce(
                         CommerceEntry(
                           kind: 'harvest',
                           label: label,
@@ -657,7 +657,7 @@ class _DestinationSheet {
                   SwipeCta(
                     label: 'Glissez pour enregistrer',
                     icon: Symbols.swap_horiz_rounded,
-                    onConfirm: () {
+                    onConfirm: () async {
                       final p = producer.value;
                       final q =
                           double.tryParse(qty.text.replaceAll(',', '.')) ?? 0;
@@ -668,7 +668,7 @@ class _DestinationSheet {
                       }
                       final label =
                           '${dest.value}, ${p.name}, ${product.text.trim()}, ${qty.text} ${unit.value}';
-                      session.recordCommerce(
+                      await session.recordCommerce(
                         CommerceEntry(
                           kind: 'destination',
                           label: label,

@@ -54,9 +54,20 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
 
   Future<void> _countRecords() async {
     try {
+      if (appOffline) {
+        await _restoreIncompleteCache();
+        return;
+      }
       final repository = Get.find<ProducerRepository>();
       final count = await repository.incompleteCount();
       final firstPage = await repository.fetchPage(limit: 20, incomplete: true);
+      unawaited(ReadCache.save('tech_incomplete', {
+        'count': count,
+        'items': [
+          for (final p in firstPage.items)
+            {'code': p.code, 'name': p.name, 'village': p.village}
+        ],
+      }));
       if (mounted) {
         setState(() {
           _records = count;
@@ -65,7 +76,16 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
       }
     } on ApiException catch (e) {
       debugPrint('[ERROR][TechDossiers.countRecords] $e');
+      await _restoreIncompleteCache();
     }
+  }
+
+  Future<void> _restoreIncompleteCache() async {
+    final cached = await ReadCache.load('tech_incomplete');
+    if (cached is! Map || !mounted) return;
+    setState(() {
+      _records = (cached['count'] as num?)?.toInt();
+    });
   }
 
   bool _fromCache = false;
@@ -83,7 +103,7 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
       }
       _items = await _tech.dossiers(limit: 100);
       _fromCache = false;
-      await ReadCache.save('tech_dossiers', _items);
+      unawaited(ReadCache.save('tech_dossiers', _items));
     } on ApiException catch (e) {
       final cached = await ReadCache.load('tech_dossiers');
       if (cached is List) {
@@ -521,6 +541,7 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
   Map<String, String> _links = {};
   String? _error;
   bool _loading = true;
+  bool _fromCache = false;
 
   @override
   void initState() {
@@ -530,7 +551,12 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
 
   Future<void> _load() async {
     setState(() => _error = null);
+    final cacheKey = 'tech_dossier_${widget.id}';
     try {
+      if (appOffline) {
+        await _restoreDetailCache(cacheKey);
+        return;
+      }
       _d = await _tech.dossier(widget.id);
       try {
         _pieces = await _tech.dossierPieces(widget.id);
@@ -540,11 +566,33 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
       }
       _links = await _loadLinks(
           [for (final e in (_d?['documentIds'] as List? ?? const [])) _s(e)]);
+      _fromCache = false;
+      unawaited(ReadCache.save(cacheKey, {
+        'dossier': _d,
+        'pieces': _pieces,
+      }));
     } on ApiException catch (e) {
-      _error = e.userMessage;
+      final ok = await _restoreDetailCache(cacheKey);
+      if (!ok) {
+        _error = e.isNetwork ? 'offline.neverLoaded'.tr : e.userMessage;
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  Future<bool> _restoreDetailCache(String cacheKey) async {
+    final cached = await ReadCache.load(cacheKey);
+    if (cached is! Map || cached['dossier'] is! Map) {
+      _fromCache = false;
+      _error = 'offline.neverLoaded'.tr;
+      return false;
+    }
+    _d = Map<String, dynamic>.from(cached['dossier'] as Map);
+    _pieces = _mapsOf(cached['pieces']);
+    _fromCache = true;
+    _error = null;
+    return true;
   }
 
   Map<String, dynamic> get _draft => _d?['draft'] is Map
@@ -719,6 +767,12 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
           : 'Créé le ${_date(_d!['createdAt'])}${_s(draft['village']).isEmpty ? '' : ' · ${_s(draft['village'])}'}',
       onRefresh: _load,
       children: [
+        if (_fromCache)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text('offline.cacheHint'.tr,
+                style: jakarta(13, color: AppColors.muted)),
+          ),
         if (_loading)
           const _Loading(count: 3)
         else if (_error != null)

@@ -88,6 +88,7 @@ class _PlotsData extends GetxController {
           ? Get.find<ProducerMeService>()
           : Get.put(ProducerMeService(), permanent: true);
       final items = await me.myPlots();
+      await Get.find<SessionService>().persistServerMyPlots(items);
       double num0(dynamic v) =>
           v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
       fromApi.value = [

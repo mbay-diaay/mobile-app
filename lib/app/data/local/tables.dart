@@ -32,7 +32,7 @@ class OutboxEntries extends Table {
   TextColumn get operation => text()(); // create | update | validate
   TextColumn get payloadJson => text()();
   TextColumn get status => text().withDefault(
-      const Constant('pending'))(); // pending | sent | error | dead | skipped
+      const Constant('pending'))(); // pending | sent | error | dead
   TextColumn get lastError => text().nullable()();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
@@ -42,6 +42,9 @@ class OutboxEntries extends Table {
 
   /// Prochain essai autorisé (null = tout de suite).
   DateTimeColumn get nextAttemptAt => dateTime().nullable()();
+
+  /// Compte producteur propriétaire de la mutation. Vide = technicien / legacy.
+  TextColumn get accountId => text().withDefault(const Constant(''))();
 }
 
 /// Parcelles relevées hors ligne (contour GPS inclus) — survivre au kill app.
@@ -66,8 +69,11 @@ class LocalPlots extends Table {
   TextColumn get tenantId => text().withDefault(const Constant(''))();
   DateTimeColumn get updatedAt => dateTime()();
 
+  /// Compte producteur (parcelles `MOI`). Vide = technicien / legacy.
+  TextColumn get accountId => text().withDefault(const Constant(''))();
+
   @override
-  Set<Column> get primaryKey => {clientId};
+  Set<Column> get primaryKey => {clientId, accountId};
 }
 
 /// Journal local ventes / charges / récoltes / destinations (MO production).
@@ -99,6 +105,9 @@ class LocalCropPlans extends Table {
   TextColumn get tenantId => text().withDefault(const Constant(''))();
   DateTimeColumn get updatedAt => dateTime()();
 
+  /// Compte producteur. Vide = technicien / legacy.
+  TextColumn get accountId => text().withDefault(const Constant(''))();
+
   @override
-  Set<Column> get primaryKey => {plotCode, season, tenantId};
+  Set<Column> get primaryKey => {plotCode, season, tenantId, accountId};
 }

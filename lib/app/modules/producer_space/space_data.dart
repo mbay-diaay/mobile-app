@@ -311,7 +311,12 @@ class ProducerSpace extends GetxController {
     loadedOnce.value = false;
   }
 
-  static const _kSnap = 'producer_space_snapshot_v1';
+  static const _kSnapBase = 'producer_space_snapshot_v1';
+
+  String get _kSnap {
+    if (!Get.isRegistered<SessionService>()) return _kSnapBase;
+    return Get.find<SessionService>().producerScopedKey(_kSnapBase);
+  }
 
   @override
   void onReady() {
@@ -378,7 +383,9 @@ class ProducerSpace extends GetxController {
       ];
       final keepPlans = [
         for (final p in plans)
-          if (p.id.startsWith('local:') || pendingLocal.contains(p.id)) p
+          if (pendingLocal.contains(p.id) ||
+              pendingLocal.contains('me-plan:${p.id}'))
+            p
       ];
       final keepCamps = [
         for (final c in campaigns)
@@ -437,7 +444,8 @@ class ProducerSpace extends GetxController {
 
   Future<bool> _restoreSnapshot() async {
     try {
-      final raw = (await SharedPreferences.getInstance()).getString(_kSnap);
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_kSnap);
       if (raw == null) return false;
       final m = jsonDecode(raw) as Map<String, dynamic>;
       final summary = m['summary'];
@@ -488,10 +496,21 @@ class ProducerSpace extends GetxController {
       return;
     }
     try {
+      final pending = await _pendingLocalIds();
+      final keepLocal = pending.contains('me-producer') ||
+          pending.any((id) => id.startsWith('me-producer'));
+      final local = Map<String, dynamic>.from(fiche);
       final f = await _api.myProducer();
-      fiche.assignAll(f);
+      if (keepLocal && local.isNotEmpty) {
+        fiche.assignAll({...f, ...local});
+      } else {
+        fiche.assignAll(f);
+      }
       ficheMissing.assignAll(
           [for (final m in (f['missing'] as List? ?? const [])) '$m']);
+      if (keepLocal) {
+        ficheMissing.removeWhere(fiche.containsKey);
+      }
       await _persistSnapshotNow();
     } catch (e) {
       debugPrint('[ProducerSpace] fiche indisponible : $e');
@@ -524,10 +543,15 @@ class ProducerSpace extends GetxController {
     if (!Get.isRegistered<AppDatabase>()) return {};
     try {
       final rows = await Get.find<AppDatabase>().unfinishedOutbox();
+      final account = Get.isRegistered<SessionService>()
+          ? Get.find<SessionService>().producerAccountId
+          : '';
+      bool mine(OutboxEntry e) => e.accountId.isEmpty || e.accountId == account;
       return {
-        for (final e in rows) e.clientMutationId,
         for (final e in rows)
-          if (e.clientMutationId.startsWith('me-plan:'))
+          if (mine(e)) e.clientMutationId,
+        for (final e in rows)
+          if (mine(e) && e.clientMutationId.startsWith('me-plan:'))
             e.clientMutationId.substring('me-plan:'.length),
       };
     } catch (_) {
@@ -806,19 +830,30 @@ class ProducerSpace extends GetxController {
     if (appOffline) return;
     try {
       if (isCreate) {
-        await _api.createPlan({
+        final created = await _api.createPlan({
           if (campaignId != null && campaignId.isNotEmpty)
             'campaignId': campaignId,
           'campaign': campaign,
           'lines': lines,
           'notes': notes,
         });
+        final remoteId = '${created['id'] ?? ''}';
+        if (remoteId.isNotEmpty) {
+          final i = plans.indexWhere((p) => p.id == localId);
+          if (i >= 0) {
+            plans[i] = Plan.fromJson({...raw, 'id': remoteId, ...created});
+          }
+          if (Get.isRegistered<SessionService>()) {
+            Get.find<SessionService>().reconcileLocalId(localId, remoteId);
+          }
+        }
       } else {
         await _api.patchPlan(existing.id, {'lines': lines, 'notes': notes});
       }
       if (Get.isRegistered<OutboxService>()) {
         await Get.find<OutboxService>().markSent('me-plan:$localId');
       }
+      await _persistSnapshotNow();
       await load();
     } on ApiException catch (e) {
       if (e.code == 'PLAN_EXISTS') rethrow;

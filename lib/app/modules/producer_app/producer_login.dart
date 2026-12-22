@@ -150,6 +150,7 @@ class ProducerLoginController extends GetxController {
         space.loadedOnce.value = false;
       }
       await session.saveProducerUser(me.name.isEmpty ? user : me);
+      await session.restoreProducerSpace();
       // Profil renvoyé par /me : affiché dans « Profil » et gardé chiffré.
       if (!api.isLocalSession) await session.saveProfile(me);
       Get.offAllNamed(Routes.producerHome,

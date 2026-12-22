@@ -10,19 +10,21 @@ connectivity_plus ──► NetworkService.online
         │                    ├── OutboxService.flush() (retour réseau + boot + Sync UI)
         │                    └── SyncController / chip « Hors ligne »
         ▼
-AppDatabase (Drift, mbay_diaay_tech) : schéma v5, fichier SQLite non chiffré
+AppDatabase (Drift, mbay_diaay_tech) : schéma v6, fichier SQLite non chiffré
   ├── local_producers   : fiches créées / hydratées / archivées / éditées localement
   ├── local_plots       : parcelles + contourJson (GPS), syncStatus pending|synced
+  │                       clé {clientId, accountId} ; accountId vide = technicien
   ├── local_crop_plans  : cultures par parcelle et saison (pending|synced)
+  │                       clé {plotCode, season, tenantId, accountId}
   ├── outbox_entries    : file mutations (pending | error | sent | dead)
-  │                       + attempts + nextAttemptAt (backoff)
+  │                       + attempts + nextAttemptAt (backoff) + accountId
   └── local_commerce    : ventes / charges / récoltes locales (technicien)
 
 ProducerRepository : cache SharedPreferences de GET /producers (+ orgs) par tenant
 ReadCache          : dernière lecture réussie des hubs (alertes, prix, dossiers…)
 SessionService     : vérité UI en mémoire (Rx) ; hydrate Drift au boot
-MyPlots (producteur) : plots + cropPlans dans Drift (owner `MOI`)
-ProducerSpace      : snapshot prefs `producer_space_snapshot_v1` + saisies `local:`
+MyPlots (producteur) : plots + cropPlans dans Drift (owner `MOI`, isolés par compte)
+ProducerSpace      : snapshot prefs `producer_space_snapshot_v1_{id}` + saisies `local:`
 ```
 
 Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `SessionService` → `ApiClient` → `ProducerRepository` → `OutboxService` (écoute `online` + flush retardé ~2 s). Technicien : `restoreProducers()`. Producteur : `restoreProducerSpace()`.
@@ -38,37 +40,42 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 
 ### Drift
 
-- Fichier : `lib/app/data/local/app_database.dart` · tables : `tables.dart` · schéma **v5**.
+- Fichier : `lib/app/data/local/app_database.dart` · tables : `tables.dart` · schéma **v6**.
+- Migration v5 → v6 : colonnes `accountId`, nouvelles clés primaires parcelles / cultures.
 - Génération : `dart run build_runner build`.
-- `SessionService.revoke()` **attend** `clearCache()` et `clearAll()` avant de continuer, et purge aussi `ReadCache`.
+- `SessionService.revoke()` **attend** `clearCache()` et `clearAll()` avant de continuer, purge aussi `ReadCache` et les snapshots producteur (clés isolées comprises).
+- D’anciennes lignes outbox au statut `skipped` restent lisibles comme closes ; ce statut n’est plus écrit.
 
 ### Write path local-first
 
-1. **Toujours** persister en local **avant** le réseau (fiche → `local_producers` ; parcelle → `local_plots` + `contourJson` ; cultures → `local_crop_plans` ; édition fiche / parcelle ; charges et ventes producteur → snapshot ; dossier → cache prefs).
-2. Enqueue outbox (`clientMutationId` + `clientCode` / `clientId`) même online. Cultures : une entrée stable `crops:{plotCode}`. Édition fiche : `producer-update:{code}`. Validation parcelle : `plot-validate:{localId}` même sans `remoteId` (le flush lève `WAIT:`).
+1. **Toujours** persister en local **avant** le réseau (fiche → `local_producers` ; parcelle → `local_plots` + `contourJson` ; cultures → `local_crop_plans` ; édition fiche / parcelle ; charges et ventes producteur → snapshot ; dossier → cache prefs). La persistance Drift est attendue avant l’écran de succès.
+2. Enqueue outbox (`clientMutationId` + `clientCode` / `clientId`) même online. Cultures : une entrée stable `crops:{plotCode}`. Édition fiche : `producer-update:{code}`. Validation parcelle : `plot-validate:{localId}` même sans `remoteId` (le flush lève `WAIT:`). Mutations producteur : colonne `accountId` + payload `_account`.
 3. Tenter l’appel API ; succès réel → reconcile `remoteId` + **marquer l’entrée `sent` tout de suite**. Un NETWORK (même avalé par `runWithRetry`) laisse l’entrée `pending`.
-4. Flush ordonné : `producer/create` → `producer/update` → `plot/create` → `plot/update|validate` → `crops/sync` → campagnes → plans → reste. Le flush appelle le vrai `OutboxService.flush()` (succès, retry, WAIT, marquage sent).
+4. Flush ordonné : `producer/create` → `producer/update` → `plot/create` → `plot/update|validate` → `crops/sync` → campagnes → plans → reste. Le flush appelle le vrai `OutboxService.flush()` (succès, retry, WAIT, marquage sent). Une entrée d’un autre compte producteur est ignorée, jamais envoyée sous le JWT courant.
 5. `loadPlots` : lit d’abord les parcelles locales `pending` (et celles encore dans l’outbox), **puis** merge le GET. Une update locale n’est jamais réécrite en `synced` avant ce merge.
 6. Boot : `hydrateLocalProducers()` réapplique village, archive, édition Drift si l’outbox n’a pas confirmé. `hydrateLocalPlots()` réinjecte le pending par-dessus la mémoire. `hydrateLocalCropPlans()` + `refreshPendingFromOutbox()`.
 
 ### Merge et hydratation
 
-- `applyServerProducers` conserve l’édition et l’archive déjà en mémoire (pas seulement `isNew`).
-- `hydrateLocalProducers` réapplique les champs Drift quand la fiche est déjà là **et** qu’une mutation locale n’est pas confirmée (ou archive / `isNew`).
+- `applyServerProducers` prend la copie serveur, sauf fiche encore `isNew` ou archivée locale. L’édition pending est réappliquée ensuite par `hydrateLocalProducers` **seulement** si l’outbox de cette fiche est encore ouverte.
+- `hydrateLocalProducers` réapplique les champs Drift quand la fiche est déjà là **et** qu’une mutation locale n’est pas confirmée (ou archive / `isNew`). Une entrée déjà `sent` n’empêche plus la mise à jour serveur.
 - Tant que l’outbox n’a pas marqué `sent`, un GET ne doit pas faire disparaître la saisie, y compris après fermeture de l’app.
+- Espace producteur : `loadFiche` garde les champs locaux tant qu’un `me_producer` est pending. `keepPlans` ne garde un plan que si son outbox est encore ouverte. Après un `POST /me/plans` réussi, l’id `local:` est remplacé par l’id serveur. GET dossiers : les brouillons `local:` (ou encore pending) restent, les dossiers serveur s’ajoutent ou se mettent à jour.
+- `GET /me/plots` est persisté dans Drift (`synced`) sans écraser une ligne pending, puis servi hors ligne.
 
 ### Outbox
 
-- `OutboxService.enqueueProducerCreate` / `enqueueGeneric` / `enqueueOrReplace` ; payload tagué `_tenant`.
+- `OutboxService.enqueueProducerCreate` / `enqueueGeneric` / `enqueueOrReplace` ; payload tagué `_tenant` et, pour le producteur, `_account`.
 - Flush : au retour réseau, au démarrage, depuis l’écran Synchronisation, et après backoff.
 - Skip du flush seulement si hors ligne, session seed/`local:`, ou JWT distant absent. **Les mutations restent en file.**
+- Isolation par compte : au changement de producteur, les saisies du précédent restent sur le téléphone, taguées, et **ne partent jamais** sous le nouveau JWT. Au retour du même compte, elles peuvent être envoyées. Même compte : rien n’est effacé.
 - **Backoff** : 2 s, 4 s, 8 s, 16 s, 32 s, 60 s. Erreurs réseau, `WAIT:` ou route d’écriture 404 restent `pending` sans plafond. Erreurs métier : max 5 tentatives → `dead`.
-- **Plus de skip silencieux** commerce 404 : l’entrée reste en file, l’UI dit que c’est gardé sur le téléphone (`offline.commerceWait`).
+- **Plus de skip silencieux** commerce 404 : l’entrée reste en file. L’écran de succès n’affiche `offline.commerceWait` que si le POST n’est pas confirmé.
 - Cultures producteur (`ownerClientId = MOI`) : entrée outbox `crops:{plotCode}` qui lève `WAIT:` (route `/me/crops` absente). Pas d’envoi fantôme. L’écran succès affiche `offline.cropsWait`.
-- Dispatch create producteur : `POST /dossiers` (+ upload pièces + `submit`), **pas** `POST /producers`. Dès que le POST réussit, `dossierId` est écrit dans le payload. Un submit raté reprend à l’upload / submit, **sans** recréer le dossier.
+- Dispatch create producteur : `POST /dossiers` (+ upload pièces + `submit`), **pas** `POST /producers`. Dès que le POST réussit, `dossierId` est écrit dans le payload. Chaque photo réussie est mémorisée dans `uploadedSides` pour ne pas être renvoyée à la reprise. Un submit raté reprend à l’upload / submit, **sans** recréer le dossier.
 - Plot create : `/producers/{ownerRemoteId}/plots` ou `/me/plots`. `clientMutationId` est déjà dans le contrat mobile de création de parcelle. Le serveur peut encore ignorer `contour` : le polygone reste dans Drift.
 - Autres routes (`/me/expenses`, `/me/sales`, `/dossiers`, corrections, commerce) : le contrat mobile actuel **ne documente pas** `clientMutationId`. La protection client est le marquage `sent` immédiat après succès, pour ne pas rejouer au flush.
-- Photos / pièces : ajout, remplacement et retrait sont local-first + outbox. Le fichier copié hors cache temporaire est conservé jusqu’à l’envoi.
+- Photos / pièces : ajout, remplacement et retrait sont local-first + outbox. Le cache `producer_record_*` est réécrit après chaque changement local. Le fichier copié hors cache temporaire est conservé jusqu’à l’envoi.
 - UI Sync : `markSent(flushed: n)` ne retire de `pending` que ce qui a vraiment été envoyé ; bandeau si `error` / `dead`.
 
 ---
@@ -80,24 +87,26 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 | Parcours | Mécanisme |
 |---|---|
 | Cold start | PIN local, `restoreProducers()` cache + Drift, fail-fast API, pas de freeze |
-| Consulter l’annuaire déjà téléchargé | Cache prefs + `hydrateLocalProducers` (édition / archive locales réappliquées) |
+| Consulter l’annuaire déjà téléchargé | Cache prefs + `hydrateLocalProducers` (édition / archive locales réappliquées seulement si l’outbox est encore ouverte) |
 | Recherche annuaire hors ligne | Filtre local sur le cache ; pas d’appel `GET /producers?q=` |
 | Accueil hors ligne **et** en ligne | Bandeau `offline.expired` après 7 jours sans synchro |
-| Fiche : lecture identité / photos | Cache prefs `producer_record_cache_{id}` si un GET a déjà réussi |
+| Fiche : lecture identité / photos | Cache prefs `producer_record_cache_{id}` si un GET a déjà réussi ; réécrit après suppression ou remplacement local |
 | Alertes qualité de la fiche | Cache `ReadCache` ; hors ligne ou échec : cache + `offline.cacheHint` ; jamais lu : `offline.neverLoaded` |
-| Créer une fiche | Local-first Drift + outbox ; `dossierId` persisté si submit échoue |
+| Créer une fiche | Local-first Drift + outbox ; `dossierId` persisté si submit échoue ; photos déjà envoyées non renvoyées |
 | Éditer une fiche | Local-first `saveProducerEdit` + outbox `producer/update` ; survit au cold start |
 | Archiver / restaurer | Persisté Drift (`archived`) ; pas d’API dédiée |
-| GPS / relevé parcelle | Local-first Drift + contour + outbox |
+| GPS / relevé parcelle | Local-first Drift + contour + outbox ; persist attendu avant l’ajout mémoire |
 | Modifier / supprimer une parcelle | Local d’abord ; outbox update/delete ; delete marqué `sent` si le DELETE réussit |
 | Valider la géométrie | Local + outbox même online ; `WAIT:` sans `remoteId` |
 | Cultures par saison | Drift + outbox `crops/sync` |
-| Commerce vente / charge (technicien) | Ledger + `LocalCommerce` + outbox `/commerce/entries` ; message `offline.commerceWait` |
-| Photos / pièces sur fiche existante | Fichier persisté + outbox ajout / remplacement / retrait |
+| Commerce vente / charge (technicien) | Ledger + `LocalCommerce` + outbox `/commerce/entries` ; message d’attente seulement si l’envoi n’est pas confirmé |
+| Photos / pièces sur fiche existante | Fichier persisté + outbox ajout / remplacement / retrait ; cache fiche réécrit |
 | Corrections | Outbox `correction/create` ; entrée `sent` si le POST direct réussit |
 | « À compléter » | Dérivé des fiches / parcelles / cultures déjà en mémoire + Drift |
 | Carte | GET `/plots` ; en échec (même en ligne) repli Drift / mémoire ; hors ligne : centroïdes locaux |
 | Hubs (dossiers, alertes, prix, opérations, agro, aide plan) | Cache de la dernière lecture ; hors ligne affichage du cache ; jamais lu : état vide explicite |
+| Détail dossier technicien | Cache de la dernière lecture (`tech_dossier_{id}`) ; hors ligne : cache + `offline.cacheHint` |
+| Compteur fiches incomplètes | Cache `tech_incomplete` à la dernière lecture |
 | Écritures hubs (prix, opérations, campagnes / plans assistés) | Local-first + outbox `http` (routes présentes au contrat mobile) |
 | File Sync | Réhydratée depuis Drift au boot |
 
@@ -105,18 +114,18 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 
 | Parcours | Mécanisme |
 |---|---|
-| Cold start / consultation espace | Snapshot prefs `/me/*` + Drift MOI ; empty state si jamais chargé |
+| Cold start / consultation espace | Snapshot prefs `/me/*` isolé par compte + Drift MOI ; empty state si jamais chargé |
 | Bandeau 7 jours | Accueil espace producteur, comme le technicien |
-| Changement de compte | Login : si l’id diffère du précédent, wipe snapshot, caches, Drift `MOI`. Même compte : données gardées. Expiration : on retient l’id, on ne wipe qu’au login d’un autre compte |
-| Parcelles | `MyPlots` → Drift ; hors ligne l’onglet et le sélecteur de plan lisent Drift, avec `offline.cacheHint` ou `offline.neverLoaded` |
-| Cultures | Drift ; outbox `WAIT:` (`/me/crops` absente) ; `offline.cropsWait` |
+| Changement de compte | Isolation : stamp du compte précédent, mémoire MOI / `cropPlans` / `ProducerSpace` vidée, snapshots namespacés. L’outbox du précédent reste, elle n’est pas envoyée sous le nouveau JWT. Même compte : données gardées. Expiration : on retient l’id |
+| Parcelles | `MyPlots` → Drift ; `GET /me/plots` persisté `synced` ; hors ligne l’onglet et le sélecteur de plan lisent Drift, avec `offline.cacheHint` ou `offline.neverLoaded` |
+| Cultures | Drift isolé par compte ; outbox `WAIT:` (`/me/crops` absente) ; `offline.cropsWait` |
 | Charges et ventes | Insertion locale `local:…` + snapshot + outbox ; `sent` si le POST réussit |
 | Annulation charge / vente déjà envoyée | Local-first + outbox `POST /me/expenses|sales/:id/cancel` |
-| Campagnes et plans | Insertion locale + snapshot + outbox ; édition d’une campagne `local:` met à jour snapshot **et** payload de création |
+| Campagnes et plans | Insertion locale + snapshot + outbox ; édition d’une campagne `local:` met à jour snapshot **et** payload de création ; pas de doublon de plan après envoi |
 | Statut de campagne | Local-first + outbox `PATCH /me/campaigns/:id/status` |
-| Compléter ma fiche | `patchFicheLocal` + outbox `me_producer` ; photo CNI persistée + outbox `me_piece` |
-| Dossier d’adhésion | Cache prefs + brouillon local + outbox create/update/submit/pièces ; `sent` après succès direct |
-| `loadFiche` / statut dossier | Snapshot si hors ligne ou GET en échec |
+| Compléter ma fiche | `patchFicheLocal` + outbox `me_producer` ; `loadFiche` garde le pending ; photo CNI persistée + outbox `me_piece` |
+| Dossier d’adhésion | Cache prefs isolé + brouillon local fusionné avec le GET + outbox create/update/submit/pièces ; `sent` après succès direct |
+| `loadFiche` / statut dossier | Snapshot si hors ligne ou GET en échec ; pending `me_producer` non écrasé |
 | Corrections | Même écran que le technicien ; file locale |
 
 ### Encore fragile ou dépendant de l’API
@@ -142,18 +151,18 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 
 **Non réalisé dans cette livraison.** Raisons :
 
-- Les bases terrain existantes sont en schéma **v5 non chiffré**. Un passage SQLCipher exige d’ouvrir l’ancien fichier, exporter vers un fichier chiffré, remplacer, et gérer la perte de clé. Une erreur de migration rendrait illisibles fiches, parcelles, cultures et outbox déjà saisies.
+- Les bases terrain existantes sont en schéma **v6 non chiffré** (migration depuis v5). Un passage SQLCipher exige d’ouvrir l’ancien fichier, exporter vers un fichier chiffré, remplacer, et gérer la perte de clé. Une erreur de migration rendrait illisibles fiches, parcelles, cultures et outbox déjà saisies.
 - `sqlcipher_flutter_libs` remplace `sqlite3_flutter_libs` sur Android, iOS et macOS. Ce n’est pas un simple flag Drift.
 - En debug macOS, le trousseau est déjà contourné (`AppSecureStorage` → prefs) : une clé SQLCipher n’y serait pas mieux protégée.
 - Les **jetons et le PIN restent dans le secure storage**, indépendamment de Drift.
 
-À faire plus tard : migration one-shot testée sur les trois OS, clé dans le secure storage, conservation de la v5, procédure de récupération si la clé est absente.
+À faire plus tard : migration one-shot testée sur les trois OS, clé dans le secure storage, conservation de la v6, procédure de récupération si la clé est absente.
 
 ### Politique hors ligne
 
 - **Durée max** : 7 jours sans synchro réussie (`SessionService.offlineMax`), alignée sur la durée du refresh token. Au-delà, bandeau `offline.expired` sur l’accueil technicien (hors ligne **et** en ligne) et sur l’espace producteur. **Les données locales ne sont pas effacées.**
-- **Révocation / déconnexion** : `revoke()` attend le wipe Drift, caches, PIN, rôle.
-- **Changement de compte producteur** : wipe snapshot / Drift `MOI` / caches seulement si l’id change. Même compte : données conservées.
+- **Révocation / déconnexion** : `revoke()` attend le wipe Drift, caches, PIN, rôle, snapshots producteur.
+- **Changement de compte producteur** : isolation par identifiant de compte. Les saisies non envoyées du précédent restent sur l’appareil et ne partent qu’au retour de ce compte. Même compte : données conservées.
 - **Changement de compte technicien** (reconnexion avec un autre e-mail) : `revoke()` puis message de réinitialisation.
 - Session refresh refusée (401) : reconnexion, PIN et données locales conservés, sauf autre compte.
 
@@ -181,8 +190,10 @@ Simulation : Profil › « Réseau (simulation) », ou le chip de l’écran Syn
 2. Éditer la fiche, noter une correction.
 3. Tuer l’app → rouvrir → fiche + parcelle + cultures encore là (Drift).
 4. Rétablir le réseau → flush auto ordonné → `remoteId` rattaché. Un succès déjà obtenu en ligne n’est pas renvoyé.
-5. Création de fiche : si `POST /dossiers` a réussi et `submit` a échoué, le retour réseau reprend submit, sans second dossier.
+5. Création de fiche : si `POST /dossiers` a réussi et `submit` a échoué, le retour réseau reprend submit, sans second dossier. Les photos déjà envoyées ne sont pas renvoyées.
 6. Producteur : charge / vente / plan / dossier hors ligne restent visibles après kill, file Sync non vide, libellé « Gardé sur le téléphone… ».
+7. Changement de compte producteur : les mutations du compte précédent ne partent pas sous le nouveau JWT.
+8. Producteur : `GET /me/plots` en ligne, puis hors ligne, les parcelles serveur restent visibles.
 
 ### Dépendances API
 

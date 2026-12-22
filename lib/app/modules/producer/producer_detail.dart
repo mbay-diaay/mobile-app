@@ -81,6 +81,13 @@ class ProducerDetailController extends GetxController {
 
   String _recordKey(String id) => 'producer_record_cache_$id';
 
+  Future<void> _cacheCurrentRecord() async {
+    final id = p.value.remoteId;
+    if (id == null) return;
+    await _saveRecordCache(id, record.value ?? <String, dynamic>{},
+        pieces.toList(), orgName.value);
+  }
+
   Future<void> _saveRecordCache(String id, Map<String, dynamic> values,
       List<Map<String, String>> pieces, String? org) async {
     try {
@@ -472,6 +479,7 @@ class ProducerDetailController extends GetxController {
         );
       }
       record.value = {...?record.value, 'photoUrl': null};
+      await _cacheCurrentRecord();
       if (appOffline) {
         savingPhoto.value = false;
         showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
@@ -515,6 +523,7 @@ class ProducerDetailController extends GetxController {
       );
     }
     record.value = {...?record.value, 'photoUrl': stored};
+    await _cacheCurrentRecord();
     if (appOffline) {
       savingPhoto.value = false;
       showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
@@ -564,6 +573,15 @@ class ProducerDetailController extends GetxController {
           },
         );
       }
+      pieces.removeWhere((x) =>
+          x['kind'] == 'cni' && x['id'] == 'local:${front ? 'front' : 'back'}');
+      pieces.add({
+        'id': 'local:${front ? 'front' : 'back'}',
+        'name': front ? 'CNI recto' : 'CNI verso',
+        'kind': 'cni',
+        'url': stored,
+      });
+      await _cacheCurrentRecord();
       if (appOffline) {
         showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
         return;
@@ -629,6 +647,7 @@ class ProducerDetailController extends GetxController {
       }
       pieces.removeWhere((x) => x['id'] == piece['id']);
       pieces.add({...piece, 'url': stored});
+      await _cacheCurrentRecord();
       if (appOffline) {
         showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
         return;
@@ -684,6 +703,7 @@ class ProducerDetailController extends GetxController {
         );
       }
       pieces.removeWhere((x) => x['id'] == piece['id']);
+      await _cacheCurrentRecord();
       if (appOffline) {
         showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
         return;
