@@ -493,6 +493,19 @@ void main() {
     expect(merged.map((d) => d.id), ['local:abc', 'dos-1']);
   });
 
+  test('création dossier en ligne : pas de doublon local + serveur', () {
+    final merged = mergeDossierLists(
+      [
+        Dossier({'id': 'dos-1', 'status': 'brouillon'})
+      ],
+      [
+        Dossier({'id': 'dos-1', 'status': 'brouillon'})
+      ],
+      {'local:abc'},
+    );
+    expect(merged.map((d) => d.id), ['dos-1']);
+  });
+
   test('GET annuaire en ligne applique le serveur si l’outbox est sent',
       () async {
     final db = AppDatabase(NativeDatabase.memory());

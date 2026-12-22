@@ -428,10 +428,18 @@ void main() {
       name: 'Awa',
       role: AuthUser.producerRole,
     ));
-    expect((await db.outboxByMutationId('me-exp-legacy'))?.accountId, 'prod-A');
-    expect((await db.outboxByMutationId('crops:PA-MOI'))?.accountId, 'prod-A');
+    expect((await db.outboxByMutationId('me-exp-legacy'))?.accountId, '');
+    expect((await db.outboxByMutationId('crops:PA-MOI'))?.accountId, '');
     expect((await db.outboxByMutationId('crops:PA-TECH'))?.accountId, '');
     expect((await db.outboxByMutationId('fiche-doc'))?.accountId, '');
+    expect((await db.plotsForOwner('MOI')).single.accountId, '');
+    api.calls.clear();
+    expect(await outbox.flush(), 0);
+    expect(api.calls.where((c) => c.contains('/me/expenses')), isEmpty);
+
+    await session.confirmUnattributedProducerData();
+    expect((await db.outboxByMutationId('me-exp-legacy'))?.accountId, 'prod-A');
+    expect((await db.outboxByMutationId('crops:PA-MOI'))?.accountId, 'prod-A');
     expect(
         (await db.plotsForOwner('MOI', accountId: 'prod-A')).single.accountId,
         'prod-A');
@@ -480,9 +488,15 @@ void main() {
     final session = Get.find<SessionService>();
     expect(session.producerAccountId, 'prod-A');
     await session.restoreProducerSpace();
-    expect((await db.outboxByMutationId('me-exp-legacy'))?.accountId, 'prod-A');
-    expect((await db.plotsForOwner('MOI', accountId: 'prod-A')), isNotEmpty);
+    expect((await db.outboxByMutationId('me-exp-legacy'))?.accountId, '');
+    expect(
+        (await db.plotsForOwner('MOI',
+            accountId: 'prod-A', includeUnassigned: true)),
+        isNotEmpty);
+    expect(session.plots['MOI'] ?? const [], isNotEmpty);
     expect((await db.outboxByMutationId('crops:PA-TECH'))?.accountId, '');
+    await session.confirmUnattributedProducerData();
+    expect((await db.outboxByMutationId('me-exp-legacy'))?.accountId, 'prod-A');
   });
 
   test('plusieurs comptes connus : lignes producteur legacy restent sans envoi',
@@ -565,5 +579,112 @@ void main() {
     expect(db.schemaVersion, 6);
     expect((await db.allProducers(tenantId: 'scoop-1')).single.code, 'PR-3');
     expect(await db.allPlots(tenantId: 'scoop-1'), isEmpty);
+  });
+
+  test(
+      'v5 : dernier compte B seul mémorisé, saisie de A non envoyée ni attribuée à B',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('mbay-v5-last-b-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/mbay.sqlite');
+    _createV5(file.path);
+    final db = await _openMigrated(file);
+
+    final api = _FakeApi();
+    await _boot(api, db, prefs: {'producer_last_id': 'prod-B'});
+    final session = Get.find<SessionService>();
+    final outbox = Get.find<OutboxService>();
+
+    session.appRole.value = AppRole.producer;
+    await session.adoptProducerAccount('prod-B');
+    await session.saveProducerUser(const AuthUser(
+      id: 'prod-B',
+      email: 'b@test',
+      name: 'Bineta',
+      role: AuthUser.producerRole,
+    ));
+    expect((await db.outboxByMutationId('me-exp-legacy'))?.accountId, '');
+    api.calls.clear();
+    expect(await outbox.flush(), 0);
+    expect(api.calls.where((c) => c.contains('/me/expenses')), isEmpty);
+
+    await session.adoptProducerAccount('prod-A');
+    await session.saveProducerUser(const AuthUser(
+      id: 'prod-A',
+      email: 'a@test',
+      name: 'Awa',
+      role: AuthUser.producerRole,
+    ));
+    expect((await db.outboxByMutationId('me-exp-legacy'))?.accountId, '');
+    api.calls.clear();
+    expect(await outbox.flush(), 0);
+    expect(api.calls.where((c) => c.contains('/me/expenses')), isEmpty);
+  });
+
+  test('v6 : culture technicien mal taguée redevient envoyable', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    await db.upsertPlot(LocalPlotsCompanion.insert(
+      clientId: 'PA-TECH',
+      ownerClientId: 'PR-1',
+      ownerRemoteId: const Value('rid-1'),
+      remoteId: const Value('plot-tech'),
+      code: 'PA-TECH',
+      updatedAt: DateTime.now(),
+    ));
+    await db.enqueueOutbox(
+      clientMutationId: 'crops:PA-TECH',
+      entity: 'crops',
+      operation: 'sync',
+      payloadJson: jsonEncode({
+        'plotCode': 'PA-TECH',
+        'plotClientId': 'PA-TECH',
+        'ownerClientId': 'PR-1',
+        'ownerRemoteId': 'rid-1',
+        'plotRemoteId': 'plot-tech',
+        'crops': [
+          {'name': 'Mil', 'sharePct': 100, 'season': 0}
+        ],
+      }),
+      accountId: 'prod-A',
+    );
+    expect((await db.outboxByMutationId('crops:PA-TECH'))?.accountId, 'prod-A');
+
+    final api = _FakeApi();
+    await _boot(api, db);
+    Get.find<SessionService>().appRole.value = AppRole.technician;
+    api.calls.clear();
+    expect(await Get.find<OutboxService>().flush(), greaterThan(0));
+    expect(api.calls.any((c) => c.contains('/producers/rid-1/crops')), isTrue);
+    expect((await db.outboxByMutationId('crops:PA-TECH'))?.accountId, '');
+    expect((await db.outboxByMutationId('crops:PA-TECH'))?.status, 'sent');
+  });
+
+  test('même clientId : seul le compte concerné est marqué envoyé', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    await db.upsertPlot(LocalPlotsCompanion.insert(
+      clientId: 'PA-X',
+      ownerClientId: 'PR-1',
+      code: 'PA-X',
+      syncStatus: const Value('pending'),
+      updatedAt: DateTime.now(),
+    ));
+    await db.upsertPlot(LocalPlotsCompanion.insert(
+      clientId: 'PA-X',
+      ownerClientId: 'MOI',
+      code: 'PA-X',
+      accountId: const Value('prod-A'),
+      syncStatus: const Value('pending'),
+      updatedAt: DateTime.now(),
+    ));
+    await db.markPlotSent('PA-X', 'plot-a', accountId: 'prod-A');
+    expect((await db.plotByClientId('PA-X', accountId: 'prod-A'))?.syncStatus,
+        'synced');
+    expect((await db.plotByClientId('PA-X', accountId: 'prod-A'))?.remoteId,
+        'plot-a');
+    expect((await db.plotByClientId('PA-X', accountId: ''))?.syncStatus,
+        'pending');
+    expect((await db.plotByClientId('PA-X', accountId: ''))?.remoteId, isNull);
   });
 }

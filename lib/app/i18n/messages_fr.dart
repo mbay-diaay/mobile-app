@@ -299,6 +299,10 @@ const Map<String, String> messagesFr = {
       'Données locales de la dernière lecture. Elles seront actualisées au retour du réseau.',
   'offline.neverLoaded':
       'Aucune lecture n’a encore été faite. Reconnectez-vous une fois pour charger ces données.',
+  'offline.awaitAccount': 'en attente de confirmation du compte',
+  'offline.confirmMine': 'Ces saisies sont les miennes',
+  'offline.confirmMineHint':
+      'Des saisies sans compte identifié restent sur ce téléphone. Confirmez qu’elles vous appartiennent pour les envoyer.',
 
   // Accueil (stats / pending) + langue + todo / carte / sync
   'home.searchSub': 'un producteur',

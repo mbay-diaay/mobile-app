@@ -255,6 +255,10 @@ const Map<String, String> brouillonsWo = {
       'Njàng mu njëkk mi ci telefon. Dinañu leen yeesal bu reseau dellu.',
   'offline.neverLoaded':
       'Amagul njàng. Dellul benn yoon ngir yebbil njoxe yii.',
+  'offline.awaitAccount': 'xaar nañu ndigal kont bi',
+  'offline.confirmMine': 'Bind yii sama yoon lañu',
+  'offline.confirmMineHint':
+      'Am na ay bind yu amul kont. Dëggal ne yaw ya leen bind, ngir ñu leen yónnee.',
   'crops.save': 'Buubal ngir aar',
   'auth.prod.phoneOnly': 'Dugg ak numéro telefon, amul e-mail.',
   'auth.tech.byEmail': 'Kont e-mail (test)',

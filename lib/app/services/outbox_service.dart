@@ -206,6 +206,7 @@ class OutboxService extends GetxService {
     var ok = 0;
     DateTime? soonestRetry;
     try {
+      await _db.repairMisattributedTechnicianOutbox();
       final producerSession = _producerSession;
       final account = producerSession ? _accountId : '';
       final pending = <OutboxEntry>[];
@@ -762,8 +763,11 @@ class OutboxService extends GetxService {
     if (remoteId != null &&
         clientId != null &&
         Get.isRegistered<SessionService>()) {
-      Get.find<SessionService>()
-          .reconcilePlotCreate(clientId: clientId, remoteId: remoteId);
+      Get.find<SessionService>().reconcilePlotCreate(
+        clientId: clientId,
+        remoteId: remoteId,
+        accountId: _plotAccountOf(payload),
+      );
     }
   }
 

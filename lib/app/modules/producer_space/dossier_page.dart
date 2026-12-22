@@ -282,8 +282,15 @@ class _DossierController extends GetxController {
         final account = Get.isRegistered<SessionService>()
             ? Get.find<SessionService>().producerAccountId
             : '';
-        for (final e in await Get.find<AppDatabase>().unfinishedOutbox()) {
-          if (e.accountId.isNotEmpty && e.accountId != account) continue;
+        final db = Get.find<AppDatabase>();
+        for (final e in await db.unfinishedOutbox()) {
+          if (!await db.outboxVisibleTo(
+            entry: e,
+            producerSession: true,
+            accountId: account,
+          )) {
+            continue;
+          }
           pending.add(e.clientMutationId);
           try {
             final m = jsonDecode(e.payloadJson);

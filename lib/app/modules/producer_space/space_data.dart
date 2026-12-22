@@ -546,12 +546,20 @@ class ProducerSpace extends GetxController {
       final account = Get.isRegistered<SessionService>()
           ? Get.find<SessionService>().producerAccountId
           : '';
-      bool mine(OutboxEntry e) => e.accountId.isEmpty || e.accountId == account;
+      final mine = <OutboxEntry>[];
+      for (final e in rows) {
+        if (await Get.find<AppDatabase>().outboxVisibleTo(
+          entry: e,
+          producerSession: true,
+          accountId: account,
+        )) {
+          mine.add(e);
+        }
+      }
       return {
-        for (final e in rows)
-          if (mine(e)) e.clientMutationId,
-        for (final e in rows)
-          if (mine(e) && e.clientMutationId.startsWith('me-plan:'))
+        for (final e in mine) e.clientMutationId,
+        for (final e in mine)
+          if (e.clientMutationId.startsWith('me-plan:'))
             e.clientMutationId.substring('me-plan:'.length),
       };
     } catch (_) {

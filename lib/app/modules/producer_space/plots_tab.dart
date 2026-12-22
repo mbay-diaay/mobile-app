@@ -181,6 +181,41 @@ class PlotsTab extends StatelessWidget {
                 parent: BouncingScrollPhysics()),
             padding: EdgeInsets.fromLTRB(16, 14, 16, spaceBottomInset(context)),
             children: [
+              Obx(() {
+                final session = Get.isRegistered<SessionService>()
+                    ? Get.find<SessionService>()
+                    : null;
+                if (session == null || !session.unconfirmedProducerData.value) {
+                  return const SizedBox.shrink();
+                }
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                        color: AppColors.amberSoft,
+                        borderRadius: BorderRadius.circular(20)),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('offline.confirmMineHint'.tr,
+                            style: jakarta(13,
+                                weight: FontWeight.w700,
+                                color: AppColors.amberInk)),
+                        const SizedBox(height: 8),
+                        Pressable(
+                          onTap: () =>
+                              session.confirmUnattributedProducerData(),
+                          child: Text('offline.confirmMine'.tr,
+                              style: jakarta(13,
+                                  weight: FontWeight.w800,
+                                  color: AppColors.forest)),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
               const FadeSlideIn(
                 delay: Duration(milliseconds: 200),
                 scale: .92,

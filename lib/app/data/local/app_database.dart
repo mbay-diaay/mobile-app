@@ -24,6 +24,9 @@ class AppDatabase extends _$AppDatabase {
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) => m.createAll(),
+        beforeOpen: (details) async {
+          await repairMisattributedTechnicianOutbox();
+        },
         onUpgrade: (m, from, to) async {
           if (from < 2) {
             await m.createTable(localCommerce);
@@ -298,13 +301,18 @@ FROM local_crop_plans''');
   }
 
   Future<List<LocalPlot>> plotsForOwner(String ownerClientId,
-      {String? tenantId, String? accountId}) {
+      {String? tenantId, String? accountId, bool includeUnassigned = false}) {
     final query = select(localPlots)
       ..where((t) => t.ownerClientId.equals(ownerClientId))
       ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)]);
     if (tenantId != null) query.where((t) => t.tenantId.equals(tenantId));
     if (accountId != null) {
-      query.where((t) => t.accountId.equals(accountId));
+      if (includeUnassigned && ownerClientId == 'MOI') {
+        query.where(
+            (t) => t.accountId.equals(accountId) | t.accountId.equals(''));
+      } else {
+        query.where((t) => t.accountId.equals(accountId));
+      }
     }
     return query.get();
   }
@@ -317,6 +325,17 @@ FROM local_crop_plans''');
     }
     final rows = await query.get();
     if (rows.length == 1) return rows.single;
+    return null;
+  }
+
+  /// Parcelle du compte, sinon la ligne `MOI` encore sans propriétaire.
+  Future<LocalPlot?> plotByClientIdForAccount(String clientId,
+      {required String accountId}) async {
+    final owned = await plotByClientId(clientId, accountId: accountId);
+    if (owned != null) return owned;
+    if (accountId.isEmpty) return null;
+    final legacy = await plotByClientId(clientId, accountId: '');
+    if (legacy != null && legacy.ownerClientId == 'MOI') return legacy;
     return null;
   }
 
@@ -452,8 +471,12 @@ FROM local_crop_plans''');
 
   String? producerAccountHint(OutboxEntry e) {
     if (e.accountId.isNotEmpty) return e.accountId;
-    final tagged = '${_payloadMap(e.payloadJson)?['_account'] ?? ''}';
-    return tagged.isEmpty ? null : tagged;
+    final m = _payloadMap(e.payloadJson);
+    for (final k in ['_account', 'accountId', 'userId', 'producerUserId']) {
+      final tagged = '${m?[k] ?? ''}'.trim();
+      if (tagged.isNotEmpty) return tagged;
+    }
+    return null;
   }
 
   /// Visible pour le rôle courant. Les lignes producteur sans propriétaire
@@ -486,24 +509,31 @@ FROM local_crop_plans''');
     return hint == accountId;
   }
 
-  /// Attribue les lignes producteur legacy. N'écrase jamais une entrée technicien.
-  /// [soleKnownProducer] : un seul compte producteur a été utilisé sur ce téléphone.
-  Future<void> stampProducerAccount(
-    String accountId, {
-    required bool soleKnownProducer,
-  }) async {
+  /// Attribue seulement les lignes dont le payload prouve le compte.
+  /// Un identifiant unique mémorisé après coup n'est pas une preuve.
+  Future<void> stampProducerAccount(String accountId) async {
     if (accountId.isEmpty) return;
     final open = await unfinishedOutbox();
     for (final e in open) {
       if (e.accountId.isNotEmpty) continue;
       if (!await isProducerScopedOutbox(e)) continue;
       final hint = producerAccountHint(e);
-      final assign = hint ?? (soleKnownProducer ? accountId : null);
-      if (assign != accountId) continue;
+      if (hint != accountId) continue;
       await (update(outboxEntries)..where((t) => t.id.equals(e.id)))
           .write(OutboxEntriesCompanion(accountId: Value(accountId)));
     }
-    if (!soleKnownProducer) return;
+  }
+
+  /// Après confirmation explicite : attribue les saisies producteur sans preuve.
+  Future<void> confirmUnattributedProducerData(String accountId) async {
+    if (accountId.isEmpty) return;
+    final open = await unfinishedOutbox();
+    for (final e in open) {
+      if (e.accountId.isNotEmpty) continue;
+      if (!await isProducerScopedOutbox(e)) continue;
+      await (update(outboxEntries)..where((t) => t.id.equals(e.id)))
+          .write(OutboxEntriesCompanion(accountId: Value(accountId)));
+    }
     await (update(localPlots)
           ..where(
               (t) => t.ownerClientId.equals('MOI') & t.accountId.equals('')))
@@ -512,6 +542,34 @@ FROM local_crop_plans''');
           ..where(
               (t) => t.ownerClientId.equals('MOI') & t.accountId.equals('')))
         .write(LocalCropPlansCompanion(accountId: Value(accountId)));
+  }
+
+  /// Répare un stamp trop large (v6 / `5d97641`) : une ligne technicien
+  /// taguée d'un compte producteur redevient envoyable par le technicien.
+  Future<void> repairMisattributedTechnicianOutbox() async {
+    final rows = await select(outboxEntries).get();
+    for (final e in rows) {
+      if (e.accountId.isEmpty) continue;
+      if (await isProducerScopedOutbox(e)) continue;
+      await (update(outboxEntries)..where((t) => t.id.equals(e.id)))
+          .write(const OutboxEntriesCompanion(accountId: Value('')));
+    }
+  }
+
+  Future<bool> hasUnattributedProducerData() async {
+    for (final e in await unfinishedOutbox()) {
+      if (e.accountId.isEmpty && await isProducerScopedOutbox(e)) return true;
+    }
+    final plots = await (select(localPlots)
+          ..where(
+              (t) => t.ownerClientId.equals('MOI') & t.accountId.equals('')))
+        .get();
+    if (plots.isNotEmpty) return true;
+    final crops = await (select(localCropPlans)
+          ..where(
+              (t) => t.ownerClientId.equals('MOI') & t.accountId.equals('')))
+        .get();
+    return crops.isNotEmpty;
   }
 
   Future<void> deleteProducerRow(String code) =>
@@ -566,9 +624,11 @@ FROM local_crop_plans''');
     };
   }
 
-  Future<void> markCropPlansSynced(String plotCode, {String? tenantId}) {
+  Future<void> markCropPlansSynced(String plotCode,
+      {String? tenantId, String? accountId}) {
     final q = update(localCropPlans)..where((t) => t.plotCode.equals(plotCode));
     if (tenantId != null) q.where((t) => t.tenantId.equals(tenantId));
+    if (accountId != null) q.where((t) => t.accountId.equals(accountId));
     return q.write(LocalCropPlansCompanion(
       syncStatus: const Value('synced'),
       updatedAt: Value(DateTime.now()),
