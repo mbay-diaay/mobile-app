@@ -132,7 +132,7 @@ class _ExpenseFormViewState extends State<ExpenseFormView> {
           _CropPicker(
               value: _crop, onChanged: (c) => setState(() => _crop = c)),
           const FormCaption('Quand ?'),
-          _DatePicker(
+          FormDatePicker(
               value: _date, onChanged: (d) => setState(() => _date = d)),
           if (_space.campaigns.isNotEmpty) ...[
             const FormCaption('Campagne'),
@@ -339,7 +339,7 @@ class _SaleFormViewState extends State<SaleFormView> {
               ),
           ]),
           const FormCaption('Date de la vente'),
-          _DatePicker(
+          FormDatePicker(
               value: _date, onChanged: (d) => setState(() => _date = d)),
           if (_space.campaigns.isNotEmpty) ...[
             const FormCaption('Campagne'),
@@ -823,8 +823,10 @@ Future<String?> _askText(String title, String hint) {
 }
 
 /// Date : les 21 derniers jours en pastilles défilantes.
-class _DatePicker extends StatelessWidget {
-  const _DatePicker({required this.value, required this.onChanged});
+/// Largeur selon le libellé (Aujourd'hui, Hier, Tey…) pour ne rien couper.
+class FormDatePicker extends StatelessWidget {
+  const FormDatePicker(
+      {super.key, required this.value, required this.onChanged});
   final DateTime value;
   final ValueChanged<DateTime> onChanged;
 
@@ -837,8 +839,11 @@ class _DatePicker extends StatelessWidget {
     ];
     bool same(DateTime a, DateTime b) =>
         a.year == b.year && a.month == b.month && a.day == b.day;
+    // Hauteur de base 86, agrandie avec la police (accessibilité).
+    final scale = MediaQuery.textScalerOf(context).scale(1);
+    final height = 86.0 * (scale < 1 ? 1.0 : scale);
     return SizedBox(
-      height: 86,
+      height: height,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         itemCount: days.length,
@@ -853,13 +858,15 @@ class _DatePicker extends StatelessWidget {
             },
             child: AnimatedContainer(
               duration: Motion.fast,
-              width: 66,
+              constraints: const BoxConstraints(minWidth: 66),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
               decoration: BoxDecoration(
                 color: on ? AppColors.forest : Colors.white,
                 borderRadius: BorderRadius.circular(20),
               ),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
                       i == 0
@@ -867,13 +874,20 @@ class _DatePicker extends StatelessWidget {
                           : (i == 1
                               ? 'date.yesterday'.tr
                               : weekDays[d.weekday - 1]),
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.visible,
                       style: jakarta(12.5,
                           weight: FontWeight.w700,
                           color: on ? AppColors.lime : AppColors.muted)),
                   Text('${d.day}',
+                      maxLines: 1,
                       style: display(24,
                           color: on ? Colors.white : AppColors.ink)),
                   Text(localizedMonthShort(d.month),
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.visible,
                       style: jakarta(12,
                           color: on ? AppColors.white(.7) : AppColors.muted)),
                 ],
