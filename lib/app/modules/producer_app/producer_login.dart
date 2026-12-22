@@ -9,6 +9,7 @@ import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
 import '../../services/session_service.dart';
+import '../producer_space/space_data.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/auth_form.dart';
 import '../../widgets/auth_soft.dart';
@@ -141,6 +142,13 @@ class ProducerLoginController extends GetxController {
         return;
       }
       await session.setAppRole(AppRole.producer);
+      final switched =
+          await session.adoptProducerAccount(me.id.isEmpty ? user.id : me.id);
+      if (Get.isRegistered<ProducerSpace>()) {
+        final space = Get.find<ProducerSpace>();
+        if (switched) space.resetAccountView();
+        space.loadedOnce.value = false;
+      }
       await session.saveProducerUser(me.name.isEmpty ? user : me);
       // Profil renvoyé par /me : affiché dans « Profil » et gardé chiffré.
       if (!api.isLocalSession) await session.saveProfile(me);

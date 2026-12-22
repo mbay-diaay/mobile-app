@@ -159,6 +159,14 @@ class _Header extends StatelessWidget {
                   size: 8),
           ]),
           const SizedBox(height: 14),
+          Obx(() => !s.offlineExpired.value
+              ? const SizedBox.shrink()
+              : Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text('offline.expired'.tr,
+                      style: jakarta(12.5,
+                          color: AppColors.white(.85), height: 1.35)),
+                )),
           IntrinsicHeight(
             child:
                 Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -291,8 +299,7 @@ class _Notices extends StatelessWidget {
               icon: Symbols.account_balance_wallet_rounded,
               bg: AppColors.blueBg,
               ink: AppColors.blueInk,
-              title: 'prod.home.creditDue'
-                  .trParams({'amount': fcfa(credit)}),
+              title: 'prod.home.creditDue'.trParams({'amount': fcfa(credit)}),
               sub: 'prod.home.creditDueSub'.tr,
               onTap: () => shell.openMoney(2),
             ),

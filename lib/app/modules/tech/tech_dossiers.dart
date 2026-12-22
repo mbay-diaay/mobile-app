@@ -68,13 +68,31 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
     }
   }
 
+  bool _fromCache = false;
+
   Future<void> _load() async {
     setState(() => _error = null);
     unawaited(_countRecords());
     try {
+      if (appOffline) {
+        final cached = await ReadCache.load('tech_dossiers');
+        _items = _mapsOf(cached);
+        _fromCache = cached != null;
+        if (cached == null) _error = null;
+        return;
+      }
       _items = await _tech.dossiers(limit: 100);
+      _fromCache = false;
+      await ReadCache.save('tech_dossiers', _items);
     } on ApiException catch (e) {
-      _error = e.userMessage;
+      final cached = await ReadCache.load('tech_dossiers');
+      if (cached is List) {
+        _items = _mapsOf(cached);
+        _fromCache = true;
+        _error = null;
+      } else {
+        _error = e.isNetwork ? null : e.userMessage;
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -150,6 +168,12 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
           onChanged: (i) => setState(() => _filter = filters[i].$1),
         ),
         const SizedBox(height: 14),
+        if (_fromCache)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text('offline.cacheHint'.tr,
+                style: jakarta(13, color: AppColors.muted)),
+          ),
         if (_loading)
           const _Loading()
         else if (_error != null)
@@ -162,10 +186,12 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
             onAction: _load,
           )
         else if (shown.isEmpty && fiches.isEmpty)
-          const _Message(
+          _Message(
             icon: Symbols.folder_open_rounded,
             title: 'Aucun dossier',
-            sub: 'Les dossiers de vos recensements apparaîtront ici.',
+            sub: _fromCache || appOffline
+                ? 'offline.neverLoaded'.tr
+                : 'Les dossiers de vos recensements apparaîtront ici.',
           )
         else ...[
           if (fiches.isNotEmpty) ...[

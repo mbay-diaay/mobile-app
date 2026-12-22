@@ -20,6 +20,7 @@ import '../../services/auth_service.dart';
 import '../../services/offline.dart';
 import '../../services/outbox_service.dart';
 import '../../services/producer_me_service.dart';
+import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/choice_sheet.dart';
@@ -360,7 +361,8 @@ class _DossierController extends GetxController {
       if (Get.isRegistered<OutboxService>()) {
         stored = await Get.find<OutboxService>()
             .persistCniPhoto(file.path, side: kind);
-        await Get.find<OutboxService>().enqueueGeneric(
+        await Get.find<OutboxService>().enqueueOrReplace(
+          clientMutationId: 'dossier-doc:${c.id}:$kind',
           entity: 'dossier_document',
           operation: 'upload',
           payload: {'dossierId': c.id, 'path': stored, 'kind': kind},
@@ -374,6 +376,9 @@ class _DossierController extends GetxController {
       await load();
       showToast('Pièce ajoutée à votre dossier',
           icon: Symbols.check_circle_rounded);
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().markSent('dossier-doc:${c.id}:$kind');
+      }
     } on ApiException catch (e) {
       showToast(
           e.code == 'DOSSIER_PIECES_LIMIT'
@@ -448,6 +453,9 @@ class _DossierController extends GetxController {
         }
         if (!appOffline && !c.id.startsWith('local:')) {
           await _me.updateDossier(c.id, draft);
+          if (Get.isRegistered<OutboxService>()) {
+            await Get.find<OutboxService>().markSent('dossier-update:${c.id}');
+          }
           await load();
         }
       } else {
@@ -475,7 +483,23 @@ class _DossierController extends GetxController {
           );
         }
         if (!appOffline) {
-          await _me.createDossier(scoopId: scoopId, draft: draft);
+          final created =
+              await _me.createDossier(scoopId: scoopId, draft: draft);
+          final remoteId = '${created['id'] ?? ''}';
+          if (remoteId.isNotEmpty && Get.isRegistered<SessionService>()) {
+            Get.find<SessionService>().reconcileLocalId(localId, remoteId);
+          }
+          if (Get.isRegistered<OutboxService>()) {
+            await Get.find<OutboxService>().updatePayload(localId, {
+              'scoopId': scoopId,
+              'draft': draft,
+              'localId': localId,
+              if (remoteId.isNotEmpty) 'dossierId': remoteId,
+            });
+            if (remoteId.isNotEmpty) {
+              await Get.find<OutboxService>().markSent(localId);
+            }
+          }
           await load();
         }
       }
@@ -499,7 +523,8 @@ class _DossierController extends GetxController {
     issues.clear();
     try {
       if (Get.isRegistered<OutboxService>()) {
-        await Get.find<OutboxService>().enqueueGeneric(
+        await Get.find<OutboxService>().enqueueOrReplace(
+          clientMutationId: 'dossier-submit:${c.id}',
           entity: 'dossier',
           operation: 'submit',
           payload: {'dossierId': c.id},
@@ -510,6 +535,9 @@ class _DossierController extends GetxController {
         return;
       }
       await _me.submitDossier(c.id);
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().markSent('dossier-submit:${c.id}');
+      }
       await load();
       showToast('Dossier envoyé à la coopérative',
           icon: Symbols.check_circle_rounded);

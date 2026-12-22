@@ -9,6 +9,7 @@ import '../../core/app_theme.dart';
 import '../../data/crop_catalog.dart';
 import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
+import '../../services/offline.dart';
 import '../../services/session_service.dart';
 import '../sync/success.dart' show SuccessGroup, SuccessRow;
 import '../../widgets/animations.dart';
@@ -192,10 +193,16 @@ class CropsController extends GetxController {
                 ),
           ]),
     ];
+    final kept = owner.code == 'MOI'
+        ? 'offline.cropsWait'.tr
+        : (appOffline || (session.lastSyncError.value ?? '').isNotEmpty
+            ? 'offline.kept'.tr
+            : '');
     showSuccess('Cultures enregistrées', '${owner.name} · $code');
     Get.offNamed(Routes.success, arguments: {
       'title': 'Cultures déclarées',
-      'sub': 'Parcelle $code · ${owner.name} · ${_ha(area)}',
+      'sub':
+          'Parcelle $code · ${owner.name} · ${_ha(area)}${kept.isEmpty ? '' : '\n$kept'}',
       'cta': "Retour à l'accueil",
       'groups': groups,
     });

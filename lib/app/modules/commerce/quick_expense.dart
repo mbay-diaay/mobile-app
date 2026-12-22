@@ -118,7 +118,7 @@ class QuickExpenseController extends GetxController {
     Get.offNamed(Routes.success, arguments: {
       'title': 'Charge enregistrée',
       'sub':
-          '$label\nÉcriture non modifiable : correction par contre-écriture seulement.',
+          '$label\n${'offline.commerceWait'.tr}\nÉcriture non modifiable : correction par contre-écriture seulement.',
       'cta': "Retour à l'accueil",
     });
   }

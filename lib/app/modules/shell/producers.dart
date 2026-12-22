@@ -8,6 +8,7 @@ import '../../core/app_theme.dart';
 import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
+import '../../services/offline.dart';
 import '../../services/producer_repository.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
@@ -48,13 +49,20 @@ class ProducersController extends GetxController {
     }
     searching.value = true;
     try {
+      if (appOffline) {
+        // Hors ligne : la recherche porte sur l'annuaire déjà en cache.
+        serverResults.clear();
+        searchError.value = null;
+        return;
+      }
       final found = await repo.search(q);
       if (q != query.value.trim()) return; // saisie changée entre-temps
       serverResults.assignAll(found);
       searchError.value = null;
     } on ApiException catch (e) {
       debugPrint("[ERROR][ProducersController._searchServer] $e");
-      searchError.value = e.userMessage;
+      serverResults.clear();
+      searchError.value = e.isNetwork ? null : e.userMessage;
     } finally {
       searching.value = false;
     }

@@ -210,6 +210,20 @@ class _PlanFormViewState extends State<PlanFormView> {
 
   Future<void> _loadServerPlots() async {
     try {
+      if (appOffline) {
+        if (!mounted) return;
+        setState(() => serverPlots = [
+              for (final p in MyPlots.list())
+                _PlotOpt(
+                  key: p.remoteId ?? p.localId,
+                  serverId: p.remoteId,
+                  title: p.title,
+                  ha: p.areaHa,
+                  phone: true,
+                ),
+            ]);
+        return;
+      }
       final items = await Get.find<ProducerMeService>().myPlots();
       double n(dynamic v) =>
           v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
@@ -228,7 +242,17 @@ class _PlanFormViewState extends State<PlanFormView> {
                 ),
           ]);
     } catch (_) {
-      // Hors ligne : on garde les parcelles des plans et du téléphone.
+      if (!mounted) return;
+      setState(() => serverPlots = [
+            for (final p in MyPlots.list())
+              _PlotOpt(
+                key: p.remoteId ?? p.localId,
+                serverId: p.remoteId,
+                title: p.title,
+                ha: p.areaHa,
+                phone: true,
+              ),
+          ]);
     }
   }
 

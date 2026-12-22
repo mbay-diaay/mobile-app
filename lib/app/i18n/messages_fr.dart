@@ -295,6 +295,10 @@ const Map<String, String> messagesFr = {
       'Cultures gardées sur le téléphone. L’envoi producteur attend une route API.',
   'offline.commerceWait':
       'Vente ou charge gardée. L’envoi commerce attend une route API stable.',
+  'offline.cacheHint':
+      'Données locales de la dernière lecture. Elles seront actualisées au retour du réseau.',
+  'offline.neverLoaded':
+      'Aucune lecture n’a encore été faite. Reconnectez-vous une fois pour charger ces données.',
 
   // Accueil (stats / pending) + langue + todo / carte / sync
   'home.searchSub': 'un producteur',

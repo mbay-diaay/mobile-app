@@ -420,9 +420,13 @@ class _CampaignSheet extends StatelessWidget {
 
   Future<void> _setStatus(String status) async {
     try {
-      await Get.find<ProducerMeService>().patchCampaignStatus(c.id, status);
+      await Get.find<ProducerSpace>().setCampaignStatus(c, status);
       showToast(
-          status == 'en cours' ? 'Campagne démarrée' : 'Campagne clôturée',
+          appOffline
+              ? 'offline.kept'.tr
+              : (status == 'en cours'
+                  ? 'Campagne démarrée'
+                  : 'Campagne clôturée'),
           icon: Symbols.check_circle_rounded);
       Get.back(result: true);
     } on ApiException catch (e) {
@@ -857,8 +861,9 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
       try {
         if (edit.id.startsWith('local:') || appOffline) {
           final i = d.campaigns.indexWhere((c) => c.id == edit.id);
+          Campaign? updated;
           if (i >= 0) {
-            d.campaigns[i] = Campaign.fromJson({
+            updated = Campaign.fromJson({
               'id': edit.id,
               'name': n,
               'startDate': isoDay(start),
@@ -866,10 +871,14 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
               'status': edit.status,
               'kind': edit.personal ? 'personnelle' : '',
             });
+            d.campaigns[i] = updated;
           }
-          if (Get.isRegistered<OutboxService>() &&
-              !edit.id.startsWith('local:')) {
-            await Get.find<OutboxService>().enqueueGeneric(
+          await d.persistCampaigns();
+          if (edit.id.startsWith('local:') && updated != null) {
+            await d.updateLocalCampaignOutbox(updated);
+          } else if (Get.isRegistered<OutboxService>()) {
+            await Get.find<OutboxService>().enqueueOrReplace(
+              clientMutationId: 'me-campaign-update:${edit.id}',
               entity: 'me_campaign',
               operation: 'update',
               payload: {
@@ -889,6 +898,22 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
         }
         await Get.find<ProducerMeService>().updateCampaign(edit.id,
             name: n, startDate: isoDay(start), endDate: isoDay(end));
+        final i = d.campaigns.indexWhere((c) => c.id == edit.id);
+        if (i >= 0) {
+          d.campaigns[i] = Campaign.fromJson({
+            'id': edit.id,
+            'name': n,
+            'startDate': isoDay(start),
+            'endDate': isoDay(end),
+            'status': edit.status,
+            'kind': edit.personal ? 'personnelle' : '',
+          });
+        }
+        await d.persistCampaigns();
+        if (Get.isRegistered<OutboxService>()) {
+          await Get.find<OutboxService>()
+              .markSent('me-campaign-update:${edit.id}');
+        }
         showToast('Campagne modifiée', icon: Symbols.check_circle_rounded);
         Get.back(result: true);
       } on ApiException catch (e) {

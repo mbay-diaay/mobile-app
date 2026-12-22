@@ -22,6 +22,7 @@ import 'offline.dart';
 import 'outbox_service.dart';
 import 'producer_repository.dart';
 import 'producers_service.dart';
+import 'read_cache.dart';
 import 'secure_storage.dart';
 import 'tenant_service.dart';
 
@@ -94,6 +95,7 @@ class SessionService extends GetxService {
   static const _kProdName = 'producer_user_name';
   static const _kProdEmail = 'producer_user_email';
   static const _kProdScoop = 'producer_user_scoop';
+  static const _kLastProdId = 'producer_last_id';
   late final SharedPreferences _prefs;
   final AppSecureStorage _secure = appSecureStorage;
 
@@ -180,10 +182,53 @@ class SessionService extends GetxService {
     await _prefs.remove(_kLockedUntil);
   }
 
+  /// Avant d'afficher les données : autre compte = wipe snapshot / Drift MOI.
+  /// Renvoie `true` si les données du compte précédent ont été effacées.
+  Future<bool> adoptProducerAccount(String newId) async {
+    final previous =
+        _prefs.getString(_kProdId) ?? _prefs.getString(_kLastProdId);
+    var switched = false;
+    if (previous != null &&
+        previous.isNotEmpty &&
+        newId.isNotEmpty &&
+        previous != newId) {
+      await clearProducerAccountData();
+      switched = true;
+    }
+    if (newId.isNotEmpty) {
+      await _prefs.setString(_kLastProdId, newId);
+    }
+    return switched;
+  }
+
+  /// Snapshot, caches de lecture et parcelles MOI du compte producteur.
+  Future<void> clearProducerAccountData() async {
+    await _prefs.remove('producer_space_snapshot_v1');
+    await _prefs.remove('producer_dossier_cache_v1');
+    await _prefs.remove('producer_space.my_plots');
+    await _prefs.remove('producer_space.my_crops');
+    await _prefs.remove(_kIdMap);
+    _idMap.clear();
+    await ReadCache.clearAll();
+    plots.remove('MOI');
+    if (Get.isRegistered<AppDatabase>()) {
+      await Get.find<AppDatabase>().deletePlotsForOwner('MOI');
+    }
+  }
+
+  /// Expiration de session : on retient l'id pour comparer au prochain login.
+  Future<void> rememberProducerAccount() async {
+    final id = producerUser.value?.id ?? _prefs.getString(_kProdId);
+    if (id != null && id.isNotEmpty) {
+      await _prefs.setString(_kLastProdId, id);
+    }
+  }
+
   /// Mémorise le producteur connecté (API ou vault local) pour le prochain boot.
   Future<void> saveProducerUser(AuthUser user) async {
     producerUser.value = user;
     await _prefs.setString(_kProdId, user.id);
+    await _prefs.setString(_kLastProdId, user.id);
     await _prefs.setString(_kProdName, user.name);
     await _prefs.setString(_kProdEmail, user.email);
     if (user.scoopName != null) {
@@ -268,11 +313,12 @@ class SessionService extends GetxService {
       unawaited(Get.find<AuthService>().logout());
     }
     if (Get.isRegistered<ProducerRepository>()) {
-      Get.find<ProducerRepository>().clearCache();
+      await Get.find<ProducerRepository>().clearCache();
     }
     if (Get.isRegistered<AppDatabase>()) {
-      unawaited(Get.find<AppDatabase>().clearAll());
+      await Get.find<AppDatabase>().clearAll();
     }
+    await ReadCache.clearAll();
     activated.value = false;
     pinMissing.value = false;
     pin.value = defaultPin;
@@ -912,6 +958,7 @@ class SessionService extends GetxService {
     try {
       final rows =
           await Get.find<AppDatabase>().allProducers(tenantId: _activeTenantId);
+      final pendingCodes = await _pendingProducerCodes();
       for (final row in rows) {
         final idx = producers.indexWhere((p) =>
             p.code == row.code ||
@@ -920,7 +967,35 @@ class SessionService extends GetxService {
                 p.remoteId == row.remoteId));
         if (idx >= 0) {
           final cur = producers[idx];
-          if (row.remoteId != null &&
+          final keepLocal = row.isNew ||
+              row.archived ||
+              pendingCodes.contains(row.code) ||
+              pendingCodes.contains('producer-update:${row.code}');
+          if (keepLocal) {
+            final name = '${row.firstName} ${row.lastName}'.trim();
+            final initials = name.isEmpty
+                ? cur.initials
+                : (name.split(RegExp(r'\s+')).length >= 2
+                    ? '${name[0]}${name.split(RegExp(r'\s+')).last[0]}'
+                    : name[0]);
+            _replace(
+              cur,
+              cur.copyWith(
+                name: name.isEmpty ? cur.name : name,
+                initials: initials.toUpperCase(),
+                village: row.village,
+                phone: row.phone.isEmpty ? cur.phone : row.phone,
+                sex: row.sex.isEmpty ? cur.sex : row.sex,
+                org: row.org.isEmpty ? cur.org : row.org,
+                age: row.age,
+                archived: row.archived,
+                isNew: row.isNew,
+                remoteId: (row.remoteId != null && row.remoteId!.isNotEmpty)
+                    ? row.remoteId
+                    : cur.remoteId,
+              ),
+            );
+          } else if (row.remoteId != null &&
               row.remoteId!.isNotEmpty &&
               cur.remoteId != row.remoteId) {
             _replace(cur, cur.copyWith(remoteId: row.remoteId, isNew: false));
@@ -1119,16 +1194,62 @@ class SessionService extends GetxService {
       refreshTodoCount();
       return;
     }
-    final archived = {
-      for (final p in producers.where((p) => p.archived)) p.code
-    };
+    final previous = {for (final p in producers) p.code: p};
     producers.assignAll([
       ...local,
-      for (final p in server)
-        archived.contains(p.code) ? p.copyWith(archived: true) : p,
+      for (final p in server) _keepLocalProducer(previous[p.code], p),
     ]);
     recent.assignAll(producers.where((p) => !p.archived).take(3));
     refreshTodoCount();
+  }
+
+  /// Garde l'archive et l'édition locale tant que l'outbox n'a pas confirmé.
+  Producer _keepLocalProducer(Producer? local, Producer server) {
+    if (local == null) return server;
+    final edited = local.archived ||
+        local.isNew ||
+        local.name != server.name ||
+        local.village != server.village ||
+        local.phone != server.phone ||
+        local.sex != server.sex ||
+        local.org != server.org ||
+        local.age != server.age;
+    if (!edited) {
+      return local.archived ? server.copyWith(archived: true) : server;
+    }
+    return server.copyWith(
+      name: local.name,
+      initials: local.initials,
+      village: local.village,
+      phone: local.phone,
+      sex: local.sex,
+      org: local.org,
+      age: local.age,
+      archived: local.archived,
+      isNew: local.isNew,
+      remoteId: local.remoteId ?? server.remoteId,
+    );
+  }
+
+  Future<Set<String>> _pendingProducerCodes() async {
+    if (!Get.isRegistered<AppDatabase>()) return {};
+    try {
+      final rows = await Get.find<AppDatabase>().unfinishedOutbox();
+      final codes = <String>{};
+      for (final e in rows) {
+        if (e.entity != 'producer') continue;
+        codes.add(e.clientMutationId);
+        try {
+          final m = jsonDecode(e.payloadJson);
+          if (m is Map && m['clientCode'] != null) {
+            codes.add('${m['clientCode']}');
+          }
+        } catch (_) {}
+      }
+      return codes;
+    } catch (_) {
+      return {};
+    }
   }
 
   bool checkPin(String value) {
@@ -1375,12 +1496,15 @@ class SessionService extends GetxService {
   Future<void> _markOutboxSent(String mutationId) async {
     if (!Get.isRegistered<AppDatabase>()) return;
     try {
-      final rows = await Get.find<AppDatabase>().pendingOutbox();
+      final rows = await Get.find<AppDatabase>().unfinishedOutbox();
       for (final e in rows) {
         if (e.clientMutationId == mutationId ||
             e.clientMutationId.startsWith('$mutationId-')) {
           await Get.find<AppDatabase>().markOutbox(e.id, status: 'sent');
         }
+      }
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().refreshCounts();
       }
     } catch (e) {
       debugPrint('[ERROR][SessionService._markOutboxSent] $e');
@@ -1415,6 +1539,7 @@ class SessionService extends GetxService {
       push: false,
     );
     _queue(Symbols.edit_rounded, 'Modification · ${updated.name}');
+    await _persistProducerRow(updated);
     await _pushUpdate(updated, first, last, phone, extra: {
       if (orgId != null) 'orgId': orgId,
       if (cni != null) 'cni': cni,
@@ -1427,11 +1552,11 @@ class SessionService extends GetxService {
   final lastSyncError = RxnString();
 
   /// Archive la fiche : elle quitte les listes, mais ses parcelles et cultures sont conservées.
-  Producer archiveProducer(Producer p) {
+  Future<Producer> archiveProducer(Producer p) async {
     final updated = p.copyWith(archived: true);
     _replace(p, updated);
     recent.removeWhere((x) => x.code == p.code);
-    unawaited(_persistProducerRow(updated));
+    await _persistProducerRow(updated);
     _queue(Symbols.inventory_2_rounded, 'Archivage · ${p.name}');
     return updated;
   }
@@ -1471,35 +1596,35 @@ class SessionService extends GetxService {
       await persistLocalPlot(owner, updated,
           syncStatus: updated.remoteId == null ? 'pending' : 'pending');
     }
-    if (owner.remoteId != null && plot.remoteId != null) {
-      if (Get.isRegistered<OutboxService>()) {
-        await Get.find<OutboxService>().enqueueOrReplace(
-          clientMutationId: 'plot-update:${plot.localId}',
-          entity: 'plot',
-          operation: 'update',
-          payload: {
-            'ownerClientId': owner.code,
-            'ownerRemoteId': owner.remoteId,
-            'plotClientId': plot.localId,
-            'plotRemoteId': plot.remoteId,
-            'body': {'name': name, 'areaHa': areaHa},
-          },
-        );
+    if (Get.isRegistered<OutboxService>()) {
+      await Get.find<OutboxService>().enqueueOrReplace(
+        clientMutationId: 'plot-update:${plot.localId}',
+        entity: 'plot',
+        operation: 'update',
+        payload: {
+          'ownerClientId': owner.code,
+          if (owner.remoteId != null) 'ownerRemoteId': owner.remoteId,
+          'plotClientId': plot.localId,
+          if (plot.remoteId != null) 'plotRemoteId': plot.remoteId,
+          'body': {'name': name, 'areaHa': areaHa},
+        },
+      );
+    }
+    if (owner.remoteId != null && plot.remoteId != null && !appOffline) {
+      try {
+        await Get.find<ApiClient>().patch(
+            '/producers/${owner.remoteId}/plots/${plot.remoteId}',
+            body: {'name': name, 'areaHa': areaHa});
+        await persistLocalPlot(owner, updated ?? plot, syncStatus: 'synced');
+        await _markOutboxSent('plot-update:${plot.localId}');
+      } on ApiException catch (e) {
+        lastSyncError.value = e.userMessage;
+        if (!e.isNetwork) rethrow;
       }
-      if (!appOffline) {
-        try {
-          await Get.find<ApiClient>().patch(
-              '/producers/${owner.remoteId}/plots/${plot.remoteId}',
-              body: {'name': name, 'areaHa': areaHa});
-          await _markOutboxSent('plot-update:${plot.localId}');
-        } on ApiException catch (e) {
-          lastSyncError.value = e.userMessage;
-          if (!e.isNetwork) rethrow;
-        }
-      } else {
-        lastSyncError.value =
-            'Pas de réseau : la parcelle est gardée sur le téléphone.';
-      }
+    } else {
+      lastSyncError.value = appOffline
+          ? 'Pas de réseau : la parcelle est gardée sur le téléphone.'
+          : 'Parcelle pas encore synchronisée : modification gardée.';
     }
   }
 
@@ -1520,8 +1645,10 @@ class SessionService extends GetxService {
       }
     }
     if (owner.remoteId != null && plot.remoteId != null) {
+      final mutationId = 'plot-delete:${plot.localId}';
       if (Get.isRegistered<OutboxService>()) {
-        await Get.find<OutboxService>().enqueueGeneric(
+        await Get.find<OutboxService>().enqueueOrReplace(
+          clientMutationId: mutationId,
           entity: 'plot',
           operation: 'delete',
           payload: {
@@ -1535,6 +1662,7 @@ class SessionService extends GetxService {
         try {
           await Get.find<ApiClient>().request(
               'DELETE', '/producers/${owner.remoteId}/plots/${plot.remoteId}');
+          await _markOutboxSent(mutationId);
         } on ApiException catch (e) {
           lastSyncError.value = e.userMessage;
           if (!e.isNetwork) rethrow;
@@ -1547,10 +1675,10 @@ class SessionService extends GetxService {
   /// Tâches « À faire » (fiche ou parcelle à compléter).
   List<TodoItem> get todos => buildTodos();
 
-  Producer restoreProducer(Producer p) {
+  Future<Producer> restoreProducer(Producer p) async {
     final updated = p.copyWith(archived: false);
     _replace(p, updated);
-    unawaited(_persistProducerRow(updated));
+    await _persistProducerRow(updated);
     _queue(Symbols.unarchive_rounded, 'Restauration · ${p.name}');
     return updated;
   }
@@ -1615,10 +1743,25 @@ class SessionService extends GetxService {
         ? await Get.find<AppDatabase>()
             .pendingCropPlotCodes(tenantId: _activeTenantId)
         : <String>{};
+    // Lire le local AVANT d'écrire le serveur : une update pending ne doit
+    // jamais être marquée synced trop tôt.
+    final localPending = await _localPendingPlots(p.code);
+    final pendingByRemote = {
+      for (final pl in localPending)
+        if (pl.remoteId != null) pl.remoteId!: pl
+    };
+    final pendingByCode = {for (final pl in localPending) pl.code: pl};
     final server = <Plot>[];
     for (final j in items) {
       final m = j as Map<String, dynamic>;
       final plot = _plotFromApi(m);
+      final local =
+          (plot.remoteId != null ? pendingByRemote[plot.remoteId] : null) ??
+              pendingByCode[plot.code];
+      if (local != null) {
+        server.add(_withCrops(local));
+        continue;
+      }
       if (!pendingCrops.contains(plot.code)) {
         _hydrateCropsFromPlot(m, plot.code);
         unawaited(persistCropPlans(p, plot.code, syncStatus: 'synced'));
@@ -1626,7 +1769,6 @@ class SessionService extends GetxService {
       server.add(_withCrops(plot));
       unawaited(persistLocalPlot(p, plot, syncStatus: 'synced'));
     }
-    final localPending = await _localPendingPlots(p.code);
     final serverIds = {
       for (final pl in server)
         if (pl.remoteId != null) pl.remoteId!
@@ -1648,13 +1790,46 @@ class SessionService extends GetxService {
     try {
       final rows = await Get.find<AppDatabase>()
           .plotsForOwner(ownerClientId, tenantId: _activeTenantId);
+      final pendingIds = await _pendingPlotClientIds();
       return [
         for (final r in rows)
-          if (r.syncStatus != 'synced' || r.remoteId == null) _plotFromLocal(r)
+          if (r.syncStatus != 'synced' ||
+              r.remoteId == null ||
+              pendingIds.contains(r.clientId) ||
+              pendingIds.contains(r.code))
+            _plotFromLocal(r)
       ];
     } catch (e) {
       debugPrint('[ERROR][SessionService._localPendingPlots] $e');
       return const [];
+    }
+  }
+
+  Future<Set<String>> _pendingPlotClientIds() async {
+    if (!Get.isRegistered<AppDatabase>()) return {};
+    try {
+      final rows = await Get.find<AppDatabase>().unfinishedOutbox();
+      final ids = <String>{};
+      for (final e in rows) {
+        if (e.entity != 'plot') continue;
+        try {
+          final m = jsonDecode(e.payloadJson);
+          if (m is Map) {
+            for (final k in ['plotClientId', 'clientId']) {
+              if (m[k] != null) ids.add('${m[k]}');
+            }
+          }
+        } catch (_) {}
+        if (e.clientMutationId.startsWith('plot-update:')) {
+          ids.add(e.clientMutationId.substring('plot-update:'.length));
+        }
+        if (e.clientMutationId.startsWith('plot-validate:')) {
+          ids.add(e.clientMutationId.substring('plot-validate:'.length));
+        }
+      }
+      return ids;
+    } catch (_) {
+      return {};
     }
   }
 
@@ -1684,11 +1859,31 @@ class SessionService extends GetxService {
       for (final r in rows) {
         (byOwner[r.ownerClientId] ??= []).add(_plotFromLocal(r));
       }
+      final pendingIds = await _pendingPlotClientIds();
       for (final e in byOwner.entries) {
         final existing = plots[e.key] ?? const <Plot>[];
-        final existingCodes = {for (final p in existing) p.code};
+        final localByCode = {for (final pl in e.value) pl.code: pl};
+        final localByRemote = {
+          for (final pl in e.value)
+            if (pl.remoteId != null) pl.remoteId!: pl
+        };
+        final overlaid = [
+          for (final pl in existing)
+            () {
+              final loc =
+                  (pl.remoteId != null ? localByRemote[pl.remoteId] : null) ??
+                      localByCode[pl.code];
+              if (loc != null &&
+                  (pendingIds.contains(loc.localId) ||
+                      pendingIds.contains(loc.code))) {
+                return _withCrops(loc);
+              }
+              return pl;
+            }()
+        ];
+        final existingCodes = {for (final p in overlaid) p.code};
         final existingRemote = {
-          for (final p in existing)
+          for (final p in overlaid)
             if (p.remoteId != null) p.remoteId!
         };
         final extras = [
@@ -1697,8 +1892,7 @@ class SessionService extends GetxService {
                 (pl.remoteId == null || !existingRemote.contains(pl.remoteId)))
               _withCrops(pl)
         ];
-        if (extras.isEmpty && existing.isNotEmpty) continue;
-        plots[e.key] = [...extras, ...existing];
+        plots[e.key] = [...extras, ...overlaid];
       }
       refreshTodoCount();
       debugPrint('[SESSION] hydrateLocalPlots owners=${byOwner.length}');
@@ -2197,51 +2391,44 @@ class SessionService extends GetxService {
       for (final other in plotsOf(owner))
         other.code == plot.code ? updated : other
     ];
-    unawaited(persistLocalPlot(owner, updated,
-        syncStatus: plot.remoteId == null ? 'pending' : 'synced'));
+    unawaited(persistLocalPlot(owner, updated, syncStatus: 'pending'));
 
-    if (owner.remoteId == null || plot.remoteId == null) {
-      // Pas encore sur le serveur : file validate pour plus tard.
-      if (Get.isRegistered<OutboxService>() && plot.remoteId == null) {
-        // Rien à POST validate sans remoteId — create plot d’abord.
-        return;
-      }
-      return;
+    final mutationId = 'plot-validate:${plot.localId}';
+    final path = (owner.remoteId != null && plot.remoteId != null)
+        ? '/producers/${owner.remoteId}/plots/${plot.remoteId}/validate'
+        : null;
+    // Outbox aussi en ligne, et WAIT si la parcelle n'a pas encore de remoteId.
+    if (Get.isRegistered<OutboxService>()) {
+      await Get.find<OutboxService>().enqueueOrReplace(
+        clientMutationId: mutationId,
+        entity: 'plot',
+        operation: 'validate',
+        payload: {
+          if (path != null) 'path': path,
+          'body': <String, dynamic>{},
+          'clientId': plot.localId,
+          'plotClientId': plot.localId,
+          'ownerClientId': owner.code,
+          if (owner.remoteId != null) 'ownerRemoteId': owner.remoteId,
+          if (plot.remoteId != null) 'plotRemoteId': plot.remoteId,
+        },
+      );
     }
     final online = !Get.isRegistered<NetworkService>() ||
         Get.find<NetworkService>().online.value;
-    if (!online) {
-      if (Get.isRegistered<OutboxService>()) {
-        await Get.find<OutboxService>().enqueueGeneric(
-          entity: 'plot',
-          operation: 'validate',
-          payload: {
-            'path':
-                '/producers/${owner.remoteId}/plots/${plot.remoteId}/validate',
-            'body': <String, dynamic>{},
-            'clientId': plot.localId,
-          },
-        );
-      }
+    if (!online || path == null) {
+      lastSyncError.value = path == null
+          ? 'Parcelle pas encore synchronisée : validation gardée.'
+          : 'offline.kept'.tr;
       return;
     }
     try {
-      await Get.find<ApiClient>()
-          .post('/producers/${owner.remoteId}/plots/${plot.remoteId}/validate');
+      await Get.find<ApiClient>().post(path);
+      await persistLocalPlot(owner, updated, syncStatus: 'synced');
+      await _markOutboxSent(mutationId);
     } on ApiException catch (e) {
       if (e.isNetwork || e.code == 'NETWORK') {
-        if (Get.isRegistered<OutboxService>()) {
-          await Get.find<OutboxService>().enqueueGeneric(
-            entity: 'plot',
-            operation: 'validate',
-            payload: {
-              'path':
-                  '/producers/${owner.remoteId}/plots/${plot.remoteId}/validate',
-              'body': <String, dynamic>{},
-              'clientId': plot.localId,
-            },
-          );
-        }
+        lastSyncError.value = 'offline.kept'.tr;
         return;
       }
       rethrow;
@@ -2286,10 +2473,12 @@ class SessionService extends GetxService {
     } catch (e) {
       debugPrint('[ERROR][SessionService._persistCommerce] $e');
     }
-    // Sync API quand la route existera ; 404 → outbox `skipped`.
     if (Get.isRegistered<OutboxService>()) {
       try {
-        await Get.find<OutboxService>().enqueueGeneric(
+        final mutationId =
+            'commerce:${entry.at.toIso8601String()}:${entry.label.hashCode}';
+        await Get.find<OutboxService>().enqueueOrReplace(
+          clientMutationId: mutationId,
           entity: 'commerce',
           operation: 'create',
           payload: {
@@ -2307,6 +2496,26 @@ class SessionService extends GetxService {
             },
           },
         );
+        if (!appOffline) {
+          try {
+            await Get.find<ApiClient>().post('/commerce/entries', body: {
+              'kind': entry.kind,
+              'label': entry.label,
+              'producerName': entry.producerName,
+              'producerCode': entry.producerCode,
+              'amount': entry.amount,
+              'qty': entry.qty,
+              'unit': entry.unit,
+              'category': entry.category,
+              'at': entry.at.toIso8601String(),
+            });
+            await Get.find<OutboxService>().markSent(mutationId);
+          } on ApiException catch (e) {
+            lastSyncError.value = e.code == 'NOT_FOUND'
+                ? 'offline.commerceWait'.tr
+                : e.userMessage;
+          }
+        }
       } catch (e) {
         debugPrint('[ERROR][SessionService._persistCommerce.outbox] $e');
       }
@@ -2397,8 +2606,7 @@ class SessionService extends GetxService {
 
     // Pas de route d'écriture cultures producteur dans le contrat mobile.
     if (owner.code == 'MOI') {
-      lastSyncError.value =
-          'Cultures gardées sur le téléphone. L\'envoi producteur attend une route API.';
+      lastSyncError.value = 'offline.cropsWait'.tr;
       if (Get.isRegistered<OutboxService>()) {
         await Get.find<OutboxService>().enqueueOrReplace(
           clientMutationId: 'crops:$plotCode',
@@ -2468,13 +2676,14 @@ class SessionService extends GetxService {
       await persistCropPlans(owner, plotCode, syncStatus: 'synced');
       await markCropsSynced(plotCode);
       await _markCropsOutboxSent(plotCode);
+      lastSyncError.value = null;
       pending.removeWhere((x) => x.label.startsWith('Cultures déclarées'));
     } on ApiException catch (e) {
       debugPrint('[ERROR][SessionService._pushCrops] $e');
       lastSyncError.value = e.code == 'NOT_FOUND'
-          ? 'Envoi cultures pas encore disponible sur le serveur. Gardées en local.'
+          ? 'offline.cropsWait'.tr
           : e.isNetwork
-              ? 'Pas de réseau : les cultures sont gardées sur le téléphone.'
+              ? 'offline.kept'.tr
               : e.userMessage;
       if (e.code != 'NOT_FOUND' && e.code != 'NETWORK' && !e.isNetwork) {
         rethrow;
@@ -2569,11 +2778,14 @@ class SessionService extends GetxService {
       ],
       'motif': motif,
     };
+    final mutationId =
+        'correction:${producer.code}:$field:${DateTime.now().millisecondsSinceEpoch}';
     if (Get.isRegistered<OutboxService>()) {
       await Get.find<OutboxService>().enqueueGeneric(
         entity: 'correction',
         operation: 'create',
         payload: payload,
+        clientMutationId: mutationId,
       );
     }
     queueCommerce(
@@ -2592,6 +2804,7 @@ class SessionService extends GetxService {
       });
       pending.removeWhere(
           (x) => x.label == 'Correction · ${producer.name} · $field');
+      await _markOutboxSent(mutationId);
     } on ApiException catch (e) {
       debugPrint('[ERROR][SessionService.submitCorrection] $e');
       lastSyncError.value = e.userMessage;

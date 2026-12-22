@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -20,6 +21,7 @@ import '../../services/offline.dart';
 import '../../services/outbox_service.dart';
 import '../../services/producers_service.dart';
 import '../../services/quality_service.dart';
+import '../../services/read_cache.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
@@ -150,15 +152,56 @@ class ProducerDetailController extends GetxController {
   Future<void> loadAlerts() async {
     if (p.value.remoteId == null || !canSeeAlerts) return;
     loadingAlerts.value = true;
+    final cacheKey = 'quality_alerts_${p.value.remoteId}';
+    if (appOffline) {
+      await _restoreAlertsCache(cacheKey);
+      loadingAlerts.value = false;
+      return;
+    }
     try {
-      alerts.assignAll(await Get.find<QualityService>().alertsFor(p.value));
+      final list = await Get.find<QualityService>().alertsFor(p.value);
+      alerts.assignAll(list);
       alertsError.value = null;
+      await ReadCache.save(cacheKey, [
+        for (final a in list)
+          {
+            'title': a.title,
+            'detail': a.detail,
+            'status': a.status,
+            'severity': a.severity,
+          }
+      ]);
     } on ApiException catch (e) {
       debugPrint('[ERROR][ProducerDetail.loadAlerts] $e');
-      alertsError.value = e.userMessage;
+      final restored = await _restoreAlertsCache(cacheKey);
+      if (!restored) {
+        alertsError.value =
+            e.isNetwork ? 'offline.neverLoaded'.tr : e.userMessage;
+      }
     } finally {
       loadingAlerts.value = false;
     }
+  }
+
+  Future<bool> _restoreAlertsCache(String cacheKey) async {
+    final raw = await ReadCache.load(cacheKey);
+    if (raw is! List) {
+      alerts.clear();
+      alertsError.value = 'offline.neverLoaded'.tr;
+      return false;
+    }
+    alerts.assignAll([
+      for (final j in raw)
+        if (j is Map)
+          QualityAlert(
+            title: '${j['title'] ?? 'Alerte qualité'}',
+            detail: j['detail']?.toString(),
+            status: j['status']?.toString(),
+            severity: j['severity']?.toString(),
+          )
+    ]);
+    alertsError.value = 'offline.cacheHint'.tr;
+    return true;
   }
 
   /// Parcelles et cultures lues sur le serveur ; en cas d'erreur : la raison et « Réessayer ».
@@ -328,14 +371,16 @@ class ProducerDetailController extends GetxController {
       icon: Symbols.inventory_2_rounded,
     );
     if (!ok) return;
-    session.archiveProducer(p.value);
+    await session.archiveProducer(p.value);
     Get.back();
     showToast('Fiche archivée', icon: Symbols.inventory_2_rounded);
   }
 
   void restore() {
-    p.value = session.restoreProducer(p.value);
-    showToast('Fiche restaurée', icon: Symbols.unarchive_rounded);
+    unawaited(() async {
+      p.value = await session.restoreProducer(p.value);
+      showToast('Fiche restaurée', icon: Symbols.unarchive_rounded);
+    }());
   }
 
   // ───────── Photos de la fiche : portrait et pièces
@@ -379,6 +424,17 @@ class ProducerDetailController extends GetxController {
       ? p.value.photoUrl
       : record.value!['photoUrl'] as String?;
 
+  /// `true` seulement si l'appel serveur a vraiment réussi (pas un NETWORK avalé).
+  Future<bool> _serverOk(Future<void> Function() action,
+      {required String title}) async {
+    var sent = false;
+    final ok = await runWithRetry(() async {
+      await action();
+      sent = true;
+    }, title: title, acceptNetworkAsSuccess: true);
+    return ok && sent;
+  }
+
   /// Photo du producteur : prendre, choisir ou retirer.
   Future<void> editPortrait() async {
     final remoteId = _editableId();
@@ -403,12 +459,35 @@ class ProducerDetailController extends GetxController {
         return;
       }
       savingPhoto.value = true;
-      final ok = await runWithRetry(() => api.deletePhoto(remoteId),
+      final mutationId = 'producer-photo-del:${p.value.code}';
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().enqueueOrReplace(
+          clientMutationId: mutationId,
+          entity: 'producer_piece',
+          operation: 'delete_photo',
+          payload: {
+            'remoteId': remoteId,
+            'clientCode': p.value.code,
+          },
+        );
+      }
+      record.value = {...?record.value, 'photoUrl': null};
+      if (appOffline) {
+        savingPhoto.value = false;
+        showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+        return;
+      }
+      final ok = await _serverOk(() => api.deletePhoto(remoteId),
           title: 'Photo non retirée');
       savingPhoto.value = false;
       if (ok) {
+        if (Get.isRegistered<OutboxService>()) {
+          await Get.find<OutboxService>().markSent(mutationId);
+        }
         await loadRecord();
         showSuccess('Photo retirée', p.value.name);
+      } else {
+        showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
       }
       return;
     }
@@ -421,8 +500,10 @@ class ProducerDetailController extends GetxController {
       stored = await Get.find<OutboxService>()
           .persistCniPhoto(path, side: 'portrait');
     }
+    final mutationId = 'producer-piece:${p.value.code}:photo';
     if (Get.isRegistered<OutboxService>()) {
-      await Get.find<OutboxService>().enqueueGeneric(
+      await Get.find<OutboxService>().enqueueOrReplace(
+        clientMutationId: mutationId,
         entity: 'producer_piece',
         operation: 'upload',
         payload: {
@@ -433,15 +514,19 @@ class ProducerDetailController extends GetxController {
         },
       );
     }
+    record.value = {...?record.value, 'photoUrl': stored};
     if (appOffline) {
       savingPhoto.value = false;
       showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
       return;
     }
-    final ok = await runWithRetry(() => api.uploadPhoto(remoteId, stored),
-        title: 'Photo non envoyée', acceptNetworkAsSuccess: true);
+    final ok = await _serverOk(() => api.uploadPhoto(remoteId, stored),
+        title: 'Photo non envoyée');
     savingPhoto.value = false;
     if (ok) {
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().markSent(mutationId);
+      }
       await loadRecord();
       showSuccess('Photo enregistrée', p.value.name);
     }
@@ -466,7 +551,9 @@ class ProducerDetailController extends GetxController {
       if (Get.isRegistered<OutboxService>()) {
         stored = await Get.find<OutboxService>()
             .persistCniPhoto(path, side: front ? 'front' : 'back');
-        await Get.find<OutboxService>().enqueueGeneric(
+        await Get.find<OutboxService>().enqueueOrReplace(
+          clientMutationId:
+              'producer-piece:${p.value.code}:${front ? 'front' : 'back'}',
           entity: 'producer_piece',
           operation: 'upload',
           payload: {
@@ -481,12 +568,15 @@ class ProducerDetailController extends GetxController {
         showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
         return;
       }
-      final ok = await runWithRetry(
+      final ok = await _serverOk(
         () => Get.find<ProducersService>().uploadCniPhoto(remoteId, stored),
         title: 'Photo non envoyée',
-        acceptNetworkAsSuccess: true,
       );
       if (ok) {
+        if (Get.isRegistered<OutboxService>()) {
+          await Get.find<OutboxService>().markSent(
+              'producer-piece:${p.value.code}:${front ? 'front' : 'back'}');
+        }
         await loadRecord();
         showSuccess('Photo de la CNI ajoutée', p.value.name);
       }
@@ -507,17 +597,58 @@ class ProducerDetailController extends GetxController {
     final path = await _pick(
         action == 'camera' ? ImageSource.camera : ImageSource.gallery);
     if (path == null) return;
-    final api = Get.find<ProducersService>();
     uploadingCni.value = true;
     try {
-      final ok = await runWithRetry(() async {
-        await api.uploadCniPhoto(remoteId, path,
-            kind: piece['kind']?.isNotEmpty == true ? piece['kind']! : 'cni');
+      var stored = path;
+      final kind = piece['kind']?.isNotEmpty == true ? piece['kind']! : 'cni';
+      if (Get.isRegistered<OutboxService>()) {
+        stored = await Get.find<OutboxService>()
+            .persistCniPhoto(path, side: 'replace');
+        await Get.find<OutboxService>().enqueueOrReplace(
+          clientMutationId:
+              'producer-piece:${p.value.code}:replace:${piece['id']}',
+          entity: 'producer_piece',
+          operation: 'upload',
+          payload: {
+            'remoteId': remoteId,
+            'clientCode': p.value.code,
+            'filePath': stored,
+            'kind': kind,
+          },
+        );
+        await Get.find<OutboxService>().enqueueOrReplace(
+          clientMutationId: 'producer-piece-del:${piece['id']}',
+          entity: 'producer_piece',
+          operation: 'delete',
+          payload: {
+            'remoteId': remoteId,
+            'clientCode': p.value.code,
+            'pieceId': piece['id'],
+          },
+        );
+      }
+      pieces.removeWhere((x) => x['id'] == piece['id']);
+      pieces.add({...piece, 'url': stored});
+      if (appOffline) {
+        showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+        return;
+      }
+      final api = Get.find<ProducersService>();
+      final ok = await _serverOk(() async {
+        await api.uploadCniPhoto(remoteId, stored, kind: kind);
         await api.deletePiece(remoteId, piece['id']!);
       }, title: 'Pièce non remplacée');
       if (ok) {
+        if (Get.isRegistered<OutboxService>()) {
+          await Get.find<OutboxService>().markSent(
+              'producer-piece:${p.value.code}:replace:${piece['id']}');
+          await Get.find<OutboxService>()
+              .markSent('producer-piece-del:${piece['id']}');
+        }
         await loadRecord();
         showSuccess('Pièce remplacée', p.value.name);
+      } else {
+        showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
       }
     } finally {
       uploadingCni.value = false;
@@ -539,13 +670,36 @@ class ProducerDetailController extends GetxController {
     }
     uploadingCni.value = true;
     try {
-      final ok = await runWithRetry(
+      final mutationId = 'producer-piece-del:${piece['id']}';
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().enqueueOrReplace(
+          clientMutationId: mutationId,
+          entity: 'producer_piece',
+          operation: 'delete',
+          payload: {
+            'remoteId': remoteId,
+            'clientCode': p.value.code,
+            'pieceId': piece['id'],
+          },
+        );
+      }
+      pieces.removeWhere((x) => x['id'] == piece['id']);
+      if (appOffline) {
+        showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+        return;
+      }
+      final ok = await _serverOk(
           () =>
               Get.find<ProducersService>().deletePiece(remoteId, piece['id']!),
           title: 'Pièce non retirée');
       if (ok) {
+        if (Get.isRegistered<OutboxService>()) {
+          await Get.find<OutboxService>().markSent(mutationId);
+        }
         await loadRecord();
         showSuccess('Pièce retirée', p.value.name);
+      } else {
+        showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
       }
     } finally {
       uploadingCni.value = false;

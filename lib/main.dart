@@ -82,7 +82,10 @@ Future<void> main() async {
 
     final r = session.appRole.value;
     if (r == AppRole.producer) {
-      unawaited(session.clearProducerUser());
+      unawaited(() async {
+        await session.rememberProducerAccount();
+        await session.clearProducerUser();
+      }());
       if (Get.currentRoute == Routes.producerLogin ||
           Get.currentRoute == Routes.producerWelcome ||
           Get.currentRoute == Routes.authIntent) {

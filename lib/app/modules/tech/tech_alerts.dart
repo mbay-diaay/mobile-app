@@ -14,6 +14,7 @@ class _TechAlertsPageState extends State<TechAlertsPage> {
   Map<String, dynamic> _page = {};
   String? _error;
   bool _loading = true;
+  bool _fromCache = false;
 
   @override
   void initState() {
@@ -24,9 +25,29 @@ class _TechAlertsPageState extends State<TechAlertsPage> {
   Future<void> _load() async {
     setState(() => _error = null);
     try {
+      if (appOffline) {
+        final cached = await ReadCache.load('tech_alerts');
+        if (cached is Map) {
+          _page = Map<String, dynamic>.from(cached);
+          _fromCache = true;
+        } else {
+          _page = {};
+          _fromCache = false;
+        }
+        return;
+      }
       _page = await _tech.alertsPage();
+      _fromCache = false;
+      await ReadCache.save('tech_alerts', _page);
     } on ApiException catch (e) {
-      _error = e.userMessage;
+      final cached = await ReadCache.load('tech_alerts');
+      if (cached is Map) {
+        _page = Map<String, dynamic>.from(cached);
+        _fromCache = true;
+        _error = null;
+      } else {
+        _error = e.isNetwork ? null : e.userMessage;
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -50,6 +71,12 @@ class _TechAlertsPageState extends State<TechAlertsPage> {
         _HeadStat(_loading ? null : _n(_page['total']), 'au total'),
       ],
       children: [
+        if (_fromCache)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text('offline.cacheHint'.tr,
+                style: jakarta(13, color: AppColors.muted)),
+          ),
         if (_loading)
           const _Loading()
         else if (_error != null)
@@ -62,10 +89,12 @@ class _TechAlertsPageState extends State<TechAlertsPage> {
             onAction: _load,
           )
         else if (items.isEmpty)
-          const _Message(
+          _Message(
             icon: Symbols.notifications_off_rounded,
             title: 'Aucune alerte',
-            sub: 'Tout est à jour dans votre périmètre.',
+            sub: (appOffline || _fromCache) && _page.isEmpty
+                ? 'offline.neverLoaded'.tr
+                : 'Tout est à jour dans votre périmètre.',
           )
         else
           for (final (i, a) in items.indexed)

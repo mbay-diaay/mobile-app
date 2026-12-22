@@ -7,6 +7,7 @@ import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
+import '../../services/offline.dart';
 import '../../services/producer_me_service.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
@@ -42,6 +43,7 @@ class _PlotsData extends GetxController {
   final d = Get.find<ProducerSpace>();
   final fromApi = Rxn<List<_Registered>>();
   final loading = true.obs;
+  final fromCache = false.obs;
 
   @override
   void onInit() {
@@ -67,6 +69,21 @@ class _PlotsData extends GetxController {
 
   Future<void> load() async {
     try {
+      if (appOffline) {
+        fromApi.value = [
+          for (final p in MyPlots.list())
+            _Registered(
+              id: p.remoteId ?? '',
+              code: p.code,
+              title: p.title,
+              place: '',
+              ha: p.areaHa,
+              crops: p.crops.isEmpty ? const [] : p.crops.split(', '),
+            ),
+        ];
+        fromCache.value = true;
+        return;
+      }
       final me = Get.isRegistered<ProducerMeService>()
           ? Get.find<ProducerMeService>()
           : Get.put(ProducerMeService(), permanent: true);
@@ -91,10 +108,21 @@ class _PlotsData extends GetxController {
             ],
           ),
       ];
+      fromCache.value = false;
     } on ApiException catch (e) {
-      // Hors ligne ou compte non lié : on se rabat sur les parcelles des plans.
       debugPrint('[PlotsTab] /me/plots indisponible : ${e.code}');
-      fromApi.value = null;
+      fromApi.value = [
+        for (final p in MyPlots.list())
+          _Registered(
+            id: p.remoteId ?? '',
+            code: p.code,
+            title: p.title,
+            place: '',
+            ha: p.areaHa,
+            crops: p.crops.isEmpty ? const [] : p.crops.split(', '),
+          ),
+      ];
+      fromCache.value = true;
     } finally {
       loading.value = false;
     }
@@ -151,21 +179,31 @@ class PlotsTab extends StatelessWidget {
             physics: const AlwaysScrollableScrollPhysics(
                 parent: BouncingScrollPhysics()),
             padding: EdgeInsets.fromLTRB(16, 14, 16, spaceBottomInset(context)),
-            children: const [
-              FadeSlideIn(
+            children: [
+              const FadeSlideIn(
                 delay: Duration(milliseconds: 200),
                 scale: .92,
                 child: _SurveyCta(),
               ),
-              SizedBox(height: 10),
-              _SecondaryActions(),
-              SizedBox(height: 18),
-              FadeSlideIn(
+              const SizedBox(height: 10),
+              const _SecondaryActions(),
+              const SizedBox(height: 18),
+              Obx(() {
+                if (!data.fromCache.value) return const SizedBox.shrink();
+                final empty = data.registered.isEmpty;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Text(
+                      empty ? 'offline.neverLoaded'.tr : 'offline.cacheHint'.tr,
+                      style: jakarta(13, color: AppColors.muted)),
+                );
+              }),
+              const FadeSlideIn(
                 delay: Duration(milliseconds: 420),
                 child: _RegisteredPlots(),
               ),
-              SizedBox(height: 14),
-              FadeSlideIn(
+              const SizedBox(height: 14),
+              const FadeSlideIn(
                 delay: Duration(milliseconds: 500),
                 child: MyPlotsPanel(),
               ),
@@ -458,8 +496,7 @@ class _RegisteredRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final sub = [
       if (p.place.isNotEmpty) p.place,
-      if (p.crops.isNotEmpty)
-        p.crops.map(cropLabel).join(', '),
+      if (p.crops.isNotEmpty) p.crops.map(cropLabel).join(', '),
     ].join(uiSep);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),

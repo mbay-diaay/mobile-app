@@ -251,6 +251,10 @@ const Map<String, String> brouillonsWo = {
       'Cultures des nañu ci telefon. Yónnee bu beykat xaar na yoon API.',
   'offline.commerceWait':
       'Jaay walla njëg des na. Yónnee commerce xaar na yoon API.',
+  'offline.cacheHint':
+      'Njàng mu njëkk mi ci telefon. Dinañu leen yeesal bu reseau dellu.',
+  'offline.neverLoaded':
+      'Amagul njàng. Dellul benn yoon ngir yebbil njoxe yii.',
   'crops.save': 'Buubal ngir aar',
   'auth.prod.phoneOnly': 'Dugg ak numéro telefon, amul e-mail.',
   'auth.tech.byEmail': 'Kont e-mail (test)',

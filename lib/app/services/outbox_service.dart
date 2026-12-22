@@ -109,6 +109,32 @@ class OutboxService extends GetxService {
     return clientMutationId;
   }
 
+  /// Marque `sent` dès qu'un appel direct a réussi (évite le rejeu au flush).
+  Future<void> markSent(String clientMutationId) async {
+    try {
+      final rows = await _db.unfinishedOutbox();
+      for (final e in rows) {
+        if (e.clientMutationId == clientMutationId ||
+            e.clientMutationId.startsWith('$clientMutationId-')) {
+          await _db.markOutbox(e.id, status: 'sent', clearNextAttempt: true);
+        }
+      }
+      await refreshCounts();
+    } catch (e) {
+      debugPrint('[ERROR][OutboxService.markSent] $e');
+    }
+  }
+
+  /// Réécrit le payload d'une entrée encore ouverte (ex. dossierId après POST).
+  Future<void> updatePayload(
+      String clientMutationId, Map<String, dynamic> payload) async {
+    final existing = await _db.outboxByMutationId(clientMutationId);
+    if (existing == null) return;
+    if (existing.status == 'sent' || existing.status == 'skipped') return;
+    await _db.updateOutboxPayload(existing.id, jsonEncode(_tagged(payload)));
+    await refreshCounts();
+  }
+
   Future<void> refreshCounts() async {
     try {
       final rows = await _db.unfinishedOutbox();
@@ -266,61 +292,7 @@ class OutboxService extends GetxService {
 
   Future<void> _send(OutboxEntry entry, Map<String, dynamic> payload) async {
     if (entry.entity == 'producer' && entry.operation == 'create') {
-      // Choix A : POST /dossiers (+ submit), jamais POST /producers.
-      final svc = Get.find<ProducersService>();
-      final created = await svc.create(
-        firstName: payload['firstName'] as String? ??
-            payload['first'] as String? ??
-            '',
-        lastName:
-            payload['lastName'] as String? ?? payload['last'] as String? ?? '',
-        village: payload['village'] as String?,
-        phone: payload['phone'] as String?,
-        cni: payload['cni'] as String?,
-        org: payload['org'] as String?,
-        sex: payload['sex'] as String?,
-        age: payload['age'] as int?,
-        birthDate: payload['birthDate'] as String?,
-      );
-      final dossierId =
-          created?['dossierId']?.toString() ?? created?['id']?.toString();
-      if (dossierId == null) {
-        throw StateError('Création dossier sans id serveur');
-      }
-      if (Get.isRegistered<SessionService>()) {
-        Get.find<SessionService>().reconcileProducerCreate(
-          payload: payload,
-          remoteId: dossierId,
-          code:
-              created?['code']?.toString() ?? payload['clientCode']?.toString(),
-        );
-      }
-      for (final (side, kind) in [
-        ('cniFrontPath', 'cni'),
-        ('cniBackPath', 'cni'),
-        ('portraitPath', 'photo'),
-        ('terrainPath', 'terrain'),
-      ]) {
-        final path = payload[side] as String?;
-        if (path == null || path.isEmpty) continue;
-        if (!File(path).existsSync()) continue;
-        try {
-          await svc.uploadDossierDocument(dossierId, path, kind: kind);
-        } catch (e) {
-          // Le dossier existe déjà : seule la pièce est rejouée, pas de doublon.
-          await enqueueGeneric(
-            entity: 'dossier_document',
-            operation: 'upload',
-            payload: {'dossierId': dossierId, 'path': path, 'kind': kind},
-          );
-        }
-      }
-      try {
-        await svc.submit(dossierId);
-      } catch (e) {
-        // Reste en brouillon : à terminer depuis « Dossiers ».
-        debugPrint('[ERROR][OutboxService.submit] $e');
-      }
+      await _sendProducerCreate(entry, payload);
       return;
     }
     if (entry.entity == 'producer_photo' && entry.operation == 'upload') {
@@ -348,10 +320,7 @@ class OutboxService extends GetxService {
       return;
     }
     if (entry.entity == 'plot' && entry.operation == 'validate') {
-      final path = payload['path'] as String?;
-      if (path == null) throw StateError('Validate plot sans path');
-      await _client.post(path,
-          body: payload['body'] as Map<String, dynamic>? ?? const {});
+      await _sendPlotValidate(payload);
       return;
     }
     if (entry.entity == 'plot' && entry.operation == 'update') {
@@ -374,12 +343,25 @@ class OutboxService extends GetxService {
       await _sendProducerPiece(payload);
       return;
     }
+    if (entry.entity == 'producer_piece' &&
+        (entry.operation == 'delete' || entry.operation == 'delete_photo')) {
+      await _sendProducerPieceDelete(entry.operation, payload);
+      return;
+    }
     if (entry.entity == 'me_expense' && entry.operation == 'create') {
       await _sendMeCreate('/me/expenses', payload);
       return;
     }
+    if (entry.entity == 'me_expense' && entry.operation == 'cancel') {
+      await _sendMeCancel('/me/expenses', payload);
+      return;
+    }
     if (entry.entity == 'me_sale' && entry.operation == 'create') {
       await _sendMeCreate('/me/sales', payload);
+      return;
+    }
+    if (entry.entity == 'me_sale' && entry.operation == 'cancel') {
+      await _sendMeCancel('/me/sales', payload);
       return;
     }
     if (entry.entity == 'me_campaign') {
@@ -404,11 +386,16 @@ class OutboxService extends GetxService {
     }
     if (entry.entity == 'dossier' &&
         (entry.operation == 'create' || entry.operation == 'update')) {
-      await _sendDossier(entry.operation, payload);
+      await _sendDossier(entry, payload);
       return;
     }
     if (entry.entity == 'dossier' && entry.operation == 'submit') {
-      final id = payload['dossierId'] as String?;
+      var id = payload['dossierId'] as String?;
+      if (id != null &&
+          id.startsWith('local:') &&
+          Get.isRegistered<SessionService>()) {
+        id = Get.find<SessionService>().remoteIdOf(id) ?? id;
+      }
       if (id == null || id.startsWith('local:')) {
         throw StateError('WAIT: Dossier pas encore créé sur le serveur');
       }
@@ -620,15 +607,37 @@ class OutboxService extends GetxService {
   }
 
   Future<void> _sendDossier(
-      String operation, Map<String, dynamic> payload) async {
+      OutboxEntry entry, Map<String, dynamic> payload) async {
     final draft = Map<String, dynamic>.from(payload['draft'] as Map? ?? {});
-    if (operation == 'create') {
+    if (entry.operation == 'create') {
+      final existing = payload['dossierId']?.toString();
+      if (existing != null &&
+          existing.isNotEmpty &&
+          !existing.startsWith('local:')) {
+        await _client
+            .request('PUT', '/dossiers/$existing', body: {'draft': draft});
+        return;
+      }
       final scoopId = payload['scoopId'] as String? ?? '';
-      await _client
+      final created = await _client
           .post('/dossiers', body: {'scoopId': scoopId, 'draft': draft});
+      final id = created is Map ? created['id']?.toString() : null;
+      final localId = payload['localId'] as String?;
+      if (id != null) {
+        payload['dossierId'] = id;
+        await updatePayload(entry.clientMutationId, payload);
+        if (localId != null && Get.isRegistered<SessionService>()) {
+          Get.find<SessionService>().reconcileLocalId(localId, id);
+        }
+      }
       return;
     }
     var id = payload['dossierId'] as String?;
+    if (id != null &&
+        id.startsWith('local:') &&
+        Get.isRegistered<SessionService>()) {
+      id = Get.find<SessionService>().remoteIdOf(id) ?? id;
+    }
     if (id == null || id.startsWith('local:')) {
       throw StateError('WAIT: Dossier pas encore créé sur le serveur');
     }
@@ -769,5 +778,139 @@ class OutboxService extends GetxService {
     if (plotCode != null && Get.isRegistered<SessionService>()) {
       await Get.find<SessionService>().markCropsSynced(plotCode);
     }
+  }
+
+  /// Création fiche : reprend au dossier déjà créé (upload / submit), sans
+  /// second `POST /dossiers`.
+  Future<void> _sendProducerCreate(
+      OutboxEntry entry, Map<String, dynamic> payload) async {
+    final svc = Get.find<ProducersService>();
+    var dossierId = payload['dossierId']?.toString();
+    if (dossierId == null || dossierId.isEmpty) {
+      final created = await svc.create(
+        firstName: payload['firstName'] as String? ??
+            payload['first'] as String? ??
+            '',
+        lastName:
+            payload['lastName'] as String? ?? payload['last'] as String? ?? '',
+        village: payload['village'] as String?,
+        phone: payload['phone'] as String?,
+        cni: payload['cni'] as String?,
+        org: payload['org'] as String?,
+        sex: payload['sex'] as String?,
+        age: payload['age'] as int?,
+        birthDate: payload['birthDate'] as String?,
+      );
+      dossierId =
+          created?['dossierId']?.toString() ?? created?['id']?.toString();
+      if (dossierId == null || dossierId.isEmpty) {
+        throw StateError('Création dossier sans id serveur');
+      }
+      payload['dossierId'] = dossierId;
+      await updatePayload(entry.clientMutationId, payload);
+      if (Get.isRegistered<SessionService>()) {
+        Get.find<SessionService>().reconcileProducerCreate(
+          payload: payload,
+          remoteId: dossierId,
+          code:
+              created?['code']?.toString() ?? payload['clientCode']?.toString(),
+        );
+      }
+    }
+    for (final (side, kind) in [
+      ('cniFrontPath', 'cni'),
+      ('cniBackPath', 'cni'),
+      ('portraitPath', 'photo'),
+      ('terrainPath', 'terrain'),
+    ]) {
+      final path = payload[side] as String?;
+      if (path == null || path.isEmpty) continue;
+      if (!File(path).existsSync()) continue;
+      try {
+        await svc.uploadDossierDocument(dossierId, path, kind: kind);
+      } catch (e) {
+        await enqueueGeneric(
+          entity: 'dossier_document',
+          operation: 'upload',
+          payload: {'dossierId': dossierId, 'path': path, 'kind': kind},
+        );
+      }
+    }
+    // Submit obligatoire : un échec laisse l'entrée pending pour reprendre ici.
+    await svc.submit(dossierId);
+  }
+
+  Future<void> _sendPlotValidate(Map<String, dynamic> payload) async {
+    var path = payload['path'] as String?;
+    var ownerRemoteId = payload['ownerRemoteId'] as String?;
+    var plotRemoteId = payload['plotRemoteId'] as String?;
+    final ownerClientId = payload['ownerClientId'] as String?;
+    final plotClientId =
+        payload['plotClientId'] as String? ?? payload['clientId'] as String?;
+    if (Get.isRegistered<SessionService>()) {
+      final session = Get.find<SessionService>();
+      ownerRemoteId ??= session.producers
+          .firstWhereOrNull((p) => p.code == ownerClientId)
+          ?.remoteId;
+      if (plotRemoteId == null &&
+          ownerClientId != null &&
+          plotClientId != null) {
+        plotRemoteId = session.plots[ownerClientId]
+            ?.firstWhereOrNull(
+                (p) => p.localId == plotClientId || p.code == plotClientId)
+            ?.remoteId;
+      }
+    }
+    if (plotRemoteId == null && plotClientId != null) {
+      plotRemoteId = (await _db.plotByClientId(plotClientId))?.remoteId;
+    }
+    if (path == null && ownerRemoteId != null && plotRemoteId != null) {
+      path = '/producers/$ownerRemoteId/plots/$plotRemoteId/validate';
+    }
+    if (path == null) {
+      throw StateError('WAIT: Validation en attente d’ids serveur');
+    }
+    await _client.post(path,
+        body: payload['body'] as Map<String, dynamic>? ?? const {});
+  }
+
+  Future<void> _sendMeCancel(String base, Map<String, dynamic> payload) async {
+    var id = payload['id'] as String? ?? payload['localId'] as String?;
+    if (id != null &&
+        id.startsWith('local:') &&
+        Get.isRegistered<SessionService>()) {
+      id = Get.find<SessionService>().remoteIdOf(id) ?? id;
+    }
+    if (id == null || id.startsWith('local:')) {
+      throw StateError('WAIT: Annulation en attente d’id serveur');
+    }
+    await _client
+        .post('$base/$id/cancel', body: {'reason': payload['reason'] ?? ''});
+  }
+
+  Future<void> _sendProducerPieceDelete(
+      String operation, Map<String, dynamic> payload) async {
+    var id = payload['remoteId'] as String?;
+    final clientCode = payload['clientCode'] as String?;
+    if ((id == null || id.isEmpty) &&
+        clientCode != null &&
+        Get.isRegistered<SessionService>()) {
+      id = Get.find<SessionService>()
+          .producers
+          .firstWhereOrNull((p) => p.code == clientCode)
+          ?.remoteId;
+    }
+    if (id == null || id.isEmpty) {
+      throw StateError('WAIT: Retrait photo en attente de fiche ($clientCode)');
+    }
+    if (operation == 'delete_photo') {
+      await Get.find<ProducersService>().deletePhoto(id);
+      return;
+    }
+    final pieceId = payload['pieceId'] as String?;
+    if (pieceId == null || pieceId.isEmpty) {
+      throw StateError('Pièce à retirer incomplète');
+    }
+    await Get.find<ProducersService>().deletePiece(id, pieceId);
   }
 }

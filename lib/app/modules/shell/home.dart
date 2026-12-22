@@ -363,6 +363,14 @@ class _HomeOnline extends StatelessWidget {
             ),
           ]),
           const SizedBox(height: 14),
+          Obx(() => !s.offlineExpired.value
+              ? const SizedBox.shrink()
+              : Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text('offline.expired'.tr,
+                      style: jakarta(12.5,
+                          color: AppColors.white(.85), height: 1.35)),
+                )),
           // Hauteur commune : un libellé sur deux lignes ne décale pas les compteurs voisins.
           Obx(() => IntrinsicHeight(
                 child: Row(

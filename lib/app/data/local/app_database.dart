@@ -141,6 +141,16 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
+  /// Met à jour le JSON d'une entrée encore ouverte (reprise de dossier, etc.).
+  Future<void> updateOutboxPayload(int id, String payloadJson) {
+    return (update(outboxEntries)..where((t) => t.id.equals(id))).write(
+      OutboxEntriesCompanion(
+        payloadJson: Value(payloadJson),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+  }
+
   Future<void> upsertProducer(LocalProducersCompanion row) =>
       into(localProducers).insertOnConflictUpdate(row);
 
@@ -231,6 +241,15 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> deletePlot(String clientId) =>
       (delete(localPlots)..where((t) => t.clientId.equals(clientId))).go();
+
+  /// Parcelles et cultures d'un propriétaire (ex. `MOI` au changement de compte).
+  Future<void> deletePlotsForOwner(String ownerClientId) async {
+    final rows = await plotsForOwner(ownerClientId);
+    for (final r in rows) {
+      await deleteCropPlans(r.code);
+      await deletePlot(r.clientId);
+    }
+  }
 
   Future<void> deleteProducerRow(String code) =>
       (delete(localProducers)..where((t) => t.code.equals(code))).go();

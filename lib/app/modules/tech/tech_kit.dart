@@ -59,6 +59,51 @@ void _toastError(ApiException e) =>
 
 void _toastOk(String m) => showToast(m, icon: Symbols.check_circle_rounded);
 
+/// Écriture hub : file d'abord, puis tentative réseau.
+Future<bool> _queueHttp({
+  required String mutationId,
+  required String method,
+  required String path,
+  Map<String, dynamic>? body,
+}) async {
+  if (Get.isRegistered<OutboxService>()) {
+    await Get.find<OutboxService>().enqueueOrReplace(
+      clientMutationId: mutationId,
+      entity: 'http',
+      operation: method.toLowerCase(),
+      payload: {
+        'method': method,
+        'path': path,
+        if (body != null) 'body': body,
+      },
+    );
+  }
+  if (appOffline) {
+    showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+    return true;
+  }
+  try {
+    await Get.find<ApiClient>().request(method, path, body: body);
+    if (Get.isRegistered<OutboxService>()) {
+      await Get.find<OutboxService>().markSent(mutationId);
+    }
+    return true;
+  } on ApiException catch (e) {
+    if (e.isNetwork) {
+      showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+      return true;
+    }
+    _toastError(e);
+    return false;
+  }
+}
+
+List<Map<String, dynamic>> _mapsOf(dynamic raw) => [
+      if (raw is List)
+        for (final e in raw)
+          if (e is Map) Map<String, dynamic>.from(e)
+    ];
+
 /// Libère des contrôleurs après la fermeture animée d'une feuille.
 void _disposeLater(List<TextEditingController> cs) {
   Future.delayed(const Duration(milliseconds: 600), () {

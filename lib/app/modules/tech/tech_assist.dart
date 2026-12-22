@@ -42,6 +42,7 @@ class _TechAssistPlanPageState extends State<TechAssistPlanPage> {
   List<Map<String, dynamic>> _scoops = [];
   String? _error;
   bool _loading = true;
+  bool _fromCache = false;
 
   Producer? _producer;
   Map<String, dynamic>? _campaign;
@@ -64,11 +65,37 @@ class _TechAssistPlanPageState extends State<TechAssistPlanPage> {
   Future<void> _load() async {
     setState(() => _error = null);
     try {
+      if (appOffline) {
+        final cached = await ReadCache.load('tech_assist');
+        if (cached is Map) {
+          _campaigns = _mapsOf(cached['campaigns'])
+              .where((c) => _s(c['status']) != 'clôturée')
+              .toList();
+          _scoops = _mapsOf(cached['scoops']);
+          _fromCache = true;
+        }
+        return;
+      }
       final r = await Future.wait([_tech.agroCampaigns(), _tech.scoops()]);
       _campaigns = r[0].where((c) => _s(c['status']) != 'clôturée').toList();
       _scoops = r[1];
+      _fromCache = false;
+      await ReadCache.save('tech_assist', {
+        'campaigns': r[0],
+        'scoops': _scoops,
+      });
     } on ApiException catch (e) {
-      _error = e.userMessage;
+      final cached = await ReadCache.load('tech_assist');
+      if (cached is Map) {
+        _campaigns = _mapsOf(cached['campaigns'])
+            .where((c) => _s(c['status']) != 'clôturée')
+            .toList();
+        _scoops = _mapsOf(cached['scoops']);
+        _fromCache = true;
+        _error = null;
+      } else {
+        _error = e.isNetwork ? null : e.userMessage;
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -177,6 +204,26 @@ class _TechAssistPlanPageState extends State<TechAssistPlanPage> {
           onConfirm: name.text.trim().length < 2
               ? null
               : () async {
+                  final body = {
+                    'producerId': _producer!.remoteId!,
+                    'name': name.text.trim(),
+                    'startDate': start,
+                    'endDate': end,
+                  };
+                  if (appOffline) {
+                    await _queueHttp(
+                      mutationId: 'assist-camp:${const Uuid().v4()}',
+                      method: 'POST',
+                      path: '/agronomy/campaigns',
+                      body: body,
+                    );
+                    Get.back(result: {
+                      ...body,
+                      'id': 'local:${const Uuid().v4()}',
+                      'status': 'planifiée',
+                    });
+                    return;
+                  }
                   try {
                     final c = await _tech.createAssistedCampaign(
                       producerId: _producer!.remoteId!,
@@ -299,17 +346,25 @@ class _TechAssistPlanPageState extends State<TechAssistPlanPage> {
       return;
     }
     try {
-      await _tech.createAssistedPlan({
+      final body = {
         'scoopId': _scoopId,
         'producerId': _producer!.remoteId,
         'producerName': _producer!.name,
         'campaign': _s(_campaign!['name']),
         'lines': _lines,
         if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
-      });
+      };
+      final ok = await _queueHttp(
+        mutationId: 'assist-plan:${const Uuid().v4()}',
+        method: 'POST',
+        path: '/agronomy/plans',
+        body: body,
+      );
+      if (!ok) return;
       HapticFeedback.mediumImpact();
       Get.back();
-      _toastOk('Plan créé pour ${_producer!.name}');
+      _toastOk(
+          appOffline ? 'offline.kept'.tr : 'Plan créé pour ${_producer!.name}');
     } on ApiException catch (e) {
       _toastError(e);
     }
@@ -328,6 +383,18 @@ class _TechAssistPlanPageState extends State<TechAssistPlanPage> {
         _HeadStat(area.round(), 'hectares'),
       ],
       children: [
+        if (_fromCache)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text('offline.cacheHint'.tr,
+                style: jakarta(13, color: AppColors.muted)),
+          )
+        else if (appOffline && _campaigns.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text('offline.neverLoaded'.tr,
+                style: jakarta(13, color: AppColors.muted)),
+          ),
         if (_loading)
           const _Loading(count: 3)
         else if (_error != null)

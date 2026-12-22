@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../data/local/app_database.dart';
 import '../../i18n/domain_labels.dart';
 import '../../services/api_client.dart';
 import '../../services/network_service.dart';
@@ -283,6 +284,33 @@ class ProducerSpace extends GetxController {
   /// True si les données affichées viennent du cache local (hors ligne).
   final fromCache = false.obs;
 
+  /// Vide l'affichage avant d'ouvrir un autre compte producteur.
+  void resetAccountView() {
+    producerName.value = '';
+    producerId.value = '';
+    fiche.clear();
+    ficheMissing.clear();
+    expenses.clear();
+    sales.clear();
+    credits.clear();
+    plans.clear();
+    campaigns.clear();
+    expensesTotal.value = 0;
+    salesTotal.value = 0;
+    salesPaid.value = 0;
+    salesPending.value = 0;
+    salesRefused.value = 0;
+    creditsBalance.value = 0;
+    plotsCount.value = 0;
+    plotsAreaHa.value = 0;
+    dossierStatus.value = null;
+    notLinked.value = false;
+    error.value = null;
+    fromCache.value = false;
+    lastLoad.value = null;
+    loadedOnce.value = false;
+  }
+
   static const _kSnap = 'producer_space_snapshot_v1';
 
   @override
@@ -336,21 +364,25 @@ class ProducerSpace extends GetxController {
       return;
     }
     try {
+      if (expenses.isEmpty && sales.isEmpty && campaigns.isEmpty) {
+        await _restoreSnapshot();
+      }
+      final pendingLocal = await _pendingLocalIds();
       final keepExp = [
         for (final e in expenses)
-          if (e.id.startsWith('local:')) e
+          if (e.id.startsWith('local:') || pendingLocal.contains(e.id)) e
       ];
       final keepSales = [
         for (final s in sales)
-          if (s.id.startsWith('local:')) s
+          if (s.id.startsWith('local:') || pendingLocal.contains(s.id)) s
       ];
       final keepPlans = [
         for (final p in plans)
-          if (p.id.startsWith('local:')) p
+          if (p.id.startsWith('local:') || pendingLocal.contains(p.id)) p
       ];
       final keepCamps = [
         for (final c in campaigns)
-          if (c.id.startsWith('local:')) c
+          if (c.id.startsWith('local:') || pendingLocal.contains(c.id)) c
       ];
       final s = await _api.summary();
       notLinked.value = false;
@@ -365,6 +397,10 @@ class ProducerSpace extends GetxController {
       credits.assignAll(creditsRaw.map(Credit.fromJson));
       plans.assignAll(plansRaw.map(Plan.fromJson));
       campaigns.assignAll(campaignsRaw.map(Campaign.fromJson));
+      expenses.removeWhere((e) => keepExp.any((k) => k.id == e.id));
+      sales.removeWhere((s) => keepSales.any((k) => k.id == s.id));
+      plans.removeWhere((p) => keepPlans.any((k) => k.id == p.id));
+      campaigns.removeWhere((c) => keepCamps.any((k) => k.id == c.id));
       expenses.insertAll(0, keepExp);
       sales.insertAll(0, keepSales);
       plans.insertAll(0, keepPlans);
@@ -447,27 +483,55 @@ class ProducerSpace extends GetxController {
 
   /// Ma fiche et ce qui lui manque (alerte « fiche incomplète » de l'accueil).
   Future<void> loadFiche() async {
+    if (appOffline) {
+      await _restoreSnapshot();
+      return;
+    }
     try {
       final f = await _api.myProducer();
       fiche.assignAll(f);
       ficheMissing.assignAll(
           [for (final m in (f['missing'] as List? ?? const [])) '$m']);
+      await _persistSnapshotNow();
     } catch (e) {
       debugPrint('[ProducerSpace] fiche indisponible : $e');
+      await _restoreSnapshot();
     }
   }
 
   /// Sans fiche liée, l'accueil dit où en est le dossier d'adhésion.
   Future<void> _loadDossierStatus() async {
+    if (appOffline) {
+      final ok = await _restoreSnapshot();
+      if (!ok) dossierStatus.value = null;
+      return;
+    }
     try {
       final list = await _api.dossiers();
       list.sort((a, b) =>
           '${b['updatedAt'] ?? ''}'.compareTo('${a['updatedAt'] ?? ''}'));
       dossierStatus.value =
           list.isEmpty ? '' : '${list.first['status'] ?? 'brouillon'}';
+      await _persistSnapshotNow();
     } catch (e) {
-      dossierStatus.value = null;
       debugPrint('[ProducerSpace] dossiers indisponibles : $e');
+      final ok = await _restoreSnapshot();
+      if (!ok) dossierStatus.value = null;
+    }
+  }
+
+  Future<Set<String>> _pendingLocalIds() async {
+    if (!Get.isRegistered<AppDatabase>()) return {};
+    try {
+      final rows = await Get.find<AppDatabase>().unfinishedOutbox();
+      return {
+        for (final e in rows) e.clientMutationId,
+        for (final e in rows)
+          if (e.clientMutationId.startsWith('me-plan:'))
+            e.clientMutationId.substring('me-plan:'.length),
+      };
+    } catch (_) {
+      return {};
     }
   }
 
@@ -521,6 +585,9 @@ class ProducerSpace extends GetxController {
         Get.find<SessionService>()
             .reconcileLocalId(localId, '${created['id'] ?? ''}');
       }
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().markSent(localId);
+      }
       await _reloadSummary();
       await _persistSnapshotNow();
     } on ApiException catch (e) {
@@ -529,19 +596,34 @@ class ProducerSpace extends GetxController {
   }
 
   Future<void> cancelExpense(Expense e, String reason) async {
+    expenses.removeWhere((x) => x.id == e.id);
+    expensesTotal.value = (expensesTotal.value - e.amount).clamp(0, 1 << 30);
+    await _persistSnapshotNow();
     if (e.id.startsWith('local:')) {
-      expenses.removeWhere((x) => x.id == e.id);
-      expensesTotal.value = (expensesTotal.value - e.amount).clamp(0, 1 << 30);
-      await _persistSnapshotNow();
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().markSent(e.id);
+      }
       return;
     }
-    if (appOffline) {
-      throw const ApiException(
-          'NETWORK', 'Pas de réseau : l’annulation partira au retour.');
+    final mutationId = 'me-expense-cancel:${e.id}';
+    if (Get.isRegistered<OutboxService>()) {
+      await Get.find<OutboxService>().enqueueOrReplace(
+        clientMutationId: mutationId,
+        entity: 'me_expense',
+        operation: 'cancel',
+        payload: {'id': e.id, 'reason': reason},
+      );
     }
-    await _api.cancelExpense(e.id, reason: reason);
-    expenses.removeWhere((x) => x.id == e.id);
-    await _reloadSummary();
+    if (appOffline) return;
+    try {
+      await _api.cancelExpense(e.id, reason: reason);
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().markSent(mutationId);
+      }
+      await _reloadSummary();
+    } on ApiException catch (err) {
+      if (!err.isNetwork) rethrow;
+    }
   }
 
   Future<void> addSale(Map<String, dynamic> body) async {
@@ -570,6 +652,9 @@ class ProducerSpace extends GetxController {
       final created = await _api.createSale(body);
       final i = sales.indexWhere((s) => s.id == localId);
       if (i >= 0) sales[i] = Sale.fromJson(created);
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().markSent(localId);
+      }
       await _reloadSummary();
       await _persistSnapshotNow();
     } on ApiException catch (e) {
@@ -578,18 +663,33 @@ class ProducerSpace extends GetxController {
   }
 
   Future<void> cancelSale(Sale s, String reason) async {
+    sales.removeWhere((x) => x.id == s.id);
+    await _persistSnapshotNow();
     if (s.id.startsWith('local:')) {
-      sales.removeWhere((x) => x.id == s.id);
-      await _persistSnapshotNow();
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().markSent(s.id);
+      }
       return;
     }
-    if (appOffline) {
-      throw const ApiException(
-          'NETWORK', 'Pas de réseau : l’annulation partira au retour.');
+    final mutationId = 'me-sale-cancel:${s.id}';
+    if (Get.isRegistered<OutboxService>()) {
+      await Get.find<OutboxService>().enqueueOrReplace(
+        clientMutationId: mutationId,
+        entity: 'me_sale',
+        operation: 'cancel',
+        payload: {'id': s.id, 'reason': reason},
+      );
     }
-    await _api.cancelSale(s.id, reason: reason);
-    sales.removeWhere((x) => x.id == s.id);
-    await _reloadSummary();
+    if (appOffline) return;
+    try {
+      await _api.cancelSale(s.id, reason: reason);
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().markSent(mutationId);
+      }
+      await _reloadSummary();
+    } on ApiException catch (err) {
+      if (!err.isNetwork) rethrow;
+    }
   }
 
   /// Campagne locale puis file d’attente.
@@ -644,6 +744,9 @@ class ProducerSpace extends GetxController {
       }
       if (Get.isRegistered<SessionService>() && id.isNotEmpty) {
         Get.find<SessionService>().reconcileLocalId(localId, id);
+      }
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().markSent(localId);
       }
       await _persistSnapshotNow();
       return campaigns.firstWhere((x) => x.id == id || x.id == localId);
@@ -713,9 +816,69 @@ class ProducerSpace extends GetxController {
       } else {
         await _api.patchPlan(existing.id, {'lines': lines, 'notes': notes});
       }
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().markSent('me-plan:$localId');
+      }
       await load();
     } on ApiException catch (e) {
       if (e.code == 'PLAN_EXISTS') rethrow;
+      if (!e.isNetwork) rethrow;
+    }
+  }
+
+  /// Persiste une campagne (y compris encore `local:`) dans le snapshot.
+  Future<void> persistCampaigns() => _persistSnapshotNow();
+
+  /// Met à jour le payload de création encore en file.
+  Future<void> updateLocalCampaignOutbox(Campaign c) async {
+    if (!Get.isRegistered<OutboxService>()) return;
+    await Get.find<OutboxService>().updatePayload(c.id, {
+      'localId': c.id,
+      'startNow': c.status == 'en cours',
+      'body': {
+        'name': c.name,
+        'startDate': c.startDate,
+        'endDate': c.endDate,
+      },
+    });
+  }
+
+  Future<void> setCampaignStatus(Campaign c, String status) async {
+    final i = campaigns.indexWhere((x) => x.id == c.id);
+    if (i >= 0) {
+      campaigns[i] = Campaign.fromJson({
+        'id': c.id,
+        'name': c.name,
+        'startDate': c.startDate,
+        'endDate': c.endDate,
+        'status': status,
+        'kind': c.personal ? 'personnelle' : '',
+      });
+    }
+    await _persistSnapshotNow();
+    if (c.id.startsWith('local:')) {
+      await updateLocalCampaignOutbox(campaigns[i >= 0 ? i : 0]);
+      return;
+    }
+    final mutationId = 'me-campaign-status:${c.id}';
+    if (Get.isRegistered<OutboxService>()) {
+      await Get.find<OutboxService>().enqueueOrReplace(
+        clientMutationId: mutationId,
+        entity: 'me_campaign',
+        operation: 'status',
+        payload: {
+          'id': c.id,
+          'body': {'status': status},
+        },
+      );
+    }
+    if (appOffline) return;
+    try {
+      await _api.patchCampaignStatus(c.id, status);
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().markSent(mutationId);
+      }
+    } on ApiException catch (e) {
       if (!e.isNetwork) rethrow;
     }
   }
@@ -734,6 +897,9 @@ class ProducerSpace extends GetxController {
     }
     if (appOffline) return;
     await _api.patchMyProducer(body);
+    if (Get.isRegistered<OutboxService>()) {
+      await Get.find<OutboxService>().markSent('me-producer');
+    }
     await loadFiche();
   }
 

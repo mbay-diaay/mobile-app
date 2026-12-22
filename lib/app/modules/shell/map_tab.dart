@@ -105,8 +105,25 @@ class MapController extends GetxController {
       if (first) recenter();
     } on ApiException catch (e) {
       debugPrint('[ERROR][MapController.loadAll] $e');
-      showToast('Parcelles non actualisées : ${e.userMessage}',
-          icon: Symbols.cloud_off_rounded);
+      // Échec réseau même « en ligne » : repli sur les parcelles Drift.
+      parcels.assignAll([
+        for (final p in session.activeProducers)
+          for (final plot in session.plotsOf(p))
+            if (plot.lat != null && plot.lng != null)
+              MapParcel(
+                  producerId: p.code,
+                  producer: p,
+                  center: LatLng(plot.lat!, plot.lng!),
+                  area: plot.area,
+                  name: plot.title,
+                  crop: plot.crops),
+      ]);
+      if (parcels.isEmpty) {
+        showToast('offline.neverLoaded'.tr, icon: Symbols.cloud_off_rounded);
+      } else {
+        showToast('offline.cacheHint'.tr, icon: Symbols.cloud_off_rounded);
+        recenter();
+      }
     } finally {
       loading.value = false;
     }

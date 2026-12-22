@@ -150,7 +150,8 @@ class _FicheCompleteViewState extends State<FicheCompleteView> {
       if (Get.isRegistered<OutboxService>()) {
         stored = await Get.find<OutboxService>()
             .persistCniPhoto(file.path, side: 'cni');
-        await Get.find<OutboxService>().enqueueGeneric(
+        await Get.find<OutboxService>().enqueueOrReplace(
+          clientMutationId: 'me-piece:cni',
           entity: 'me_piece',
           operation: 'upload',
           payload: {'filePath': stored, 'kind': 'cni'},
@@ -158,6 +159,9 @@ class _FicheCompleteViewState extends State<FicheCompleteView> {
       }
       if (!appOffline) {
         await Get.find<ProducerMeService>().uploadMyPiece(stored, kind: 'cni');
+        if (Get.isRegistered<OutboxService>()) {
+          await Get.find<OutboxService>().markSent('me-piece:cni');
+        }
         await d.loadFiche();
       }
       showToast(appOffline ? 'offline.kept'.tr : 'Photo de la CNI envoyée',

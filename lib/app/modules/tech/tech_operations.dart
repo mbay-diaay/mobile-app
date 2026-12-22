@@ -42,6 +42,7 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
   Map<String, Map<String, dynamic>> _plans = {};
   String? _error;
   bool _loading = true;
+  bool _fromCache = false;
   int _tab = 0;
 
   @override
@@ -50,9 +51,28 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
     _load();
   }
 
+  Future<void> _applyOpsCache() async {
+    final cached = await ReadCache.load('tech_operations');
+    if (cached is Map) {
+      _upcoming = Map<String, dynamic>.from(cached['upcoming'] as Map? ?? {});
+      _ops = _mapsOf(cached['ops']);
+      _plans = {for (final p in _mapsOf(cached['plans'])) _s(p['id']): p};
+      _fromCache = true;
+    } else {
+      _upcoming = {};
+      _ops = [];
+      _plans = {};
+      _fromCache = false;
+    }
+  }
+
   Future<void> _load() async {
     setState(() => _error = null);
     try {
+      if (appOffline) {
+        await _applyOpsCache();
+        return;
+      }
       final r = await Future.wait([
         _tech.upcomingPage(),
         _tech.operations(),
@@ -63,8 +83,15 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
       _plans = {
         for (final p in r[2] as List<Map<String, dynamic>>) _s(p['id']): p
       };
+      _fromCache = false;
+      await ReadCache.save('tech_operations', {
+        'upcoming': _upcoming,
+        'ops': _ops,
+        'plans': _plans.values.toList(),
+      });
     } on ApiException catch (e) {
-      _error = e.userMessage;
+      await _applyOpsCache();
+      if (!_fromCache) _error = e.isNetwork ? null : e.userMessage;
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -183,20 +210,25 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
               onConfirm: ok
                   ? () async {
                       try {
-                        await _tech.createOperation({
-                          'planId': _s(plan!['id']),
-                          'lineIndex': line,
-                          if (prefill != null &&
-                              _s(prefill['stepId']).isNotEmpty)
-                            'stepId': _s(prefill['stepId']),
-                          'kind': kind,
-                          'doneAt': doneAt,
-                          if (kind == 'récolte')
-                            'harvestKg': int.parse(harvest.text),
-                          if (note.text.trim().isNotEmpty)
-                            'note': note.text.trim(),
-                        });
-                        Get.back(result: true);
+                        final sent = await _queueHttp(
+                          mutationId: 'op:${const Uuid().v4()}',
+                          method: 'POST',
+                          path: '/agronomy/operations',
+                          body: {
+                            'planId': _s(plan!['id']),
+                            'lineIndex': line,
+                            if (prefill != null &&
+                                _s(prefill['stepId']).isNotEmpty)
+                              'stepId': _s(prefill['stepId']),
+                            'kind': kind,
+                            'doneAt': doneAt,
+                            if (kind == 'récolte')
+                              'harvestKg': int.parse(harvest.text),
+                            if (note.text.trim().isNotEmpty)
+                              'note': note.text.trim(),
+                          },
+                        );
+                        if (sent) Get.back(result: true);
                       } on ApiException catch (e) {
                         _toastError(e);
                       }
@@ -313,12 +345,12 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
                   icon: Symbols.delete_rounded,
                 );
                 if (!ok) return;
-                try {
-                  await _tech.deleteOperation(_s(op['id']));
-                  Get.back(result: true);
-                } on ApiException catch (e) {
-                  _toastError(e);
-                }
+                final sent = await _queueHttp(
+                  mutationId: 'op-del:${_s(op['id'])}',
+                  method: 'DELETE',
+                  path: '/agronomy/operations/${_s(op['id'])}',
+                );
+                if (sent) Get.back(result: true);
               },
               child: Padding(
                 padding: const EdgeInsets.all(10),
@@ -367,6 +399,12 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
           onChanged: (i) => setState(() => _tab = i),
         ),
         const SizedBox(height: 14),
+        if (_fromCache)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text('offline.cacheHint'.tr,
+                style: jakarta(13, color: AppColors.muted)),
+          ),
         if (_loading)
           const _Loading()
         else if (_error != null)
@@ -388,12 +426,13 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
 
   List<Widget> _stepsList(List<Map<String, dynamic>> steps) {
     if (steps.isEmpty) {
-      return const [
+      return [
         _Message(
           icon: Symbols.task_alt_rounded,
           title: 'Rien à faire pour le moment',
-          sub:
-              'Les étapes viennent des calendriers validés appliqués aux plans validés.',
+          sub: appOffline && !_fromCache
+              ? 'offline.neverLoaded'.tr
+              : 'Les étapes viennent des calendriers validés appliqués aux plans validés.',
         ),
       ];
     }
@@ -446,11 +485,13 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
 
   List<Widget> _opsList() {
     if (_ops.isEmpty) {
-      return const [
+      return [
         _Message(
           icon: Symbols.agriculture_rounded,
           title: 'Aucune opération notée',
-          sub: 'Glissez le bouton ci-dessus pour noter la première.',
+          sub: appOffline && !_fromCache
+              ? 'offline.neverLoaded'.tr
+              : 'Glissez le bouton ci-dessus pour noter la première.',
         ),
       ];
     }

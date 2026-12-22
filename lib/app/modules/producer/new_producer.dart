@@ -568,13 +568,22 @@ class NewProducerController extends GetxController {
           }
         }
         if (serverId != null) {
+          if (outboxMutationId != null && Get.isRegistered<OutboxService>()) {
+            await Get.find<OutboxService>().updatePayload(outboxMutationId, {
+              ...createPayload,
+              'dossierId': serverId,
+              if (frontPath != null) 'cniFrontPath': frontPath,
+              if (backPath != null) 'cniBackPath': backPath,
+              if (portraitPath != null) 'portraitPath': portraitPath,
+              if (terrainPath != null) 'terrainPath': terrainPath,
+            });
+          }
           try {
             producerId = await producersApi.submit(serverId);
             await markOutboxSent();
           } on ApiException catch (e) {
             submitProblem = e.userMessage;
-            // Draft conservé : outbox rejouera submit via create complet,
-            // ou l'utilisateur termine dans « Dossiers ».
+            // Dossier déjà créé : l'outbox reprendra submit, pas un nouveau POST.
             if (e.isNetwork || e.code == 'NETWORK') {
               submitProblem =
                   'Réseau coupé : dossier en brouillon, finalisation au retour.';

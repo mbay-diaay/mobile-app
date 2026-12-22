@@ -33,6 +33,7 @@ class _TechPricesPageState extends State<TechPricesPage> {
   int _historyTotal = 0;
   String? _error;
   bool _loading = true;
+  bool _fromCache = false;
   int _tab = 0;
 
   @override
@@ -41,9 +42,27 @@ class _TechPricesPageState extends State<TechPricesPage> {
     _load();
   }
 
+  Future<void> _applyPriceCache() async {
+    final cached = await ReadCache.load('tech_prices');
+    if (cached is Map) {
+      _latest = _mapsOf(cached['latest']);
+      _history = _mapsOf(cached['history']);
+      _historyTotal = _n(cached['total']).toInt();
+      _fromCache = true;
+    } else {
+      _latest = [];
+      _history = [];
+      _fromCache = false;
+    }
+  }
+
   Future<void> _load() async {
     setState(() => _error = null);
     try {
+      if (appOffline) {
+        await _applyPriceCache();
+        return;
+      }
       final r = await Future.wait([
         _tech.latestPrices(),
         _tech.pricesPage(),
@@ -55,8 +74,15 @@ class _TechPricesPageState extends State<TechPricesPage> {
           Map<String, dynamic>.from(e as Map)
       ];
       _historyTotal = _n(page['total']).toInt();
+      _fromCache = false;
+      await ReadCache.save('tech_prices', {
+        'latest': _latest,
+        'history': _history,
+        'total': _historyTotal,
+      });
     } on ApiException catch (e) {
-      _error = e.userMessage;
+      await _applyPriceCache();
+      if (!_fromCache) _error = e.isNetwork ? null : e.userMessage;
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -148,21 +174,23 @@ class _TechPricesPageState extends State<TechPricesPage> {
               busyLabel: 'Enregistrement…',
               onConfirm: ok
                   ? () async {
-                      try {
-                        await _tech.createPrice({
-                          if (_myScoopId().isNotEmpty) 'scoopId': _myScoopId(),
-                          'product': product.text.trim(),
-                          'market': market.text.trim(),
-                          'unit': unit,
-                          'priceFcfa': int.parse(price.text),
-                          'observedAt': observedAt,
-                          if (note.text.trim().isNotEmpty)
-                            'note': note.text.trim(),
-                        });
-                        Get.back(result: true);
-                      } on ApiException catch (e) {
-                        _toastError(e);
-                      }
+                      final body = {
+                        if (_myScoopId().isNotEmpty) 'scoopId': _myScoopId(),
+                        'product': product.text.trim(),
+                        'market': market.text.trim(),
+                        'unit': unit,
+                        'priceFcfa': int.parse(price.text),
+                        'observedAt': observedAt,
+                        if (note.text.trim().isNotEmpty)
+                          'note': note.text.trim(),
+                      };
+                      final ok = await _queueHttp(
+                        mutationId: 'price:${const Uuid().v4()}',
+                        method: 'POST',
+                        path: '/commercial/prices',
+                        body: body,
+                      );
+                      if (ok) Get.back(result: true);
                     }
                   : null,
             ),
@@ -181,12 +209,15 @@ class _TechPricesPageState extends State<TechPricesPage> {
     final reason = await _askReason(
         title: 'Annuler ce relevé ?', confirm: 'Glissez pour annuler');
     if (reason == null) return;
-    try {
-      await _tech.cancelPrice(_s(p['id']), reason: reason);
-      _toastOk('Relevé annulé');
+    final ok = await _queueHttp(
+      mutationId: 'price-cancel:${_s(p['id'])}',
+      method: 'POST',
+      path: '/commercial/prices/${_s(p['id'])}/cancel',
+      body: {'reason': reason},
+    );
+    if (ok) {
+      _toastOk(appOffline ? 'offline.kept'.tr : 'Relevé annulé');
       await _load();
-    } on ApiException catch (e) {
-      _toastError(e);
     }
   }
 
@@ -218,6 +249,12 @@ class _TechPricesPageState extends State<TechPricesPage> {
           onChanged: (i) => setState(() => _tab = i),
         ),
         const SizedBox(height: 14),
+        if (_fromCache)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text('offline.cacheHint'.tr,
+                style: jakarta(13, color: AppColors.muted)),
+          ),
         if (_loading)
           const _Loading()
         else if (_error != null)
@@ -239,11 +276,13 @@ class _TechPricesPageState extends State<TechPricesPage> {
 
   List<Widget> _latestList() {
     if (_latest.isEmpty) {
-      return const [
+      return [
         _Message(
           icon: Symbols.storefront_rounded,
           title: 'Aucun prix relevé',
-          sub: 'Relevez le premier prix sur votre marché.',
+          sub: appOffline && !_fromCache
+              ? 'offline.neverLoaded'.tr
+              : 'Relevez le premier prix sur votre marché.',
         ),
       ];
     }

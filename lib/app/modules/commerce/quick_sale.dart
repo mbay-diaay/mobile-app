@@ -88,7 +88,7 @@ class QuickSaleController extends GetxController {
     Get.offNamed(Routes.success, arguments: {
       'title': 'Vente enregistrée',
       'sub':
-          '$label\nÉcriture non modifiable : une contre-écriture corrigera si besoin.',
+          '$label\n${'offline.commerceWait'.tr}\nÉcriture non modifiable : une contre-écriture corrigera si besoin.',
       'cta': "Retour à l'accueil",
     });
   }

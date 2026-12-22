@@ -18,6 +18,7 @@ class _TechAgroBrowsePageState extends State<TechAgroBrowsePage> {
   List<Map<String, dynamic>> _rotation = [];
   String? _error;
   bool _loading = true;
+  bool _fromCache = false;
   int _tab = 0;
 
   @override
@@ -26,9 +27,32 @@ class _TechAgroBrowsePageState extends State<TechAgroBrowsePage> {
     _load();
   }
 
+  Future<void> _applyAgroCache() async {
+    final cached = await ReadCache.load('tech_agro');
+    if (cached is Map) {
+      _campaigns = _mapsOf(cached['campaigns']);
+      _plans = _mapsOf(cached['plans']);
+      _calendars = _mapsOf(cached['calendars']);
+      _production = _mapsOf(cached['production']);
+      _rotation = _mapsOf(cached['rotation']);
+      _fromCache = true;
+    } else {
+      _campaigns = [];
+      _plans = [];
+      _calendars = [];
+      _production = [];
+      _rotation = [];
+      _fromCache = false;
+    }
+  }
+
   Future<void> _load() async {
     setState(() => _error = null);
     try {
+      if (appOffline) {
+        await _applyAgroCache();
+        return;
+      }
       final r = await Future.wait([
         _tech.agroCampaigns(),
         _tech.plansWhere(),
@@ -41,8 +65,17 @@ class _TechAgroBrowsePageState extends State<TechAgroBrowsePage> {
       _calendars = r[2];
       _production = r[3];
       _rotation = r[4];
+      _fromCache = false;
+      await ReadCache.save('tech_agro', {
+        'campaigns': _campaigns,
+        'plans': _plans,
+        'calendars': _calendars,
+        'production': _production,
+        'rotation': _rotation,
+      });
     } on ApiException catch (e) {
-      _error = e.userMessage;
+      await _applyAgroCache();
+      if (!_fromCache) _error = e.isNetwork ? null : e.userMessage;
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -84,6 +117,12 @@ class _TechAgroBrowsePageState extends State<TechAgroBrowsePage> {
           onChanged: (i) => setState(() => _tab = i),
         ),
         const SizedBox(height: 14),
+        if (_fromCache)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text('offline.cacheHint'.tr,
+                style: jakarta(13, color: AppColors.muted)),
+          ),
         if (_loading)
           const _Loading()
         else if (_error != null)
@@ -108,7 +147,11 @@ class _TechAgroBrowsePageState extends State<TechAgroBrowsePage> {
   }
 
   List<Widget> _empty(String title) => [
-        _Message(icon: Symbols.eco_rounded, title: title),
+        _Message(
+          icon: Symbols.eco_rounded,
+          title: title,
+          sub: appOffline && !_fromCache ? 'offline.neverLoaded'.tr : null,
+        ),
       ];
 
   Widget _stagger(int i, Widget child) => FadeSlideIn(
