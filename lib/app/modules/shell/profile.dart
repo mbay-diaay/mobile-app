@@ -78,8 +78,7 @@ class _ProfileTabState extends State<ProfileTab> {
         if (s.appRole.value != AppRole.producer) await s.refreshProducers(),
       ].whereType<ApiException>().toList();
       if (errors.isEmpty) {
-        showToast('profile.refreshDone'.tr,
-            icon: Symbols.check_circle_rounded);
+        showToast('profile.refreshDone'.tr, icon: Symbols.check_circle_rounded);
       } else {
         showToast(errors.first.userMessage, icon: Symbols.cloud_off_rounded);
       }
@@ -383,9 +382,30 @@ class _ProfileTabState extends State<ProfileTab> {
                     icon: Symbols.lock_rounded,
                     title: 'profile.lock'.tr,
                     sub: 'profile.lockSub'.tr,
-                    last: true,
                     onTap: () => Get.offAllNamed(Routes.unlock),
                   )),
+                row(_Setting(
+                  icon: Symbols.wifi_rounded,
+                  title: 'profile.network'.tr,
+                  subWidget: Obx(() => Text(
+                        net.simulatedOffline.value || !net.online.value
+                            ? 'profile.networkOff'.tr
+                            : 'profile.networkOn'.tr,
+                        style: jakarta(13, color: AppColors.muted),
+                      )),
+                  last: true,
+                  onTap: () {
+                    net.toggle();
+                    showToast(
+                      net.online.value
+                          ? 'offline.toastOn'.tr
+                          : 'offline.toastOff'.tr,
+                      icon: net.online.value
+                          ? Symbols.wifi_rounded
+                          : Symbols.wifi_off_rounded,
+                    );
+                  },
+                )),
               ]),
               const SizedBox(height: 14),
               FadeSlideIn(
@@ -559,7 +579,8 @@ class _LanguageSheetState extends State<_LanguageSheet> {
               ),
             ),
             const SizedBox(height: 18),
-            Text('locale.pickTitle'.tr, style: display(24, color: AppColors.ink)),
+            Text('locale.pickTitle'.tr,
+                style: display(24, color: AppColors.ink)),
             const SizedBox(height: 4),
             Text('locale.pickSub'.tr,
                 style: jakarta(14,
@@ -793,14 +814,15 @@ class _HelpSheet extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 18),
-          Text('profile.helpTitle'.tr, style: display(24, color: AppColors.ink)),
+          Text('profile.helpTitle'.tr,
+              style: display(24, color: AppColors.ink)),
           const SizedBox(height: 4),
           Text('profile.helpLead'.tr,
               style: jakarta(14, color: AppColors.muted)),
           const SizedBox(height: 18),
           FadeSlideIn(
-            child: action(
-                Symbols.call_rounded, 'profile.helpCall'.tr, Cradesc.phone, onCall,
+            child: action(Symbols.call_rounded, 'profile.helpCall'.tr,
+                Cradesc.phone, onCall,
                 dark: true),
           ),
           const SizedBox(height: 10),

@@ -289,6 +289,12 @@ const Map<String, String> messagesFr = {
   'sync.deadHint': 'Trop d\'essais. Les données restent sur le téléphone.',
   'sync.errorsTitle': 'Envois en erreur',
   'offline.kept': 'Gardé sur le téléphone, envoi dès le retour du réseau.',
+  'offline.expired':
+      'Pas de synchro depuis 7 jours. Reconnectez-vous dès que le réseau revient. Vos saisies restent sur le téléphone.',
+  'offline.cropsWait':
+      'Cultures gardées sur le téléphone. L’envoi producteur attend une route API.',
+  'offline.commerceWait':
+      'Vente ou charge gardée. L’envoi commerce attend une route API stable.',
 
   // Accueil (stats / pending) + langue + todo / carte / sync
   'home.searchSub': 'un producteur',

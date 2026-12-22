@@ -347,29 +347,8 @@ class NewProducerController extends GetxController {
       if (!go) return;
     }
     saving.value = true;
-    final sexApi = switch (sex.value) { 0 => 'F', 1 => 'H', _ => null };
-    final id = e.remoteId;
-    if (id != null) {
-      final sent = await runWithRetry(
-          () => Get.find<ProducersService>().update(
-                id,
-                firstName: _cap(first.text),
-                lastName: last.text.trim().isEmpty ? null : _cap(last.text),
-                village: village.value.isEmpty ? null : village.value,
-                phone: phone.text,
-                sex: sexApi,
-                age: ageValue,
-                orgId: orgId,
-                cni: cni.text.trim(),
-                birthDate: birthDateIso,
-              ),
-          title: 'Fiche non modifiée');
-      if (!sent) {
-        saving.value = false;
-        return;
-      }
-    }
-    final updated = Get.find<SessionService>().updateProducer(
+    // Local-first : Drift + outbox, même hors ligne.
+    final updated = await Get.find<SessionService>().saveProducerEdit(
       e,
       first: _cap(first.text),
       last: last.text.trim().isEmpty ? '' : _cap(last.text),
@@ -384,7 +363,9 @@ class NewProducerController extends GetxController {
         'village': village.value,
         'age': ageValue,
       }),
-      push: id == null,
+      orgId: orgId,
+      cni: cni.text.trim(),
+      birthDate: birthDateIso,
     );
     saving.value = false;
     // Après la fermeture : une notification ouverte intercepterait le retour.
@@ -496,8 +477,7 @@ class NewProducerController extends GetxController {
 
     String? outboxMutationId;
     if (Get.isRegistered<OutboxService>()) {
-      outboxMutationId =
-          await Get.find<OutboxService>().enqueueProducerCreate({
+      outboxMutationId = await Get.find<OutboxService>().enqueueProducerCreate({
         ...createPayload,
         if (frontPath != null) 'cniFrontPath': frontPath,
         if (backPath != null) 'cniBackPath': backPath,

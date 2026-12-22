@@ -53,6 +53,7 @@ class UnlockController extends GetxController {
             arguments: {'reconnect': true});
         return;
       }
+      session.refreshOfflineExpired();
       await Future.delayed(const Duration(milliseconds: 650));
       SessionService.safeOffAllNamed(Routes.shell);
       return;

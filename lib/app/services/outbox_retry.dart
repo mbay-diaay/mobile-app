@@ -16,14 +16,44 @@ abstract final class OutboxRetry {
         m.contains('WAIT:') ||
         m.contains('TIMEOUT') ||
         m.contains('SOCKET') ||
-        m.contains('CONNECTION');
+        m.contains('CONNECTION') ||
+        isMissingWriteRoute('', message);
   }
 
-  /// Routes commerce encore absentes : on n'insiste pas (legacy).
-  static bool isLegacyCommerceMissing(String entity, String message) {
-    if (entity == 'producer') return false;
+  /// Route d’écriture absente ou refusée côté serveur : on garde en file,
+  /// sans skip silencieux ni plafond `dead`.
+  static bool isMissingWriteRoute(String entity, String message) {
     final m = message.toUpperCase();
-    final missing = m.contains('NOT_FOUND') || m.contains('404');
-    return missing && (m.contains('/COMMERCE/') || m.contains('COMMERCE'));
+    final missing = m.contains('NOT_FOUND') ||
+        m.contains('404') ||
+        m.contains('HTTP_404') ||
+        m.contains('CANNOT POST') ||
+        m.contains('CANNOT PUT') ||
+        m.contains('CANNOT PATCH') ||
+        m.contains('CANNOT DELETE');
+    if (!missing) return false;
+    if (entity == 'commerce' ||
+        entity == 'crops' ||
+        entity == 'plot' ||
+        entity == 'me_expense' ||
+        entity == 'me_sale' ||
+        entity == 'me_plan' ||
+        entity == 'me_campaign' ||
+        entity == 'http') {
+      return true;
+    }
+    return m.contains('/COMMERCE/') ||
+        m.contains('COMMERCE') ||
+        m.contains('/ME/CROPS') ||
+        m.contains('/CROPS') ||
+        m.contains('/PLOTS') ||
+        m.contains('/ME/EXPENSES') ||
+        m.contains('/ME/SALES') ||
+        m.contains('/ME/PLANS') ||
+        m.contains('/ME/CAMPAIGNS');
   }
+
+  /// Ancien skip commerce : plus utilisé. Conservé pour les tests historiques
+  /// (un 404 commerce n’est plus un skip).
+  static bool isLegacyCommerceMissing(String entity, String message) => false;
 }

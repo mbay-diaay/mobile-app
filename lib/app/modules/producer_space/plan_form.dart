@@ -9,6 +9,7 @@ import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../services/api_client.dart';
+import '../../services/offline.dart';
 import '../../services/producer_me_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
@@ -325,22 +326,17 @@ class _PlanFormViewState extends State<PlanFormView> {
       setState(() => error = '30 cultures au plus par plan.');
       return;
     }
-    final me = Get.find<ProducerMeService>();
     final sel = d.campaigns.firstWhereOrNull((c) => c.name == campaign);
-    final body = {
-      if (sel != null && sel.id.isNotEmpty) 'campaignId': sel.id,
-      'campaign': campaign,
-      'lines': [for (final l in lines) l.toJson()],
-      'notes': notes.text.trim(),
-    };
     try {
-      if (existing != null) {
-        await me.patchPlan(
-            existing!.id, {'lines': body['lines'], 'notes': body['notes']});
-      } else {
-        await me.createPlan(body);
-      }
-      showToast('Plan enregistré', icon: Symbols.check_circle_rounded);
+      await d.savePlanLocal(
+        existing: existing,
+        campaign: campaign!,
+        campaignId: sel?.id,
+        lines: [for (final l in lines) l.toJson()],
+        notes: notes.text.trim(),
+      );
+      showToast(appOffline ? 'offline.kept'.tr : 'Plan enregistré',
+          icon: Symbols.check_circle_rounded);
       Get.back(result: true);
     } on ApiException catch (e) {
       if (e.code == 'PLAN_EXISTS') {

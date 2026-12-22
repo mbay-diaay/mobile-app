@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -6,7 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
@@ -14,6 +17,8 @@ import '../../core/app_theme.dart';
 import '../../core/phone_sn.dart';
 import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
+import '../../services/offline.dart';
+import '../../services/outbox_service.dart';
 import '../../services/producer_me_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
@@ -243,6 +248,11 @@ class _DossierController extends GetxController {
   Future<void> load() async {
     loading.value = items.isEmpty;
     error.value = null;
+    if (appOffline) {
+      await _restoreLocal();
+      loading.value = false;
+      return;
+    }
     try {
       final res = await Future.wait([
         _me.dossiers(),
@@ -261,10 +271,46 @@ class _DossierController extends GetxController {
               await Get.find<AuthService>().listPublicOrganisations(scoopId));
         } catch (_) {}
       }
+      await _persistLocal();
     } on ApiException catch (e) {
-      error.value = e.userMessage;
+      final ok = await _restoreLocal();
+      if (!ok) error.value = e.userMessage;
     } finally {
       loading.value = false;
+    }
+  }
+
+  static const _kDossier = 'producer_dossier_cache_v1';
+
+  Future<void> _persistLocal() async {
+    try {
+      await (await SharedPreferences.getInstance()).setString(
+          _kDossier,
+          jsonEncode({
+            'items': [for (final d in items) d.raw],
+            'me': me,
+            'scoopId': scoopId,
+          }));
+    } catch (e) {
+      debugPrint('[ERROR][_DossierController._persistLocal] $e');
+    }
+  }
+
+  Future<bool> _restoreLocal() async {
+    try {
+      final raw = (await SharedPreferences.getInstance()).getString(_kDossier);
+      if (raw == null) return false;
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      items.assignAll([
+        for (final j in (m['items'] as List? ?? const []))
+          if (j is Map) Dossier(Map<String, dynamic>.from(j)),
+      ]);
+      if (m['me'] is Map) me = Map<String, dynamic>.from(m['me'] as Map);
+      scoopId = '${m['scoopId'] ?? scoopId}';
+      return items.isNotEmpty || me.isNotEmpty;
+    } catch (e) {
+      debugPrint('[ERROR][_DossierController._restoreLocal] $e');
+      return false;
     }
   }
 
@@ -310,7 +356,21 @@ class _DossierController extends GetxController {
     }
     uploading.value = kind;
     try {
-      await _me.uploadDossierPiece(c.id, file.path, kind: kind);
+      var stored = file.path;
+      if (Get.isRegistered<OutboxService>()) {
+        stored = await Get.find<OutboxService>()
+            .persistCniPhoto(file.path, side: kind);
+        await Get.find<OutboxService>().enqueueGeneric(
+          entity: 'dossier_document',
+          operation: 'upload',
+          payload: {'dossierId': c.id, 'path': stored, 'kind': kind},
+        );
+      }
+      if (appOffline || c.id.startsWith('local:')) {
+        showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+        return;
+      }
+      await _me.uploadDossierPiece(c.id, stored, kind: kind);
       await load();
       showToast('Pièce ajoutée à votre dossier',
           icon: Symbols.check_circle_rounded);
@@ -375,19 +435,58 @@ class _DossierController extends GetxController {
     final c = current;
     try {
       if (c != null && c.editable) {
-        await _me.updateDossier(c.id, draft);
+        c.raw['draft'] = draft;
+        items.refresh();
+        await _persistLocal();
+        if (Get.isRegistered<OutboxService>()) {
+          await Get.find<OutboxService>().enqueueOrReplace(
+            clientMutationId: 'dossier-update:${c.id}',
+            entity: 'dossier',
+            operation: 'update',
+            payload: {'dossierId': c.id, 'draft': draft},
+          );
+        }
+        if (!appOffline && !c.id.startsWith('local:')) {
+          await _me.updateDossier(c.id, draft);
+          await load();
+        }
       } else {
         if (scoopId.isEmpty) {
           showToast('Coopérative introuvable sur votre compte',
               icon: Symbols.error_rounded);
           return false;
         }
-        await _me.createDossier(scoopId: scoopId, draft: draft);
+        final localId = 'local:${const Uuid().v4()}';
+        items.insert(
+            0,
+            Dossier({
+              'id': localId,
+              'status': 'brouillon',
+              'draft': draft,
+              'updatedAt': DateTime.now().toIso8601String(),
+            }));
+        await _persistLocal();
+        if (Get.isRegistered<OutboxService>()) {
+          await Get.find<OutboxService>().enqueueGeneric(
+            entity: 'dossier',
+            operation: 'create',
+            payload: {'scoopId': scoopId, 'draft': draft, 'localId': localId},
+            clientMutationId: localId,
+          );
+        }
+        if (!appOffline) {
+          await _me.createDossier(scoopId: scoopId, draft: draft);
+          await load();
+        }
       }
-      await load();
-      showToast('Dossier enregistré', icon: Symbols.check_circle_rounded);
+      showToast(appOffline ? 'offline.kept'.tr : 'Dossier enregistré',
+          icon: Symbols.check_circle_rounded);
       return true;
     } on ApiException catch (e) {
+      if (e.isNetwork) {
+        showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+        return true;
+      }
       showToast(e.userMessage, icon: Symbols.error_rounded);
       return false;
     }
@@ -399,6 +498,17 @@ class _DossierController extends GetxController {
     busy.value = true;
     issues.clear();
     try {
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().enqueueGeneric(
+          entity: 'dossier',
+          operation: 'submit',
+          payload: {'dossierId': c.id},
+        );
+      }
+      if (appOffline || c.id.startsWith('local:')) {
+        showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+        return;
+      }
       await _me.submitDossier(c.id);
       await load();
       showToast('Dossier envoyé à la coopérative',

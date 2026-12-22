@@ -10,6 +10,7 @@ import '../../core/app_theme.dart';
 import '../../core/niayes.dart';
 import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
+import '../../services/offline.dart';
 import '../../services/session_service.dart';
 import '../../services/tenant_service.dart';
 import '../../widgets/animations.dart';
@@ -44,6 +45,22 @@ class MapController extends GetxController {
   Future<void> loadAll() async {
     if (loading.value) return;
     if (session.isDemoSeed) {
+      parcels.assignAll([
+        for (final p in session.activeProducers)
+          for (final plot in session.plotsOf(p))
+            if (plot.lat != null && plot.lng != null)
+              MapParcel(
+                  producerId: p.code,
+                  producer: p,
+                  center: LatLng(plot.lat!, plot.lng!),
+                  area: plot.area,
+                  name: plot.title,
+                  crop: plot.crops),
+      ]);
+      recenter();
+      return;
+    }
+    if (appOffline) {
       parcels.assignAll([
         for (final p in session.activeProducers)
           for (final plot in session.plotsOf(p))

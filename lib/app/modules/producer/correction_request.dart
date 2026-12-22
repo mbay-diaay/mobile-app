@@ -102,10 +102,12 @@ class CorrectionRequestController extends GetxController {
         to: to,
         motif: 'Demande mobile · ${field.value}',
       );
+      final kept = Get.find<SessionService>().lastSyncError.value;
       Get.offNamed(Routes.success, arguments: {
-        'title': 'Demande envoyée',
-        'sub':
-            '${producer.name}\n${field.value} : $to\nSuivi par votre SCOOP / technicien.',
+        'title': kept != null ? 'Demande enregistrée' : 'Demande envoyée',
+        'sub': kept != null
+            ? '${producer.name}\n${field.value} : $to\n${'offline.kept'.tr}'
+            : '${producer.name}\n${field.value} : $to\nSuivi par votre SCOOP / technicien.',
         'cta': "Retour à l'accueil",
       });
     } catch (e) {

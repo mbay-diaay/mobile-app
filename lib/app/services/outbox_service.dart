@@ -155,10 +155,16 @@ class OutboxService extends GetxService {
       pending.sort((a, b) {
         int rank(OutboxEntry e) {
           if (e.entity == 'producer' && e.operation == 'create') return 0;
-          if (e.entity == 'plot' && e.operation == 'create') return 1;
-          if (e.entity == 'plot' && e.operation == 'validate') return 2;
-          if (e.entity == 'crops') return 3;
-          return 4;
+          if (e.entity == 'producer' && e.operation == 'update') return 1;
+          if (e.entity == 'plot' && e.operation == 'create') return 2;
+          if (e.entity == 'plot' &&
+              (e.operation == 'update' || e.operation == 'validate')) {
+            return 3;
+          }
+          if (e.entity == 'crops') return 4;
+          if (e.entity == 'me_campaign') return 5;
+          if (e.entity == 'me_plan') return 6;
+          return 7;
         }
 
         final c = rank(a).compareTo(rank(b));
@@ -187,11 +193,13 @@ class OutboxService extends GetxService {
         } catch (e) {
           debugPrint('[ERROR][OutboxService.flush] $e');
           final msg = e.toString();
-          if (OutboxRetry.isLegacyCommerceMissing(entry.entity, msg)) {
-            await _db.markOutbox(entry.id, status: 'skipped', error: msg);
-            continue;
-          }
-          final transient = OutboxRetry.isTransient(msg) ||
+          final missingRoute = OutboxRetry.isMissingWriteRoute(
+                  entry.entity, msg) ||
+              (e is ApiException &&
+                  (e.code == 'NOT_FOUND' || e.status == 404) &&
+                  OutboxRetry.isMissingWriteRoute(entry.entity, e.toString()));
+          final transient = missingRoute ||
+              OutboxRetry.isTransient(msg) ||
               (e is ApiException && e.isNetwork);
           final nextAttempts = transient ? attempts : attempts + 1;
           if (!transient && nextAttempts >= maxAttempts) {
@@ -346,18 +354,308 @@ class OutboxService extends GetxService {
           body: payload['body'] as Map<String, dynamic>? ?? const {});
       return;
     }
+    if (entry.entity == 'plot' && entry.operation == 'update') {
+      await _sendPlotUpdate(payload);
+      return;
+    }
+    if (entry.entity == 'plot' && entry.operation == 'delete') {
+      await _sendPlotDelete(payload);
+      return;
+    }
+    if (entry.entity == 'producer' && entry.operation == 'update') {
+      await _sendProducerUpdate(payload);
+      return;
+    }
+    if (entry.entity == 'correction' && entry.operation == 'create') {
+      await _sendCorrection(payload);
+      return;
+    }
+    if (entry.entity == 'producer_piece' && entry.operation == 'upload') {
+      await _sendProducerPiece(payload);
+      return;
+    }
+    if (entry.entity == 'me_expense' && entry.operation == 'create') {
+      await _sendMeCreate('/me/expenses', payload);
+      return;
+    }
+    if (entry.entity == 'me_sale' && entry.operation == 'create') {
+      await _sendMeCreate('/me/sales', payload);
+      return;
+    }
+    if (entry.entity == 'me_campaign') {
+      await _sendMeCampaign(entry.operation, payload);
+      return;
+    }
+    if (entry.entity == 'me_plan') {
+      await _sendMePlan(entry.operation, payload);
+      return;
+    }
+    if (entry.entity == 'me_producer' && entry.operation == 'update') {
+      await _client.patch('/me/producer',
+          body: payload['body'] as Map<String, dynamic>? ?? payload);
+      return;
+    }
+    if (entry.entity == 'me_piece' && entry.operation == 'upload') {
+      final path = payload['filePath'] as String?;
+      if (path == null) throw StateError('Pièce fiche incomplete');
+      await _client.postFile('/me/producer/pieces', path,
+          fields: {'kind': payload['kind'] as String? ?? 'cni'});
+      return;
+    }
+    if (entry.entity == 'dossier' &&
+        (entry.operation == 'create' || entry.operation == 'update')) {
+      await _sendDossier(entry.operation, payload);
+      return;
+    }
+    if (entry.entity == 'dossier' && entry.operation == 'submit') {
+      final id = payload['dossierId'] as String?;
+      if (id == null || id.startsWith('local:')) {
+        throw StateError('WAIT: Dossier pas encore créé sur le serveur');
+      }
+      await _client.post('/dossiers/$id/submit', body: {});
+      return;
+    }
+    if (entry.entity == 'http') {
+      await _sendHttp(payload);
+      return;
+    }
     if (entry.entity == 'crops') {
       await _sendCrops(payload);
       return;
     }
     final path = payload['path'] as String?;
     if (path != null) {
-      await _client.post(path,
+      final method = (payload['method'] as String?) ?? 'POST';
+      await _client.request(method, path,
           body: payload['body'] as Map<String, dynamic>? ?? payload);
       return;
     }
     throw StateError(
         'Mutation non supportée : ${entry.entity}/${entry.operation}');
+  }
+
+  Future<void> _sendProducerUpdate(Map<String, dynamic> payload) async {
+    var id = payload['remoteId'] as String?;
+    final clientCode = payload['clientCode'] as String?;
+    if ((id == null || id.isEmpty) &&
+        clientCode != null &&
+        Get.isRegistered<SessionService>()) {
+      id = Get.find<SessionService>()
+          .producers
+          .firstWhereOrNull((p) => p.code == clientCode)
+          ?.remoteId;
+    }
+    if (id == null || id.isEmpty) {
+      throw StateError('WAIT: Modification en attente de fiche ($clientCode)');
+    }
+    await Get.find<ProducersService>().update(
+      id,
+      firstName: payload['firstName'] as String?,
+      lastName: payload['lastName'] as String?,
+      village: payload['village'] as String?,
+      phone: payload['phone'] as String?,
+      sex: payload['sex'] as String?,
+      age: payload['age'] as int?,
+      orgId: payload['orgId'] as String?,
+      cni: payload['cni'] as String?,
+      birthDate: payload['birthDate'] as String?,
+    );
+  }
+
+  Future<void> _sendPlotUpdate(Map<String, dynamic> payload) async {
+    var ownerRemoteId = payload['ownerRemoteId'] as String?;
+    var plotRemoteId = payload['plotRemoteId'] as String?;
+    final ownerClientId = payload['ownerClientId'] as String?;
+    final plotClientId = payload['plotClientId'] as String?;
+    if (Get.isRegistered<SessionService>()) {
+      final session = Get.find<SessionService>();
+      ownerRemoteId ??= session.producers
+          .firstWhereOrNull((p) => p.code == ownerClientId)
+          ?.remoteId;
+    }
+    if (plotRemoteId == null && plotClientId != null) {
+      plotRemoteId = (await _db.plotByClientId(plotClientId))?.remoteId;
+    }
+    if (ownerRemoteId == null || plotRemoteId == null) {
+      throw StateError('WAIT: Modification parcelle en attente d’ids serveur');
+    }
+    await _client.patch(
+      '/producers/$ownerRemoteId/plots/$plotRemoteId',
+      body: payload['body'] as Map<String, dynamic>? ?? const {},
+    );
+  }
+
+  Future<void> _sendPlotDelete(Map<String, dynamic> payload) async {
+    var ownerRemoteId = payload['ownerRemoteId'] as String?;
+    var plotRemoteId = payload['plotRemoteId'] as String?;
+    final plotClientId = payload['plotClientId'] as String?;
+    if (plotRemoteId == null && plotClientId != null) {
+      plotRemoteId = (await _db.plotByClientId(plotClientId))?.remoteId;
+    }
+    if (ownerRemoteId == null || plotRemoteId == null) {
+      // Jamais partie au serveur : rien à supprimer côté API.
+      return;
+    }
+    await _client.request(
+        'DELETE', '/producers/$ownerRemoteId/plots/$plotRemoteId');
+  }
+
+  Future<void> _sendCorrection(Map<String, dynamic> payload) async {
+    var id = payload['remoteId'] as String?;
+    final clientCode = payload['clientCode'] as String?;
+    if ((id == null || id.isEmpty) &&
+        clientCode != null &&
+        Get.isRegistered<SessionService>()) {
+      id = Get.find<SessionService>()
+          .producers
+          .firstWhereOrNull((p) => p.code == clientCode)
+          ?.remoteId;
+    }
+    if (id == null || id.isEmpty) {
+      throw StateError('WAIT: Correction en attente de fiche ($clientCode)');
+    }
+    await _client.post('/producers/$id/corrections', body: {
+      'changes': payload['changes'],
+      'motif': payload['motif'],
+    });
+  }
+
+  Future<void> _sendProducerPiece(Map<String, dynamic> payload) async {
+    var id = payload['remoteId'] as String?;
+    final clientCode = payload['clientCode'] as String?;
+    final filePath = payload['filePath'] as String?;
+    if ((id == null || id.isEmpty) &&
+        clientCode != null &&
+        Get.isRegistered<SessionService>()) {
+      id = Get.find<SessionService>()
+          .producers
+          .firstWhereOrNull((p) => p.code == clientCode)
+          ?.remoteId;
+    }
+    if (id == null || filePath == null) {
+      throw StateError('WAIT: Photo en attente de fiche ($clientCode)');
+    }
+    if (!File(filePath).existsSync()) {
+      throw StateError('Fichier photo introuvable');
+    }
+    final kind = payload['kind'] as String? ?? 'cni';
+    if (kind == 'photo') {
+      await Get.find<ProducersService>().uploadPhoto(id, filePath);
+    } else {
+      await Get.find<ProducersService>()
+          .uploadCniPhoto(id, filePath, kind: kind);
+    }
+  }
+
+  Future<void> _sendMeCreate(String path, Map<String, dynamic> payload) async {
+    await _client.post(path,
+        body: payload['body'] as Map<String, dynamic>? ?? payload);
+  }
+
+  Future<void> _sendMeCampaign(
+      String operation, Map<String, dynamic> payload) async {
+    if (operation == 'create') {
+      final created = await _client.post('/me/campaigns',
+          body: payload['body'] as Map<String, dynamic>? ?? payload);
+      final id = created is Map ? created['id']?.toString() : null;
+      final localId = payload['localId'] as String?;
+      if (id != null && localId != null && Get.isRegistered<SessionService>()) {
+        Get.find<SessionService>().reconcileLocalId(localId, id);
+      }
+      if (payload['startNow'] == true && id != null) {
+        await _client
+            .patch('/me/campaigns/$id/status', body: {'status': 'en cours'});
+      }
+      return;
+    }
+    var id = payload['id'] as String? ?? payload['localId'] as String?;
+    if (id != null &&
+        id.startsWith('local:') &&
+        Get.isRegistered<SessionService>()) {
+      id = Get.find<SessionService>().remoteIdOf(id) ?? id;
+    }
+    if (id == null || id.startsWith('local:')) {
+      throw StateError('WAIT: Campagne pas encore créée sur le serveur');
+    }
+    if (operation == 'update') {
+      await _client.patch('/me/campaigns/$id',
+          body: payload['body'] as Map<String, dynamic>? ?? const {});
+      return;
+    }
+    if (operation == 'status') {
+      await _client.patch('/me/campaigns/$id/status',
+          body: payload['body'] as Map<String, dynamic>? ?? const {});
+    }
+  }
+
+  Future<void> _sendMePlan(
+      String operation, Map<String, dynamic> payload) async {
+    if (operation == 'create') {
+      final body =
+          Map<String, dynamic>.from(payload['body'] as Map? ?? payload);
+      final campaignId = body['campaignId']?.toString();
+      if (campaignId != null &&
+          campaignId.startsWith('local:') &&
+          Get.isRegistered<SessionService>()) {
+        final remote = Get.find<SessionService>().remoteIdOf(campaignId);
+        if (remote == null) {
+          throw StateError('WAIT: Plan en attente de campagne');
+        }
+        body['campaignId'] = remote;
+      }
+      await _client.post('/me/plans', body: body);
+      return;
+    }
+    var id = payload['id'] as String?;
+    if (id != null &&
+        id.startsWith('local:') &&
+        Get.isRegistered<SessionService>()) {
+      id = Get.find<SessionService>().remoteIdOf(id) ?? id;
+    }
+    if (id == null || id.startsWith('local:')) {
+      throw StateError('WAIT: Plan pas encore créé sur le serveur');
+    }
+    await _client.patch('/me/plans/$id',
+        body: payload['body'] as Map<String, dynamic>? ?? const {});
+  }
+
+  Future<void> _sendDossier(
+      String operation, Map<String, dynamic> payload) async {
+    final draft = Map<String, dynamic>.from(payload['draft'] as Map? ?? {});
+    if (operation == 'create') {
+      final scoopId = payload['scoopId'] as String? ?? '';
+      await _client
+          .post('/dossiers', body: {'scoopId': scoopId, 'draft': draft});
+      return;
+    }
+    var id = payload['dossierId'] as String?;
+    if (id == null || id.startsWith('local:')) {
+      throw StateError('WAIT: Dossier pas encore créé sur le serveur');
+    }
+    await _client.request('PUT', '/dossiers/$id', body: {'draft': draft});
+  }
+
+  Future<void> _sendHttp(Map<String, dynamic> payload) async {
+    final method = (payload['method'] as String?) ?? 'POST';
+    final path = payload['path'] as String?;
+    if (path == null) throw StateError('HTTP outbox sans path');
+    final filePath = payload['filePath'] as String?;
+    if (filePath != null) {
+      if (method == 'PUT') {
+        await _client.putFile(path, filePath,
+            field: payload['field'] as String? ?? 'file');
+      } else {
+        await _client.postFile(path, filePath,
+            field: payload['field'] as String? ?? 'file',
+            fields: {
+              for (final e in (payload['fields'] as Map? ?? const {}).entries)
+                '${e.key}': '${e.value}',
+            });
+      }
+      return;
+    }
+    await _client.request(method, path,
+        body: payload['body'] as Map<String, dynamic>?);
   }
 
   /// Résout ownerRemoteId si besoin, POST plot, reconcile remoteId local.
@@ -412,9 +710,9 @@ class OutboxService extends GetxService {
     final plotCode = payload['plotCode'] as String?;
 
     if (ownerClientId == 'MOI') {
-      // Pas de route d'écriture cultures producteur dans le contrat mobile.
+      // Pas de route d'écriture cultures producteur : reste en file (WAIT).
       throw StateError(
-          'WAIT: Cultures producteur gardées en local (route API absente)');
+          'WAIT: Cultures producteur gardées en local (route /me/crops absente)');
     }
 
     if (Get.isRegistered<SessionService>()) {

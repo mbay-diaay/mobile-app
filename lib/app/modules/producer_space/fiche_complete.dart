@@ -11,6 +11,8 @@ import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../core/phone_sn.dart';
 import '../../services/api_client.dart';
+import '../../services/offline.dart';
+import '../../services/outbox_service.dart';
 import '../../services/producer_me_service.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/choice_sheet.dart';
@@ -144,9 +146,22 @@ class _FicheCompleteViewState extends State<FicheCompleteView> {
     }
     setState(() => uploading = true);
     try {
-      await Get.find<ProducerMeService>().uploadMyPiece(file.path, kind: 'cni');
-      await d.loadFiche();
-      showToast('Photo de la CNI envoyée', icon: Symbols.check_circle_rounded);
+      var stored = file.path;
+      if (Get.isRegistered<OutboxService>()) {
+        stored = await Get.find<OutboxService>()
+            .persistCniPhoto(file.path, side: 'cni');
+        await Get.find<OutboxService>().enqueueGeneric(
+          entity: 'me_piece',
+          operation: 'upload',
+          payload: {'filePath': stored, 'kind': 'cni'},
+        );
+      }
+      if (!appOffline) {
+        await Get.find<ProducerMeService>().uploadMyPiece(stored, kind: 'cni');
+        await d.loadFiche();
+      }
+      showToast(appOffline ? 'offline.kept'.tr : 'Photo de la CNI envoyée',
+          icon: Symbols.check_circle_rounded);
     } on ApiException catch (e) {
       showToast(e.userMessage, icon: Symbols.error_rounded);
     } finally {
@@ -195,10 +210,10 @@ class _FicheCompleteViewState extends State<FicheCompleteView> {
       return;
     }
     try {
-      await Get.find<ProducerMeService>().patchMyProducer(body);
-      await d.loadFiche();
+      await d.patchFicheLocal(body);
       HapticFeedback.mediumImpact();
-      showToast('Fiche complétée', icon: Symbols.check_circle_rounded);
+      showToast(appOffline ? 'offline.kept'.tr : 'Fiche complétée',
+          icon: Symbols.check_circle_rounded);
       Get.back(result: true);
     } on ApiException catch (e) {
       setState(() => error = e.code == 'CNI_ALREADY_SET'

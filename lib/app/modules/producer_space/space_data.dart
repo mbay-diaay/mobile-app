@@ -1,13 +1,18 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../i18n/domain_labels.dart';
 import '../../services/api_client.dart';
 import '../../services/network_service.dart';
+import '../../services/offline.dart';
+import '../../services/outbox_service.dart';
 import '../../services/producer_me_service.dart';
+import '../../services/session_service.dart';
 
 export '../../i18n/domain_labels.dart';
 
@@ -331,6 +336,22 @@ class ProducerSpace extends GetxController {
       return;
     }
     try {
+      final keepExp = [
+        for (final e in expenses)
+          if (e.id.startsWith('local:')) e
+      ];
+      final keepSales = [
+        for (final s in sales)
+          if (s.id.startsWith('local:')) s
+      ];
+      final keepPlans = [
+        for (final p in plans)
+          if (p.id.startsWith('local:')) p
+      ];
+      final keepCamps = [
+        for (final c in campaigns)
+          if (c.id.startsWith('local:')) c
+      ];
       final s = await _api.summary();
       notLinked.value = false;
       _applySummary(s);
@@ -344,19 +365,17 @@ class ProducerSpace extends GetxController {
       credits.assignAll(creditsRaw.map(Credit.fromJson));
       plans.assignAll(plansRaw.map(Plan.fromJson));
       campaigns.assignAll(campaignsRaw.map(Campaign.fromJson));
+      expenses.insertAll(0, keepExp);
+      sales.insertAll(0, keepSales);
+      plans.insertAll(0, keepPlans);
+      campaigns.insertAll(0, keepCamps);
       await loadFiche();
       lastLoad.value = DateTime.now();
       fromCache.value = false;
-      await _saveSnapshot(
-        summary: s,
-        expensesRaw: expensesRaw,
-        salesRaw: salesRaw,
-        creditsRaw: creditsRaw,
-        plansRaw: plansRaw,
-        campaignsRaw: campaignsRaw,
-        ficheRaw: Map<String, dynamic>.from(fiche),
-        ficheMissingRaw: List<String>.from(ficheMissing),
-      );
+      if (Get.isRegistered<SessionService>()) {
+        unawaited(Get.find<SessionService>().markOnlineSuccess());
+      }
+      await _persistSnapshotNow();
     } on ApiException catch (e) {
       if (e.code == 'NOT_LINKED' || e.status == 404) {
         notLinked.value = true;
@@ -372,8 +391,7 @@ class ProducerSpace extends GetxController {
     } catch (e) {
       final ok = await _restoreSnapshot();
       fromCache.value = ok;
-      error.value =
-          ok ? null : 'Impossible de charger vos données.';
+      error.value = ok ? null : 'Impossible de charger vos données.';
       debugPrint('[ERROR][ProducerSpace.load] $e');
     } finally {
       loading.value = false;
@@ -381,42 +399,9 @@ class ProducerSpace extends GetxController {
     }
   }
 
-  Future<void> _saveSnapshot({
-    required Map<String, dynamic> summary,
-    required List<Map<String, dynamic>> expensesRaw,
-    required List<Map<String, dynamic>> salesRaw,
-    required List<Map<String, dynamic>> creditsRaw,
-    required List<Map<String, dynamic>> plansRaw,
-    required List<Map<String, dynamic>> campaignsRaw,
-    required Map<String, dynamic> ficheRaw,
-    required List<String> ficheMissingRaw,
-  }) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-          _kSnap,
-          jsonEncode({
-            'at': DateTime.now().toIso8601String(),
-            'summary': summary,
-            'expenses': expensesRaw,
-            'sales': salesRaw,
-            'credits': creditsRaw,
-            'plans': plansRaw,
-            'campaigns': campaignsRaw,
-            'fiche': ficheRaw,
-            'ficheMissing': ficheMissingRaw,
-            'notLinked': notLinked.value,
-            'dossierStatus': dossierStatus.value,
-          }));
-    } catch (e) {
-      debugPrint('[ERROR][ProducerSpace._saveSnapshot] $e');
-    }
-  }
-
   Future<bool> _restoreSnapshot() async {
     try {
-      final raw =
-          (await SharedPreferences.getInstance()).getString(_kSnap);
+      final raw = (await SharedPreferences.getInstance()).getString(_kSnap);
       if (raw == null) return false;
       final m = jsonDecode(raw) as Map<String, dynamic>;
       final summary = m['summary'];
@@ -448,9 +433,8 @@ class ProducerSpace extends GetxController {
       if (f is Map) {
         fiche.assignAll(Map<String, dynamic>.from(f));
       }
-      ficheMissing.assignAll([
-        for (final x in (m['ficheMissing'] as List? ?? const [])) '$x'
-      ]);
+      ficheMissing.assignAll(
+          [for (final x in (m['ficheMissing'] as List? ?? const [])) '$x']);
       lastLoad.value = DateTime.tryParse('${m['at'] ?? ''}');
       debugPrint(
           '[ProducerSpace] snapshot OK nExp=${expenses.length} nSales=${sales.length}');
@@ -511,27 +495,367 @@ class ProducerSpace extends GetxController {
   }
 
   Future<void> addExpense(Map<String, dynamic> body) async {
-    final created = await _api.createExpense(body);
-    expenses.insert(0, Expense.fromJson(created));
-    await _reloadSummary();
+    final localId = 'local:${const Uuid().v4()}';
+    final local = {
+      'id': localId,
+      ...body,
+      'enteredByProducer': true,
+    };
+    expenses.insert(0, Expense.fromJson(local));
+    expensesTotal.value += _int(body['amountFcfa']);
+    await _persistSnapshotNow();
+    if (Get.isRegistered<OutboxService>()) {
+      await Get.find<OutboxService>().enqueueGeneric(
+        entity: 'me_expense',
+        operation: 'create',
+        payload: {'body': body, 'localId': localId},
+        clientMutationId: localId,
+      );
+    }
+    if (appOffline) return;
+    try {
+      final created = await _api.createExpense(body);
+      final i = expenses.indexWhere((e) => e.id == localId);
+      if (i >= 0) expenses[i] = Expense.fromJson(created);
+      if (Get.isRegistered<SessionService>()) {
+        Get.find<SessionService>()
+            .reconcileLocalId(localId, '${created['id'] ?? ''}');
+      }
+      await _reloadSummary();
+      await _persistSnapshotNow();
+    } on ApiException catch (e) {
+      if (!e.isNetwork && e.code != 'NOT_FOUND') rethrow;
+    }
   }
 
   Future<void> cancelExpense(Expense e, String reason) async {
+    if (e.id.startsWith('local:')) {
+      expenses.removeWhere((x) => x.id == e.id);
+      expensesTotal.value = (expensesTotal.value - e.amount).clamp(0, 1 << 30);
+      await _persistSnapshotNow();
+      return;
+    }
+    if (appOffline) {
+      throw const ApiException(
+          'NETWORK', 'Pas de réseau : l’annulation partira au retour.');
+    }
     await _api.cancelExpense(e.id, reason: reason);
     expenses.removeWhere((x) => x.id == e.id);
     await _reloadSummary();
   }
 
   Future<void> addSale(Map<String, dynamic> body) async {
-    final created = await _api.createSale(body);
-    sales.insert(0, Sale.fromJson(created));
-    await _reloadSummary();
+    final localId = 'local:${const Uuid().v4()}';
+    final qty = _dbl(body['quantityKg']);
+    final price = _int(body['pricePerKgFcfa']);
+    final local = {
+      'id': localId,
+      ...body,
+      'totalFcfa': (qty * price).round(),
+      'enteredByProducer': true,
+      'validationStatus': 'à valider',
+    };
+    sales.insert(0, Sale.fromJson(local));
+    await _persistSnapshotNow();
+    if (Get.isRegistered<OutboxService>()) {
+      await Get.find<OutboxService>().enqueueGeneric(
+        entity: 'me_sale',
+        operation: 'create',
+        payload: {'body': body, 'localId': localId},
+        clientMutationId: localId,
+      );
+    }
+    if (appOffline) return;
+    try {
+      final created = await _api.createSale(body);
+      final i = sales.indexWhere((s) => s.id == localId);
+      if (i >= 0) sales[i] = Sale.fromJson(created);
+      await _reloadSummary();
+      await _persistSnapshotNow();
+    } on ApiException catch (e) {
+      if (!e.isNetwork && e.code != 'NOT_FOUND') rethrow;
+    }
   }
 
   Future<void> cancelSale(Sale s, String reason) async {
+    if (s.id.startsWith('local:')) {
+      sales.removeWhere((x) => x.id == s.id);
+      await _persistSnapshotNow();
+      return;
+    }
+    if (appOffline) {
+      throw const ApiException(
+          'NETWORK', 'Pas de réseau : l’annulation partira au retour.');
+    }
     await _api.cancelSale(s.id, reason: reason);
     sales.removeWhere((x) => x.id == s.id);
     await _reloadSummary();
   }
-}
 
+  /// Campagne locale puis file d’attente.
+  Future<Campaign> addCampaign({
+    required String name,
+    required String startDate,
+    required String endDate,
+    bool startNow = false,
+  }) async {
+    final localId = 'local:${const Uuid().v4()}';
+    final raw = {
+      'id': localId,
+      'name': name,
+      'startDate': startDate,
+      'endDate': endDate,
+      'status': startNow ? 'en cours' : 'planifiée',
+      'kind': 'personnelle',
+    };
+    final c = Campaign.fromJson(raw);
+    campaigns.insert(0, c);
+    await _persistSnapshotNow();
+    if (Get.isRegistered<OutboxService>()) {
+      await Get.find<OutboxService>().enqueueGeneric(
+        entity: 'me_campaign',
+        operation: 'create',
+        payload: {
+          'localId': localId,
+          'startNow': startNow,
+          'body': {
+            'name': name,
+            'startDate': startDate,
+            'endDate': endDate,
+          },
+        },
+        clientMutationId: localId,
+      );
+    }
+    if (appOffline) return c;
+    try {
+      final created = await _api.createCampaign(
+          name: name, startDate: startDate, endDate: endDate);
+      final id = '${created['id'] ?? ''}';
+      if (startNow && id.isNotEmpty) {
+        await _api.patchCampaignStatus(id, 'en cours');
+      }
+      final i = campaigns.indexWhere((x) => x.id == localId);
+      if (i >= 0) {
+        campaigns[i] = Campaign.fromJson({
+          ...created,
+          if (startNow) 'status': 'en cours',
+        });
+      }
+      if (Get.isRegistered<SessionService>() && id.isNotEmpty) {
+        Get.find<SessionService>().reconcileLocalId(localId, id);
+      }
+      await _persistSnapshotNow();
+      return campaigns.firstWhere((x) => x.id == id || x.id == localId);
+    } on ApiException catch (e) {
+      if (!e.isNetwork) rethrow;
+      return c;
+    }
+  }
+
+  Future<void> savePlanLocal({
+    Plan? existing,
+    required String campaign,
+    String? campaignId,
+    required List<Map<String, dynamic>> lines,
+    required String notes,
+  }) async {
+    final localId = existing?.id.startsWith('local:') == true
+        ? existing!.id
+        : (existing?.id.isNotEmpty == true
+            ? existing!.id
+            : 'local:${const Uuid().v4()}');
+    final raw = {
+      'id': localId,
+      'campaign': campaign,
+      'campaignId': campaignId ?? '',
+      'status': 'brouillon',
+      'notes': notes,
+      'campaignScope': 'personnelle',
+      'lines': lines,
+    };
+    final plan = Plan.fromJson(raw);
+    final i = plans.indexWhere((p) => p.id == localId);
+    if (i >= 0) {
+      plans[i] = plan;
+    } else {
+      plans.insert(0, plan);
+    }
+    await _persistSnapshotNow();
+    final isCreate = existing == null || existing.id.startsWith('local:');
+    if (Get.isRegistered<OutboxService>()) {
+      await Get.find<OutboxService>().enqueueOrReplace(
+        clientMutationId: 'me-plan:$localId',
+        entity: 'me_plan',
+        operation: isCreate ? 'create' : 'update',
+        payload: {
+          'id': localId,
+          'body': {
+            if (campaignId != null && campaignId.isNotEmpty)
+              'campaignId': campaignId,
+            'campaign': campaign,
+            'lines': lines,
+            'notes': notes,
+          },
+        },
+      );
+    }
+    if (appOffline) return;
+    try {
+      if (isCreate) {
+        await _api.createPlan({
+          if (campaignId != null && campaignId.isNotEmpty)
+            'campaignId': campaignId,
+          'campaign': campaign,
+          'lines': lines,
+          'notes': notes,
+        });
+      } else {
+        await _api.patchPlan(existing.id, {'lines': lines, 'notes': notes});
+      }
+      await load();
+    } on ApiException catch (e) {
+      if (e.code == 'PLAN_EXISTS') rethrow;
+      if (!e.isNetwork) rethrow;
+    }
+  }
+
+  Future<void> patchFicheLocal(Map<String, dynamic> body) async {
+    fiche.addAll(body);
+    ficheMissing.removeWhere(body.containsKey);
+    await _persistSnapshotNow();
+    if (Get.isRegistered<OutboxService>()) {
+      await Get.find<OutboxService>().enqueueOrReplace(
+        clientMutationId: 'me-producer',
+        entity: 'me_producer',
+        operation: 'update',
+        payload: {'body': body},
+      );
+    }
+    if (appOffline) return;
+    await _api.patchMyProducer(body);
+    await loadFiche();
+  }
+
+  Future<void> _persistSnapshotNow() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      Map<String, dynamic> summary = {
+        'producer': {
+          'producerName': producerName.value,
+          'producerId': producerId.value,
+        },
+        'expensesFcfa': expensesTotal.value,
+        'salesFcfa': salesTotal.value,
+        'salesPaidFcfa': salesPaid.value,
+        'salesPending': salesPending.value,
+        'salesRefused': salesRefused.value,
+        'creditsBalanceFcfa': creditsBalance.value,
+        'plotsCount': plotsCount.value,
+        'plotsAreaHa': plotsAreaHa.value,
+      };
+      final existing = prefs.getString(_kSnap);
+      if (existing != null) {
+        try {
+          final m = jsonDecode(existing) as Map<String, dynamic>;
+          if (m['summary'] is Map) {
+            summary = {
+              ...Map<String, dynamic>.from(m['summary'] as Map),
+              ...summary,
+            };
+          }
+        } catch (_) {}
+      }
+      await prefs.setString(
+          _kSnap,
+          jsonEncode({
+            'at': DateTime.now().toIso8601String(),
+            'summary': summary,
+            'expenses': [
+              for (final e in expenses)
+                {
+                  'id': e.id,
+                  'crop': e.crop,
+                  'campaign': e.campaign,
+                  'category': e.category,
+                  'label': e.label,
+                  'amountFcfa': e.amount,
+                  'expenseDate': e.date,
+                  'enteredByProducer': e.mine,
+                  'plotCode': e.plotCode,
+                },
+            ],
+            'sales': [
+              for (final s in sales)
+                {
+                  'id': s.id,
+                  'crop': s.crop,
+                  'campaign': s.campaign,
+                  'quantityKg': s.quantityKg,
+                  'pricePerKgFcfa': s.pricePerKg,
+                  'totalFcfa': s.total,
+                  'paidFcfa': s.paid,
+                  'paymentStatus': s.payment,
+                  'buyer': s.buyer,
+                  'channel': s.channel,
+                  'saleDate': s.date,
+                  'refusalReason': s.refusalReason,
+                  'enteredByProducer': s.mine,
+                  'validationStatus': switch (s.state) {
+                    SaleState.pending => 'à valider',
+                    SaleState.refused => 'refusée',
+                    _ => 'validée',
+                  },
+                },
+            ],
+            'credits': [
+              for (final c in credits)
+                {
+                  'id': c.id,
+                  'purpose': c.purpose,
+                  'amountFcfa': c.amount,
+                  'ratePct': c.ratePct,
+                  'totalDueFcfa': c.totalDue,
+                  'repaidFcfa': c.repaid,
+                  'grantedAt': c.grantedAt,
+                  'nextDueAt': c.nextDueAt,
+                  'status': c.status,
+                  'schedule': [
+                    for (final s in c.schedule)
+                      {'dueDate': s.$1, 'amountFcfa': s.$2},
+                  ],
+                },
+            ],
+            'plans': [
+              for (final p in plans)
+                {
+                  'id': p.id,
+                  'campaign': p.campaign,
+                  'campaignId': p.campaignId,
+                  'status': p.status,
+                  'notes': p.notes,
+                  'campaignScope': p.personal ? 'personnelle' : '',
+                  'lines': [for (final l in p.lines) l.raw],
+                },
+            ],
+            'campaigns': [
+              for (final c in campaigns)
+                {
+                  'id': c.id,
+                  'name': c.name,
+                  'startDate': c.startDate,
+                  'endDate': c.endDate,
+                  'status': c.status,
+                  'kind': c.personal ? 'personnelle' : '',
+                },
+            ],
+            'fiche': Map<String, dynamic>.from(fiche),
+            'ficheMissing': List<String>.from(ficheMissing),
+            'notLinked': notLinked.value,
+            'dossierStatus': dossierStatus.value,
+          }));
+    } catch (e) {
+      debugPrint('[ERROR][ProducerSpace._persistSnapshotNow] $e');
+    }
+  }
+}

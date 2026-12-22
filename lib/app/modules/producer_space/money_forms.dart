@@ -7,6 +7,7 @@ import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../services/api_client.dart';
+import '../../services/network_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
@@ -92,7 +93,10 @@ class _ExpenseFormViewState extends State<ExpenseFormView> {
       });
       HapticFeedback.mediumImpact();
       Get.back();
-      showToast('Charge enregistrée, ${fcfa(_value)}',
+      showToast(
+          Get.find<NetworkService>().online.value
+              ? 'Charge enregistrée, ${fcfa(_value)}'
+              : 'offline.kept'.tr,
           icon: Symbols.check_circle_rounded);
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.userMessage);
@@ -214,7 +218,11 @@ class _SaleFormViewState extends State<SaleFormView> {
       });
       HapticFeedback.mediumImpact();
       Get.back();
-      showToast('Vente envoyée à votre coopérative pour validation',
+      showToast(
+          Get.isRegistered<NetworkService>() &&
+                  !Get.find<NetworkService>().online.value
+              ? 'offline.kept'.tr
+              : 'Vente envoyée à votre coopérative pour validation',
           icon: Symbols.check_circle_rounded);
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.userMessage);
@@ -754,9 +762,7 @@ class _CropPicker extends StatelessWidget {
     return Wrap(spacing: 8, runSpacing: 8, children: [
       for (final c in all)
         FormChoice(
-            label: cropLabel(c),
-            on: value == c,
-            onTap: () => onChanged(c)),
+            label: cropLabel(c), on: value == c, onTap: () => onChanged(c)),
       FormChoice(
         label: custom ? value! : 'Autre…',
         icon: Symbols.edit_rounded,

@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/app_colors.dart';
@@ -10,8 +13,11 @@ import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
+
 import '../../services/api_client.dart';
 import '../../services/api_config.dart';
+import '../../services/offline.dart';
+import '../../services/outbox_service.dart';
 import '../../services/producers_service.dart';
 import '../../services/quality_service.dart';
 import '../../services/session_service.dart';
@@ -48,6 +54,10 @@ class ProducerDetailController extends GetxController {
     if (id == null) return;
     final api = Get.find<ProducersService>();
     recordError.value = null;
+    if (appOffline) {
+      await _restoreRecordCache(id);
+      return;
+    }
     try {
       final values = await api.detail(id);
       if (canEdit) values.addAll(await api.identity(id));
@@ -59,9 +69,51 @@ class ProducerDetailController extends GetxController {
         if (o['id'] == values['orgId']) orgName.value = o['name']?.toString();
       }
       pieces.assignAll(await api.pieces(id));
+      await _saveRecordCache(id, values, pieces.toList(), orgName.value);
     } on ApiException catch (e) {
       debugPrint('[ERROR][ProducerDetail.loadRecord] $e');
-      recordError.value = e.userMessage;
+      final ok = await _restoreRecordCache(id);
+      if (!ok) recordError.value = e.userMessage;
+    }
+  }
+
+  String _recordKey(String id) => 'producer_record_cache_$id';
+
+  Future<void> _saveRecordCache(String id, Map<String, dynamic> values,
+      List<Map<String, String>> pieces, String? org) async {
+    try {
+      await (await SharedPreferences.getInstance()).setString(
+          _recordKey(id),
+          jsonEncode({
+            'values': values,
+            'pieces': pieces,
+            'org': org,
+          }));
+    } catch (e) {
+      debugPrint('[ERROR][ProducerDetail._saveRecordCache] $e');
+    }
+  }
+
+  Future<bool> _restoreRecordCache(String id) async {
+    try {
+      final raw =
+          (await SharedPreferences.getInstance()).getString(_recordKey(id));
+      if (raw == null) {
+        recordError.value = 'offline.kept'.tr;
+        return false;
+      }
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      record.value = Map<String, dynamic>.from(m['values'] as Map? ?? {});
+      pieces.assignAll([
+        for (final p in (m['pieces'] as List? ?? const []))
+          if (p is Map) {for (final e in p.entries) '${e.key}': '${e.value}'},
+      ]);
+      orgName.value = m['org']?.toString();
+      recordError.value = null;
+      return true;
+    } catch (e) {
+      debugPrint('[ERROR][ProducerDetail._restoreRecordCache] $e');
+      return false;
     }
   }
 
@@ -364,8 +416,30 @@ class ProducerDetailController extends GetxController {
         action == 'camera' ? ImageSource.camera : ImageSource.gallery);
     if (path == null) return;
     savingPhoto.value = true;
-    final ok = await runWithRetry(() => api.uploadPhoto(remoteId, path),
-        title: 'Photo non envoyée');
+    String stored = path;
+    if (Get.isRegistered<OutboxService>()) {
+      stored = await Get.find<OutboxService>()
+          .persistCniPhoto(path, side: 'portrait');
+    }
+    if (Get.isRegistered<OutboxService>()) {
+      await Get.find<OutboxService>().enqueueGeneric(
+        entity: 'producer_piece',
+        operation: 'upload',
+        payload: {
+          'remoteId': remoteId,
+          'clientCode': p.value.code,
+          'filePath': stored,
+          'kind': 'photo',
+        },
+      );
+    }
+    if (appOffline) {
+      savingPhoto.value = false;
+      showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+      return;
+    }
+    final ok = await runWithRetry(() => api.uploadPhoto(remoteId, stored),
+        title: 'Photo non envoyée', acceptNetworkAsSuccess: true);
     savingPhoto.value = false;
     if (ok) {
       await loadRecord();
@@ -388,9 +462,29 @@ class ProducerDetailController extends GetxController {
     if (path == null) return;
     uploadingCni.value = true;
     try {
+      var stored = path;
+      if (Get.isRegistered<OutboxService>()) {
+        stored = await Get.find<OutboxService>()
+            .persistCniPhoto(path, side: front ? 'front' : 'back');
+        await Get.find<OutboxService>().enqueueGeneric(
+          entity: 'producer_piece',
+          operation: 'upload',
+          payload: {
+            'remoteId': remoteId,
+            'clientCode': p.value.code,
+            'filePath': stored,
+            'kind': 'cni',
+          },
+        );
+      }
+      if (appOffline) {
+        showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+        return;
+      }
       final ok = await runWithRetry(
-        () => Get.find<ProducersService>().uploadCniPhoto(remoteId, path),
+        () => Get.find<ProducersService>().uploadCniPhoto(remoteId, stored),
         title: 'Photo non envoyée',
+        acceptNetworkAsSuccess: true,
       );
       if (ok) {
         await loadRecord();

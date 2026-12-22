@@ -7,6 +7,8 @@ import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../services/api_client.dart';
+import '../../services/offline.dart';
+import '../../services/outbox_service.dart';
 import '../../services/producer_me_service.dart';
 import '../../widgets/layout.dart';
 import '../../widgets/animations.dart';
@@ -849,11 +851,43 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
       });
       return;
     }
-    final me = Get.find<ProducerMeService>();
+    final d = Get.find<ProducerSpace>();
     final edit = widget.edit;
     if (edit != null) {
       try {
-        await me.updateCampaign(edit.id,
+        if (edit.id.startsWith('local:') || appOffline) {
+          final i = d.campaigns.indexWhere((c) => c.id == edit.id);
+          if (i >= 0) {
+            d.campaigns[i] = Campaign.fromJson({
+              'id': edit.id,
+              'name': n,
+              'startDate': isoDay(start),
+              'endDate': isoDay(end),
+              'status': edit.status,
+              'kind': edit.personal ? 'personnelle' : '',
+            });
+          }
+          if (Get.isRegistered<OutboxService>() &&
+              !edit.id.startsWith('local:')) {
+            await Get.find<OutboxService>().enqueueGeneric(
+              entity: 'me_campaign',
+              operation: 'update',
+              payload: {
+                'id': edit.id,
+                'body': {
+                  'name': n,
+                  'startDate': isoDay(start),
+                  'endDate': isoDay(end),
+                },
+              },
+            );
+          }
+          showToast(appOffline ? 'offline.kept'.tr : 'Campagne modifiée',
+              icon: Symbols.check_circle_rounded);
+          Get.back(result: true);
+          return;
+        }
+        await Get.find<ProducerMeService>().updateCampaign(edit.id,
             name: n, startDate: isoDay(start), endDate: isoDay(end));
         showToast('Campagne modifiée', icon: Symbols.check_circle_rounded);
         Get.back(result: true);
@@ -863,13 +897,15 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
       return;
     }
     try {
-      final c = await me.createCampaign(
-          name: n, startDate: isoDay(start), endDate: isoDay(end));
-      final id = '${c['id'] ?? ''}';
-      if (startNow && id.isNotEmpty) {
-        await me.patchCampaignStatus(id, 'en cours');
-      }
-      showToast(startNow ? 'Campagne créée et démarrée' : 'Campagne créée',
+      await d.addCampaign(
+          name: n,
+          startDate: isoDay(start),
+          endDate: isoDay(end),
+          startNow: startNow);
+      showToast(
+          appOffline
+              ? 'offline.kept'.tr
+              : (startNow ? 'Campagne créée et démarrée' : 'Campagne créée'),
           icon: Symbols.check_circle_rounded);
       Get.back(result: true);
     } on ApiException catch (e) {

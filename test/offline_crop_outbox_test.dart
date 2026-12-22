@@ -36,9 +36,14 @@ void main() {
     expect(
         OutboxRetry.isLegacyCommerceMissing(
             'commerce', '404 NOT_FOUND /commerce/entries'),
-        isTrue);
-    expect(OutboxRetry.isLegacyCommerceMissing('crops', '404 NOT_FOUND /crops'),
         isFalse);
+    expect(
+        OutboxRetry.isMissingWriteRoute(
+            'commerce', '404 NOT_FOUND /commerce/entries'),
+        isTrue);
+    expect(OutboxRetry.isMissingWriteRoute('crops', '404 NOT_FOUND /crops'),
+        isTrue);
+    expect(OutboxRetry.isTransient('WAIT: Cultures producteur'), isTrue);
   });
 
   test('Drift v5 : cultures et parcelle producteur survivent', () async {

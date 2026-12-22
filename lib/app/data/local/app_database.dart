@@ -232,6 +232,23 @@ class AppDatabase extends _$AppDatabase {
   Future<void> deletePlot(String clientId) =>
       (delete(localPlots)..where((t) => t.clientId.equals(clientId))).go();
 
+  Future<void> deleteProducerRow(String code) =>
+      (delete(localProducers)..where((t) => t.code.equals(code))).go();
+
+  /// Annule les mutations encore ouvertes dont le payload contient [needle]
+  /// (ex. parcelle jamais envoyée, puis supprimée).
+  Future<int> cancelPendingContaining(String needle) {
+    return (update(outboxEntries)
+          ..where((t) =>
+              t.payloadJson.contains(needle) &
+              (t.status.equals('pending') | t.status.equals('error'))))
+        .write(OutboxEntriesCompanion(
+      status: const Value('sent'),
+      lastError: const Value('annulé localement'),
+      updatedAt: Value(DateTime.now()),
+    ));
+  }
+
   Future<void> upsertCropPlan(LocalCropPlansCompanion row) =>
       into(localCropPlans).insertOnConflictUpdate(row);
 

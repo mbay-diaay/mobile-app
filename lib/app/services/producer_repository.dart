@@ -275,7 +275,18 @@ class ProducerRepository extends GetxService {
 
   Future<void> clearCache() async {
     syncedAt.value = null;
-    (await SharedPreferences.getInstance()).remove(_kCache);
+    final prefs = await SharedPreferences.getInstance();
+    for (final k in prefs.getKeys().toList()) {
+      if (k == _kCache ||
+          k.startsWith('${_kCache}_') ||
+          k == _kLastKey ||
+          k.startsWith('organisations_cache_') ||
+          k.startsWith('producer_record_cache_') ||
+          k == 'producer_space_snapshot_v1' ||
+          k == 'producer_dossier_cache_v1') {
+        await prefs.remove(k);
+      }
+    }
   }
 
   /// Mapping `ProducerDto` OpenAPI → modèle UI.

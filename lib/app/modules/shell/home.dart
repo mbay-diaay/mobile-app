@@ -88,6 +88,14 @@ class _HomeOffline extends StatelessWidget {
             ),
           ]),
           const SizedBox(height: 16),
+          Obx(() => !s.offlineExpired.value
+              ? const SizedBox.shrink()
+              : Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text('offline.expired'.tr,
+                      style: jakarta(12.5,
+                          color: AppColors.white(.85), height: 1.35)),
+                )),
           Obx(() => s.toFix.isEmpty
               ? const SizedBox.shrink()
               : FadeSlideIn(
@@ -185,7 +193,8 @@ class _HomeOffline extends StatelessWidget {
                     bg: AppColors.amberIconBg,
                     fg: AppColors.amberIcon,
                     title: 'home.todo'.tr,
-                    sub: 'home.todosCount'.trParams({'count': '${s.todoCount.value}'}),
+                    sub: 'home.todosCount'
+                        .trParams({'count': '${s.todoCount.value}'}),
                     onTap: () => _goTab(3),
                   ),
                 ),
@@ -293,9 +302,8 @@ class _HomeOffline extends StatelessWidget {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                        'home.pendingCount'.trParams({
-                                          'count': '${s.pending.length}'
-                                        }),
+                                        'home.pendingCount'.trParams(
+                                            {'count': '${s.pending.length}'}),
                                         style: jakarta(15,
                                             weight: FontWeight.w800,
                                             color: AppColors.amberInk)),
@@ -454,7 +462,8 @@ class _HomeOnline extends StatelessWidget {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                      'home.pendingCount'.trParams({'count': '${s.pending.length}'}),
+                                      'home.pendingCount'.trParams(
+                                          {'count': '${s.pending.length}'}),
                                       style: jakarta(15,
                                           weight: FontWeight.w800,
                                           color: AppColors.amberInk)),
@@ -548,8 +557,7 @@ class _History extends StatelessWidget {
                   style: mono(10,
                       weight: FontWeight.w700, color: AppColors.muted)),
               const SizedBox(width: 8),
-              Text('${items.length}',
-                  style: mono(10, color: AppColors.faint)),
+              Text('${items.length}', style: mono(10, color: AppColors.faint)),
               const SizedBox(width: 8),
               const Expanded(
                   child: Divider(

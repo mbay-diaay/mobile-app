@@ -245,6 +245,12 @@ const Map<String, String> brouillonsWo = {
   'sync.deadHint': 'Jéem yu bari. Njoxe yi des nañu ci telefon bi.',
   'sync.errorsTitle': 'Yónnee yu jaarul',
   'offline.kept': 'Des na ci telefon bi, dinañu yónnee bu reseau dellu.',
+  'offline.expired':
+      'Amul synchro 7 fan. Dellul so reseau dellu. Bind yi des nañu ci telefon.',
+  'offline.cropsWait':
+      'Cultures des nañu ci telefon. Yónnee bu beykat xaar na yoon API.',
+  'offline.commerceWait':
+      'Jaay walla njëg des na. Yónnee commerce xaar na yoon API.',
   'crops.save': 'Buubal ngir aar',
   'auth.prod.phoneOnly': 'Dugg ak numéro telefon, amul e-mail.',
   'auth.tech.byEmail': 'Kont e-mail (test)',
