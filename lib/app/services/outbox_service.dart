@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 import '../data/local/app_database.dart';
 import 'api_client.dart';
 import 'network_service.dart';
+import 'outbox_retry.dart';
 import 'producers_service.dart';
 import 'session_service.dart';
 
@@ -25,9 +26,13 @@ class OutboxService extends GetxService {
   final _uuid = const Uuid();
   final flushing = false.obs;
   final lastError = RxnString();
+  final pendingCount = 0.obs;
+  final errorCount = 0.obs;
+  final deadCount = 0.obs;
   Worker? _netWorker;
+  Timer? _retryTimer;
 
-  static const maxAttempts = 5;
+  static const maxAttempts = OutboxRetry.maxAttempts;
 
   @override
   void onInit() {
@@ -38,12 +43,14 @@ class OutboxService extends GetxService {
         if (online == true) unawaited(flush());
       });
     }
+    unawaited(refreshCounts());
     unawaited(Future<void>.delayed(const Duration(seconds: 2), flush));
   }
 
   @override
   void onClose() {
     _netWorker?.dispose();
+    _retryTimer?.cancel();
     super.onClose();
   }
 
@@ -64,6 +71,7 @@ class OutboxService extends GetxService {
       operation: 'create',
       payloadJson: jsonEncode(_tagged(payload)),
     );
+    await refreshCounts();
     return id;
   }
 
@@ -80,7 +88,38 @@ class OutboxService extends GetxService {
       operation: operation,
       payloadJson: jsonEncode(_tagged(payload)),
     );
+    await refreshCounts();
     return id;
+  }
+
+  /// Une seule entrée ouverte par identifiant stable (ex. cultures d'une parcelle).
+  Future<String> enqueueOrReplace({
+    required String clientMutationId,
+    required String entity,
+    required String operation,
+    required Map<String, dynamic> payload,
+  }) async {
+    await _db.upsertPendingOutbox(
+      clientMutationId: clientMutationId,
+      entity: entity,
+      operation: operation,
+      payloadJson: jsonEncode(_tagged(payload)),
+    );
+    await refreshCounts();
+    return clientMutationId;
+  }
+
+  Future<void> refreshCounts() async {
+    try {
+      final rows = await _db.unfinishedOutbox();
+      pendingCount.value = rows
+          .where((e) => e.status == 'pending' || e.status == 'error')
+          .length;
+      errorCount.value = rows.where((e) => e.status == 'error').length;
+      deadCount.value = rows.where((e) => e.status == 'dead').length;
+    } catch (e) {
+      debugPrint('[ERROR][OutboxService.refreshCounts] $e');
+    }
   }
 
   /// Copie une photo CNI hors du cache temporaire vers le stockage app.
@@ -109,60 +148,102 @@ class OutboxService extends GetxService {
     flushing.value = true;
     lastError.value = null;
     var ok = 0;
+    DateTime? soonestRetry;
     try {
       final pending = await _db.pendingOutbox();
-      // Producteurs d'abord (les plots dépendent de ownerRemoteId).
+      // Producteurs d'abord, puis parcelles, puis cultures (dépendent du plot).
       pending.sort((a, b) {
         int rank(OutboxEntry e) {
           if (e.entity == 'producer' && e.operation == 'create') return 0;
           if (e.entity == 'plot' && e.operation == 'create') return 1;
           if (e.entity == 'plot' && e.operation == 'validate') return 2;
-          return 3;
+          if (e.entity == 'crops') return 3;
+          return 4;
         }
 
         final c = rank(a).compareTo(rank(b));
         return c != 0 ? c : a.createdAt.compareTo(b.createdAt);
       });
+      final now = DateTime.now();
       for (final entry in pending) {
-        final attempts = _attemptsOf(entry);
-        if (attempts >= maxAttempts) {
+        if (entry.nextAttemptAt != null && entry.nextAttemptAt!.isAfter(now)) {
+          soonestRetry = _earlier(soonestRetry, entry.nextAttemptAt);
+          continue;
+        }
+        final attempts =
+            entry.attempts > 0 ? entry.attempts : _attemptsOf(entry);
+        if (attempts >= maxAttempts && entry.status == 'error') {
           await _db.markOutbox(entry.id,
-              status: 'dead', error: 'Trop de tentatives ($attempts)');
+              status: 'dead',
+              error: 'Trop de tentatives ($attempts)',
+              attempts: attempts);
           continue;
         }
         try {
           await _dispatch(entry);
-          await _db.markOutbox(entry.id, status: 'sent');
+          await _db.markOutbox(entry.id,
+              status: 'sent', attempts: attempts, clearNextAttempt: true);
           ok++;
         } catch (e) {
           debugPrint('[ERROR][OutboxService.flush] $e');
           final msg = e.toString();
-          // Création fiche = dossiers (choix A) : on rejoue les erreurs.
-          // Seules les routes commerce legacy encore absentes restent skipped.
-          final isProducerCreate =
-              entry.entity == 'producer' && entry.operation == 'create';
-          final isLegacyMissing = !isProducerCreate &&
-              (msg.contains('NOT_FOUND') || msg.contains('404')) &&
-              (msg.contains('/commerce/') || msg.contains('commerce'));
-          if (isLegacyMissing) {
+          if (OutboxRetry.isLegacyCommerceMissing(entry.entity, msg)) {
             await _db.markOutbox(entry.id, status: 'skipped', error: msg);
+            continue;
+          }
+          final transient = OutboxRetry.isTransient(msg) ||
+              (e is ApiException && e.isNetwork);
+          final nextAttempts = transient ? attempts : attempts + 1;
+          if (!transient && nextAttempts >= maxAttempts) {
+            await _db.markOutbox(entry.id,
+                status: 'dead',
+                error: 'attempt=$nextAttempts|$msg',
+                attempts: nextAttempts,
+                clearNextAttempt: true);
           } else {
+            final wait =
+                OutboxRetry.delayFor(transient ? attempts + 1 : nextAttempts);
+            final nextAt = DateTime.now().add(wait);
             await _db.markOutbox(
               entry.id,
-              status: 'error',
-              error: 'attempt=${attempts + 1}|$msg',
+              status: transient ? 'pending' : 'error',
+              error: 'attempt=$nextAttempts|$msg',
+              attempts: nextAttempts,
+              nextAttemptAt: nextAt,
             );
+            soonestRetry = _earlier(soonestRetry, nextAt);
           }
           lastError.value = msg;
         }
       }
     } finally {
       flushing.value = false;
+      await refreshCounts();
+      if (Get.isRegistered<SessionService>()) {
+        unawaited(Get.find<SessionService>().refreshPendingFromOutbox());
+      }
+      _scheduleRetry(soonestRetry);
     }
     return ok;
   }
 
+  DateTime? _earlier(DateTime? a, DateTime? b) {
+    if (a == null) return b;
+    if (b == null) return a;
+    return a.isBefore(b) ? a : b;
+  }
+
+  void _scheduleRetry(DateTime? at) {
+    _retryTimer?.cancel();
+    if (at == null) return;
+    final wait = at.difference(DateTime.now());
+    _retryTimer = Timer(wait.isNegative ? Duration.zero : wait, () {
+      unawaited(flush());
+    });
+  }
+
   int _attemptsOf(OutboxEntry entry) {
+    if (entry.attempts > 0) return entry.attempts;
     final err = entry.lastError ?? '';
     final m = RegExp(r'attempt=(\d+)').firstMatch(err);
     if (m != null) return int.tryParse(m.group(1)!) ?? 0;
@@ -265,6 +346,10 @@ class OutboxService extends GetxService {
           body: payload['body'] as Map<String, dynamic>? ?? const {});
       return;
     }
+    if (entry.entity == 'crops') {
+      await _sendCrops(payload);
+      return;
+    }
     final path = payload['path'] as String?;
     if (path != null) {
       await _client.post(path,
@@ -303,7 +388,7 @@ class OutboxService extends GetxService {
     if (path == null) {
       // Fiche pas encore sync : on reporte (reste pending).
       throw StateError(
-          'Plot en attente de fiche producteur ($ownerClientId)');
+          'WAIT: Plot en attente de fiche producteur ($ownerClientId)');
     }
     if (!body.containsKey('clientMutationId')) {
       body['clientMutationId'] = payload['clientMutationId'] ?? clientId;
@@ -315,6 +400,76 @@ class OutboxService extends GetxService {
         Get.isRegistered<SessionService>()) {
       Get.find<SessionService>()
           .reconcilePlotCreate(clientId: clientId, remoteId: remoteId);
+    }
+  }
+
+  /// Envoie les cultures d'une parcelle déjà connue du serveur.
+  Future<void> _sendCrops(Map<String, dynamic> payload) async {
+    final ownerClientId = payload['ownerClientId'] as String?;
+    var ownerRemoteId = payload['ownerRemoteId'] as String?;
+    var plotRemoteId = payload['plotRemoteId'] as String?;
+    final plotClientId = payload['plotClientId'] as String?;
+    final plotCode = payload['plotCode'] as String?;
+
+    if (ownerClientId == 'MOI') {
+      // Pas de route d'écriture cultures producteur dans le contrat mobile.
+      throw StateError(
+          'WAIT: Cultures producteur gardées en local (route API absente)');
+    }
+
+    if (Get.isRegistered<SessionService>()) {
+      final session = Get.find<SessionService>();
+      if (ownerRemoteId == null && ownerClientId != null) {
+        ownerRemoteId = session.producers
+            .firstWhereOrNull((p) => p.code == ownerClientId)
+            ?.remoteId;
+      }
+      if (plotRemoteId == null && ownerClientId != null && plotCode != null) {
+        plotRemoteId = session.plots[ownerClientId]
+            ?.firstWhereOrNull(
+                (p) => p.code == plotCode || p.localId == plotClientId)
+            ?.remoteId;
+      }
+    }
+    if (plotRemoteId == null && plotClientId != null) {
+      plotRemoteId = (await _db.plotByClientId(plotClientId))?.remoteId;
+    }
+    if (plotRemoteId == null && plotCode != null) {
+      plotRemoteId = (await _db.plotByCode(plotCode))?.remoteId;
+    }
+    if (ownerRemoteId == null || plotRemoteId == null) {
+      throw StateError('WAIT: Cultures en attente de parcelle ($plotCode)');
+    }
+
+    const seasons = ['chn', 'cs'];
+    final removed = (payload['removed'] as List? ?? const [])
+        .map((e) => e.toString())
+        .where((id) => id.isNotEmpty);
+    for (final id in removed) {
+      await _client.request('DELETE', '/producers/$ownerRemoteId/crops/$id');
+    }
+    final crops = payload['crops'] as List? ?? const [];
+    for (final raw in crops) {
+      final c = Map<String, dynamic>.from(raw as Map);
+      final season = (c['season'] as num?)?.toInt() ?? 0;
+      final body = {
+        'name': c['name'],
+        if ((c['variety'] as String?)?.isNotEmpty ?? false)
+          'variety': c['variety'],
+        'season': seasons[season.clamp(0, 1)],
+        'sharePct': c['sharePct'] ?? c['share'],
+      };
+      final remoteId = c['remoteId'] as String?;
+      if (remoteId == null || remoteId.isEmpty) {
+        await _client.post('/producers/$ownerRemoteId/crops',
+            body: {...body, 'plotId': plotRemoteId});
+      } else {
+        await _client.patch('/producers/$ownerRemoteId/crops/$remoteId',
+            body: body);
+      }
+    }
+    if (plotCode != null && Get.isRegistered<SessionService>()) {
+      await Get.find<SessionService>().markCropsSynced(plotCode);
     }
   }
 }

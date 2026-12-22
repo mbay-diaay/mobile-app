@@ -14,6 +14,7 @@ import '../data/commerce_catalog.dart';
 import '../data/crop_catalog.dart';
 import '../data/mock_data.dart';
 import '../data/local/app_database.dart';
+import '../data/local/crop_plan_codec.dart';
 import 'api_client.dart';
 import 'auth_service.dart';
 import 'network_service.dart';
@@ -316,7 +317,7 @@ class SessionService extends GetxService {
   final plots = <String, List<Plot>>{}.obs; // clé : code producteur
 
   /// Cultures déclarées par parcelle (clé : code parcelle) et par saison
-  /// (0 = campagne horticole, 1 = contre-saison). Gardées en mémoire, hors ligne.
+  /// (0 = campagne horticole, 1 = contre-saison). Persistées dans Drift.
   final cropPlans = <String, Map<int, List<Crop>>>{}.obs;
   final toFix = <SyncIssue>[].obs;
   final pending = <PendingItem>[].obs;
@@ -803,7 +804,17 @@ class SessionService extends GetxService {
     applyServerProducers(cached);
     await hydrateLocalProducers();
     await hydrateLocalPlots();
+    await hydrateLocalCropPlans();
     await hydrateCommerce();
+    await refreshPendingFromOutbox();
+  }
+
+  /// Espace producteur : parcelles MOI + cultures + file, sans l'annuaire tech.
+  Future<void> restoreProducerSpace() async {
+    await migrateProducerPlotsFromPrefs();
+    await hydrateLocalPlots();
+    await hydrateLocalCropPlans();
+    await refreshPendingFromOutbox();
   }
 
   /// Réinjecte le journal Drift (`LocalCommerce`) en mémoire.
@@ -1268,6 +1279,11 @@ class SessionService extends GetxService {
   Future<void> deleteProducer(Producer p) async {
     for (final pl in plots[p.code] ?? const <Plot>[]) {
       cropPlans.remove(pl.code);
+      if (Get.isRegistered<AppDatabase>()) {
+        unawaited(Get.find<AppDatabase>()
+            .deleteCropPlans(pl.code, tenantId: _activeTenantId));
+        unawaited(Get.find<AppDatabase>().deletePlot(pl.localId));
+      }
     }
     plots.remove(p.code);
     producers.removeWhere((x) => x.code == p.code);
@@ -1289,6 +1305,12 @@ class SessionService extends GetxService {
       for (final pl in list)
         pl.code == plot.code ? pl.copyWith(label: name, areaHa: areaHa) : pl
     ];
+    final updated =
+        plots[owner.code]?.firstWhereOrNull((pl) => pl.code == plot.code);
+    if (updated != null) {
+      unawaited(persistLocalPlot(owner, updated,
+          syncStatus: updated.remoteId == null ? 'pending' : 'synced'));
+    }
   }
 
   /// Supprime une parcelle et ses cultures.
@@ -1302,6 +1324,11 @@ class SessionService extends GetxService {
         if (pl.code != plot.code) pl
     ];
     cropPlans.remove(plot.code);
+    if (Get.isRegistered<AppDatabase>()) {
+      unawaited(Get.find<AppDatabase>()
+          .deleteCropPlans(plot.code, tenantId: _activeTenantId));
+      unawaited(Get.find<AppDatabase>().deletePlot(plot.localId));
+    }
     refreshTodoCount();
   }
 
@@ -1363,12 +1390,20 @@ class SessionService extends GetxService {
       'page': 1,
     }) as Map<String, dynamic>;
     final items = data['items'] as List? ?? const [];
+    final pendingCrops = Get.isRegistered<AppDatabase>()
+        ? await Get.find<AppDatabase>()
+            .pendingCropPlotCodes(tenantId: _activeTenantId)
+        : <String>{};
     final server = <Plot>[];
     for (final j in items) {
       final m = j as Map<String, dynamic>;
       final plot = _plotFromApi(m);
-      _hydrateCropsFromPlot(m, plot.code);
+      if (!pendingCrops.contains(plot.code)) {
+        _hydrateCropsFromPlot(m, plot.code);
+        unawaited(persistCropPlans(p, plot.code, syncStatus: 'synced'));
+      }
       server.add(_withCrops(plot));
+      unawaited(persistLocalPlot(p, plot, syncStatus: 'synced'));
     }
     final localPending = await _localPendingPlots(p.code);
     final serverIds = {
@@ -1408,7 +1443,9 @@ class SessionService extends GetxService {
       final rows = await Get.find<AppDatabase>()
           .plotsForOwner(ownerClientId, tenantId: _activeTenantId);
       if (rows.isEmpty) return;
-      plots[ownerClientId] = [for (final r in rows) _withCrops(_plotFromLocal(r))];
+      plots[ownerClientId] = [
+        for (final r in rows) _withCrops(_plotFromLocal(r))
+      ];
       refreshTodoCount();
     } catch (e) {
       debugPrint('[ERROR][SessionService._applyLocalPlotsForOwner] $e');
@@ -1449,6 +1486,194 @@ class SessionService extends GetxService {
     }
   }
 
+  /// Réinjecte les cultures Drift (cold start hors ligne).
+  Future<void> hydrateLocalCropPlans() async {
+    if (!Get.isRegistered<AppDatabase>()) return;
+    try {
+      final rows =
+          await Get.find<AppDatabase>().allCropPlans(tenantId: _activeTenantId);
+      if (rows.isEmpty) return;
+      final byPlot = <String, Map<int, List<Crop>>>{};
+      for (final r in rows) {
+        final raw = jsonDecode(r.cropsJson);
+        if (raw is! List) continue;
+        (byPlot[r.plotCode] ??= {})[r.season] = cropsFromJsonList(raw);
+      }
+      for (final e in byPlot.entries) {
+        if (cropPlans.containsKey(e.key) &&
+            (cropPlans[e.key]?.isNotEmpty ?? false)) {
+          continue;
+        }
+        cropPlans[e.key] = e.value;
+      }
+      cropPlans.refresh();
+      refreshTodoCount();
+      debugPrint('[SESSION] hydrateLocalCropPlans n=${byPlot.length}');
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.hydrateLocalCropPlans] $e');
+    }
+  }
+
+  /// Écrit le plan de cultures d'une parcelle (toutes saisons).
+  Future<void> persistCropPlans(
+    Producer owner,
+    String plotCode, {
+    String syncStatus = 'pending',
+  }) async {
+    if (!Get.isRegistered<AppDatabase>()) return;
+    try {
+      final db = Get.find<AppDatabase>();
+      final tenant = _activeTenantId ?? '';
+      final plan = cropPlans[plotCode] ?? const <int, List<Crop>>{};
+      if (plan.isEmpty) {
+        await db.deleteCropPlans(plotCode, tenantId: _activeTenantId);
+        return;
+      }
+      for (final e in plan.entries) {
+        await db.upsertCropPlan(LocalCropPlansCompanion(
+          plotCode: drift.Value(plotCode),
+          season: drift.Value(e.key),
+          cropsJson: drift.Value(jsonEncode(cropsToJsonList(e.value))),
+          ownerClientId: drift.Value(owner.code),
+          syncStatus: drift.Value(syncStatus),
+          tenantId: drift.Value(tenant),
+          updatedAt: drift.Value(DateTime.now()),
+        ));
+      }
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.persistCropPlans] $e');
+    }
+  }
+
+  Future<void> markCropsSynced(String plotCode) async {
+    if (!Get.isRegistered<AppDatabase>()) return;
+    try {
+      await Get.find<AppDatabase>()
+          .markCropPlansSynced(plotCode, tenantId: _activeTenantId);
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.markCropsSynced] $e');
+    }
+  }
+
+  /// Importe les parcelles / cultures producteur encore en SharedPreferences.
+  Future<void> migrateProducerPlotsFromPrefs() async {
+    const owner = 'MOI';
+    try {
+      final existing = Get.isRegistered<AppDatabase>()
+          ? await Get.find<AppDatabase>()
+              .plotsForOwner(owner, tenantId: _activeTenantId)
+          : const [];
+      if (existing.isNotEmpty) {
+        await _prefs.remove('producer_space.my_plots');
+        await _prefs.remove('producer_space.my_crops');
+        return;
+      }
+      final raw = _prefs.getString('producer_space.my_plots');
+      if (raw != null) {
+        final items = (jsonDecode(raw) as List).cast<Map<String, dynamic>>();
+        const ownerPlot = Producer(
+          initials: 'MOI',
+          name: 'Moi',
+          village: '',
+          age: 0,
+          tint: AppColors.lime,
+          code: owner,
+        );
+        for (final j in items) {
+          final status = (j['status'] as String?) ?? 'Relevée';
+          final plot = Plot(
+            (j['code'] as String?) ?? 'PA',
+            (j['area'] as String?) ?? '',
+            (j['crops'] as String?) ?? '',
+            status,
+            AppColors.blueSoft,
+            AppColors.blueInk,
+            areaHa: (j['areaHa'] as num?)?.toDouble() ?? 0,
+            lat: (j['lat'] as num?)?.toDouble(),
+            lng: (j['lng'] as num?)?.toDouble(),
+            label: j['label'] as String?,
+            remoteId: j['remoteId'] as String?,
+            clientId: (j['code'] as String?) ?? 'PA',
+          );
+          await persistLocalPlot(ownerPlot, plot,
+              syncStatus: plot.remoteId == null ? 'pending' : 'synced');
+        }
+      }
+      final rawCrops = _prefs.getString('producer_space.my_crops');
+      if (rawCrops != null) {
+        final m = (jsonDecode(rawCrops) as Map).cast<String, dynamic>();
+        m.forEach((code, seasons) {
+          cropPlans[code] = {
+            for (final e in (seasons as Map).entries)
+              int.parse(e.key as String): [
+                for (final c in (e.value as List).cast<Map<String, dynamic>>())
+                  cropFromJson(c),
+              ],
+          };
+        });
+        const ownerPlot = Producer(
+          initials: 'MOI',
+          name: 'Moi',
+          village: '',
+          age: 0,
+          tint: AppColors.lime,
+          code: owner,
+        );
+        for (final code in m.keys) {
+          await persistCropPlans(ownerPlot, code, syncStatus: 'pending');
+        }
+      }
+      await _prefs.remove('producer_space.my_plots');
+      await _prefs.remove('producer_space.my_crops');
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.migrateProducerPlotsFromPrefs] $e');
+    }
+  }
+
+  /// Aligne la file UI sur l'outbox Drift (survit au kill app).
+  Future<void> refreshPendingFromOutbox() async {
+    if (!Get.isRegistered<AppDatabase>()) return;
+    try {
+      final rows = await Get.find<AppDatabase>().unfinishedOutbox();
+      final fromOutbox = [
+        for (final e in rows)
+          PendingItem(_iconForOutbox(e.entity), _labelForOutbox(e)),
+      ];
+      final outboxLabels = {for (final p in fromOutbox) p.label};
+      pending.assignAll([
+        ...fromOutbox,
+        for (final p in pending)
+          if (!outboxLabels.contains(p.label) &&
+              !p.label.startsWith('Nouvelle fiche') &&
+              !p.label.startsWith('Parcelle'))
+            p,
+      ]);
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.refreshPendingFromOutbox] $e');
+    }
+  }
+
+  IconData _iconForOutbox(String entity) => switch (entity) {
+        'producer' => Symbols.person_add_rounded,
+        'plot' => Symbols.pentagon_rounded,
+        'crops' => Symbols.eco_rounded,
+        'commerce' => Symbols.payments_rounded,
+        _ => Symbols.cloud_upload_rounded,
+      };
+
+  String _labelForOutbox(OutboxEntry e) {
+    final base = switch ('${e.entity}/${e.operation}') {
+      'producer/create' => 'Nouvelle fiche',
+      'plot/create' => 'Parcelle relevée',
+      'plot/validate' => 'Géométrie validée',
+      'crops/sync' || 'crops/create' => 'Cultures déclarées',
+      _ => '${e.entity} · ${e.operation}',
+    };
+    if (e.status == 'dead') return '$base · échec';
+    if (e.status == 'error') return '$base · à renvoyer';
+    return base;
+  }
+
   Plot _plotFromLocal(LocalPlot r) {
     return Plot(
       r.code,
@@ -1475,7 +1700,9 @@ class SessionService extends GetxService {
   }) async {
     if (!Get.isRegistered<AppDatabase>()) return;
     try {
-      await Get.find<AppDatabase>().upsertPlot(LocalPlotsCompanion(
+      final db = Get.find<AppDatabase>();
+      final existing = await db.plotByClientId(plot.localId);
+      await db.upsertPlot(LocalPlotsCompanion(
         clientId: drift.Value(plot.localId),
         ownerClientId: drift.Value(owner.code),
         ownerRemoteId: drift.Value(owner.remoteId),
@@ -1484,7 +1711,11 @@ class SessionService extends GetxService {
         areaHa: drift.Value(plot.areaHa),
         lat: drift.Value(plot.lat),
         lng: drift.Value(plot.lng),
-        contourJson: drift.Value(jsonEncode(contour ?? const [])),
+        contourJson: contour != null
+            ? drift.Value(jsonEncode(contour))
+            : (existing == null
+                ? const drift.Value('[]')
+                : const drift.Value.absent()),
         status: drift.Value(plot.status),
         statusBg: drift.Value(plot.statusBg.toARGB32()),
         statusInk: drift.Value(plot.statusInk.toARGB32()),
@@ -1610,9 +1841,8 @@ class SessionService extends GetxService {
   /// Renvoie l’id serveur ou null (parcelle déjà sur le téléphone).
   Future<String?> sendPlot(Producer owner, Plot plot,
       {List<List<double>>? contour}) async {
-    final stored = plot.clientId == null
-        ? plot.copyWith(clientId: plot.code)
-        : plot;
+    final stored =
+        plot.clientId == null ? plot.copyWith(clientId: plot.code) : plot;
     await persistLocalPlot(owner, stored,
         contour: contour, syncStatus: 'pending');
 
@@ -1620,10 +1850,9 @@ class SessionService extends GetxService {
     final isOwn = owner.code == 'MOI';
     final body = isOwn
         ? <String, dynamic>{
-            'mode':
-                contour != null && contour.length >= 3 ? 'gps' : 'declaree',
-            'areaHa':
-                double.parse(stored.areaHa.clamp(0.01, 1000).toStringAsFixed(4)),
+            'mode': contour != null && contour.length >= 3 ? 'gps' : 'declaree',
+            'areaHa': double.parse(
+                stored.areaHa.clamp(0.01, 1000).toStringAsFixed(4)),
             if (stored.lat != null && stored.lng != null)
               'centroid': {'lat': stored.lat, 'lng': stored.lng},
             if (contour != null && contour.length >= 3) 'contour': contour,
@@ -1677,8 +1906,7 @@ class SessionService extends GetxService {
         await Get.find<AppDatabase>()
             .setPlotSyncStatus(stored.localId, 'syncing');
       }
-      final data =
-          await Get.find<ApiClient>().post(path, body: body);
+      final data = await Get.find<ApiClient>().post(path, body: body);
       final id = data is Map ? data['id']?.toString() : null;
       if (id != null) {
         reconcilePlotCreate(clientId: stored.localId, remoteId: id);
@@ -1777,8 +2005,8 @@ class SessionService extends GetxService {
       return;
     }
     try {
-      await Get.find<ApiClient>().post(
-          '/producers/${owner.remoteId}/plots/${plot.remoteId}/validate');
+      await Get.find<ApiClient>()
+          .post('/producers/${owner.remoteId}/plots/${plot.remoteId}/validate');
     } on ApiException catch (e) {
       if (e.isNetwork || e.code == 'NETWORK') {
         if (Get.isRegistered<OutboxService>()) {
@@ -1906,8 +2134,8 @@ class SessionService extends GetxService {
   }
 
   /// Enregistre les cultures de la parcelle (une liste par saison, les vides sont ignorées).
-  void declareCrops(
-      Producer owner, String plotCode, Map<int, List<Crop>> perSeason) {
+  Future<void> declareCrops(
+      Producer owner, String plotCode, Map<int, List<Crop>> perSeason) async {
     final before = [
       for (final l in cropPlans[plotCode]?.values ?? const <List<Crop>>[]) ...l
     ];
@@ -1918,6 +2146,16 @@ class SessionService extends GetxService {
     cropsToday.value++;
     _removedCrops = before;
     refreshTodoCount();
+    await persistCropPlans(owner, plotCode);
+    final plot = plots[owner.code]?.firstWhereOrNull((x) => x.code == plotCode);
+    if (plot != null) {
+      unawaited(persistLocalPlot(owner, _withCrops(plot),
+          syncStatus: plot.remoteId == null
+              ? 'pending'
+              : plot.status == 'Validée'
+                  ? 'synced'
+                  : 'pending'));
+    }
   }
 
   List<Crop> _removedCrops = const [];
@@ -1930,13 +2168,42 @@ class SessionService extends GetxService {
   /// Saisons attendues par le serveur : campagne horticole, contre-saison.
   static const _seasonLabels = ['chn', 'cs'];
 
-  /// Tente sync cultures (routes write absentes en prod). Sur NOT_FOUND → outbox.
+  /// Local-first : Drift + outbox, puis tentative réseau si les ids existent.
   Future<void> _pushCrops(Producer owner, String plotCode,
       {List<Crop> removed = const []}) async {
-    final pid = owner.remoteId;
+    await persistCropPlans(owner, plotCode);
     final plot = plots[owner.code]?.firstWhereOrNull((x) => x.code == plotCode);
+
+    // Pas de route d'écriture cultures producteur dans le contrat mobile.
+    if (owner.code == 'MOI') {
+      lastSyncError.value =
+          'Cultures gardées sur le téléphone. L\'envoi producteur attend une route API.';
+      return;
+    }
+
+    final payload = _cropsPayload(owner, plotCode, plot, removed);
+    if (Get.isRegistered<OutboxService>()) {
+      await Get.find<OutboxService>().enqueueOrReplace(
+        clientMutationId: 'crops:$plotCode',
+        entity: 'crops',
+        operation: 'sync',
+        payload: payload,
+      );
+    }
+    pending.removeWhere((x) => x.label.startsWith('Cultures déclarées'));
+    pending.add(const PendingItem(Symbols.eco_rounded, 'Cultures déclarées'));
+
+    final pid = owner.remoteId;
     final plotId = plot?.remoteId;
-    if (pid == null || plotId == null) return;
+    final online = !Get.isRegistered<NetworkService>() ||
+        Get.find<NetworkService>().online.value;
+    if (!online || pid == null || plotId == null) {
+      lastSyncError.value = !online
+          ? 'Pas de réseau : les cultures sont gardées sur le téléphone.'
+          : 'Parcelle ou fiche pas encore synchronisée : cultures gardées.';
+      return;
+    }
+
     final api = Get.find<ApiClient>();
     try {
       final keep = {
@@ -1967,36 +2234,66 @@ class SessionService extends GetxService {
           }
         }
       }
+      await persistCropPlans(owner, plotCode, syncStatus: 'synced');
+      await markCropsSynced(plotCode);
+      await _markCropsOutboxSent(plotCode);
+      pending.removeWhere((x) => x.label.startsWith('Cultures déclarées'));
     } on ApiException catch (e) {
       debugPrint('[ERROR][SessionService._pushCrops] $e');
       lastSyncError.value = e.code == 'NOT_FOUND'
           ? 'Envoi cultures pas encore disponible sur le serveur. Gardées en local.'
-          : e.userMessage;
-      if (Get.isRegistered<OutboxService>() &&
-          (e.code == 'NOT_FOUND' || e.code == 'NETWORK')) {
-        final plan = cropPlans[plotCode] ?? const <int, List<Crop>>{};
-        // Une entrée par culture pas encore connue du serveur.
-        for (final season in plan.entries) {
-          for (final c in season.value.where((c) => c.remoteId == null)) {
-            await Get.find<OutboxService>().enqueueGeneric(
-              entity: 'crops',
-              operation: 'create',
-              payload: {
-                'path': '/producers/$pid/crops',
-                'body': {
-                  'plotId': plotId,
-                  'name': c.name,
-                  if (c.variety.isNotEmpty) 'variety': c.variety,
-                  'season': _seasonLabels[season.key],
-                  'sharePct': c.share,
-                },
-              },
-            );
-          }
-        }
-      } else if (e.code != 'NOT_FOUND' && e.code != 'NETWORK') {
+          : e.isNetwork
+              ? 'Pas de réseau : les cultures sont gardées sur le téléphone.'
+              : e.userMessage;
+      if (e.code != 'NOT_FOUND' && e.code != 'NETWORK' && !e.isNetwork) {
         rethrow;
       }
+    }
+  }
+
+  Map<String, dynamic> _cropsPayload(
+    Producer owner,
+    String plotCode,
+    Plot? plot,
+    List<Crop> removed,
+  ) {
+    final plan = cropPlans[plotCode] ?? const <int, List<Crop>>{};
+    return {
+      'plotCode': plotCode,
+      'plotClientId': plot?.localId ?? plotCode,
+      if (plot?.remoteId != null) 'plotRemoteId': plot!.remoteId,
+      'ownerClientId': owner.code,
+      if (owner.remoteId != null) 'ownerRemoteId': owner.remoteId,
+      'removed': [
+        for (final c in removed)
+          if (c.remoteId != null) c.remoteId,
+      ],
+      'crops': [
+        for (final e in plan.entries)
+          for (final c in e.value)
+            {
+              'name': c.name,
+              'variety': c.variety,
+              'season': e.key,
+              'sharePct': c.share,
+              if (c.remoteId != null) 'remoteId': c.remoteId,
+            },
+      ],
+    };
+  }
+
+  Future<void> _markCropsOutboxSent(String plotCode) async {
+    if (!Get.isRegistered<AppDatabase>()) return;
+    try {
+      final pendingRows = await Get.find<AppDatabase>().pendingOutbox();
+      for (final e in pendingRows) {
+        if (e.clientMutationId == 'crops:$plotCode' ||
+            e.clientMutationId.startsWith('crops:$plotCode-')) {
+          await Get.find<AppDatabase>().markOutbox(e.id, status: 'sent');
+        }
+      }
+    } catch (e) {
+      debugPrint('[ERROR][SessionService._markCropsOutboxSent] $e');
     }
   }
 

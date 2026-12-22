@@ -31,11 +31,17 @@ class OutboxEntries extends Table {
       text()(); // producer | plot | crop | commerce | correction
   TextColumn get operation => text()(); // create | update | validate
   TextColumn get payloadJson => text()();
-  TextColumn get status =>
-      text().withDefault(const Constant('pending'))(); // pending | sent | error
+  TextColumn get status => text().withDefault(
+      const Constant('pending'))(); // pending | sent | error | dead | skipped
   TextColumn get lastError => text().nullable()();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
+
+  /// Tentatives d'envoi déjà faites (backoff + plafond).
+  IntColumn get attempts => integer().withDefault(const Constant(0))();
+
+  /// Prochain essai autorisé (null = tout de suite).
+  DateTimeColumn get nextAttemptAt => dateTime().nullable()();
 }
 
 /// Parcelles relevées hors ligne (contour GPS inclus) — survivre au kill app.
@@ -54,9 +60,9 @@ class LocalPlots extends Table {
   IntColumn get statusInk => integer().withDefault(const Constant(0))();
   TextColumn get crops => text().withDefault(const Constant(''))();
   TextColumn get label => text().nullable()();
+
   /// pending | syncing | synced | error
-  TextColumn get syncStatus =>
-      text().withDefault(const Constant('pending'))();
+  TextColumn get syncStatus => text().withDefault(const Constant('pending'))();
   TextColumn get tenantId => text().withDefault(const Constant(''))();
   DateTimeColumn get updatedAt => dateTime()();
 
@@ -79,4 +85,20 @@ class LocalCommerce extends Table {
 
   /// Coopérative dans laquelle l'écriture a été faite.
   TextColumn get tenantId => text().withDefault(const Constant(''))();
+}
+
+/// Cultures déclarées par parcelle et par saison (survit au kill app).
+class LocalCropPlans extends Table {
+  TextColumn get plotCode => text()();
+  IntColumn get season => integer()();
+  TextColumn get cropsJson => text().withDefault(const Constant('[]'))();
+  TextColumn get ownerClientId => text().withDefault(const Constant(''))();
+
+  /// pending | synced
+  TextColumn get syncStatus => text().withDefault(const Constant('pending'))();
+  TextColumn get tenantId => text().withDefault(const Constant(''))();
+  DateTimeColumn get updatedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {plotCode, season, tenantId};
 }

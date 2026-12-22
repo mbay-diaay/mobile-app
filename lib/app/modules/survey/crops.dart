@@ -168,11 +168,11 @@ class CropsController extends GetxController {
           icon: Symbols.error_rounded);
       return;
     }
-    session.declareCrops(owner, code,
+    await session.declareCrops(owner, code,
         {for (var s = 0; s < plans.length; s++) s: plans[s].toList()});
-    // Envoi au serveur : en cas d'erreur, la raison s'affiche avec « Réessayer ».
+    // Envoi au serveur : hors ligne, la copie Drift suffit (succès local).
     final ok = await runWithRetry(() => session.sendCrops(owner, code),
-        title: 'Cultures non enregistrées');
+        title: 'Cultures non enregistrées', acceptNetworkAsSuccess: true);
     if (!ok) return;
     final groups = [
       for (var s = 0; s < plans.length; s++)

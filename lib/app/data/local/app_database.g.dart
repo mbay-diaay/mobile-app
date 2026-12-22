@@ -718,6 +718,20 @@ class $OutboxEntriesTable extends OutboxEntries
   late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
       'updated_at', aliasedName, false,
       type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  static const VerificationMeta _attemptsMeta =
+      const VerificationMeta('attempts');
+  @override
+  late final GeneratedColumn<int> attempts = GeneratedColumn<int>(
+      'attempts', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _nextAttemptAtMeta =
+      const VerificationMeta('nextAttemptAt');
+  @override
+  late final GeneratedColumn<DateTime> nextAttemptAt =
+      GeneratedColumn<DateTime>('next_attempt_at', aliasedName, true,
+          type: DriftSqlType.dateTime, requiredDuringInsert: false);
   @override
   List<GeneratedColumn> get $columns => [
         id,
@@ -728,7 +742,9 @@ class $OutboxEntriesTable extends OutboxEntries
         status,
         lastError,
         createdAt,
-        updatedAt
+        updatedAt,
+        attempts,
+        nextAttemptAt
       ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -791,6 +807,16 @@ class $OutboxEntriesTable extends OutboxEntries
     } else if (isInserting) {
       context.missing(_updatedAtMeta);
     }
+    if (data.containsKey('attempts')) {
+      context.handle(_attemptsMeta,
+          attempts.isAcceptableOrUnknown(data['attempts']!, _attemptsMeta));
+    }
+    if (data.containsKey('next_attempt_at')) {
+      context.handle(
+          _nextAttemptAtMeta,
+          nextAttemptAt.isAcceptableOrUnknown(
+              data['next_attempt_at']!, _nextAttemptAtMeta));
+    }
     return context;
   }
 
@@ -818,6 +844,10 @@ class $OutboxEntriesTable extends OutboxEntries
           .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
       updatedAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}updated_at'])!,
+      attempts: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}attempts'])!,
+      nextAttemptAt: attachedDatabase.typeMapping.read(
+          DriftSqlType.dateTime, data['${effectivePrefix}next_attempt_at']),
     );
   }
 
@@ -837,6 +867,12 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
   final String? lastError;
   final DateTime createdAt;
   final DateTime updatedAt;
+
+  /// Tentatives d'envoi déjà faites (backoff + plafond).
+  final int attempts;
+
+  /// Prochain essai autorisé (null = tout de suite).
+  final DateTime? nextAttemptAt;
   const OutboxEntry(
       {required this.id,
       required this.clientMutationId,
@@ -846,7 +882,9 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
       required this.status,
       this.lastError,
       required this.createdAt,
-      required this.updatedAt});
+      required this.updatedAt,
+      required this.attempts,
+      this.nextAttemptAt});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -861,6 +899,10 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
     }
     map['created_at'] = Variable<DateTime>(createdAt);
     map['updated_at'] = Variable<DateTime>(updatedAt);
+    map['attempts'] = Variable<int>(attempts);
+    if (!nullToAbsent || nextAttemptAt != null) {
+      map['next_attempt_at'] = Variable<DateTime>(nextAttemptAt);
+    }
     return map;
   }
 
@@ -877,6 +919,10 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
           : Value(lastError),
       createdAt: Value(createdAt),
       updatedAt: Value(updatedAt),
+      attempts: Value(attempts),
+      nextAttemptAt: nextAttemptAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(nextAttemptAt),
     );
   }
 
@@ -893,6 +939,8 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
       lastError: serializer.fromJson<String?>(json['lastError']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      attempts: serializer.fromJson<int>(json['attempts']),
+      nextAttemptAt: serializer.fromJson<DateTime?>(json['nextAttemptAt']),
     );
   }
   @override
@@ -908,6 +956,8 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
       'lastError': serializer.toJson<String?>(lastError),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'attempts': serializer.toJson<int>(attempts),
+      'nextAttemptAt': serializer.toJson<DateTime?>(nextAttemptAt),
     };
   }
 
@@ -920,7 +970,9 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
           String? status,
           Value<String?> lastError = const Value.absent(),
           DateTime? createdAt,
-          DateTime? updatedAt}) =>
+          DateTime? updatedAt,
+          int? attempts,
+          Value<DateTime?> nextAttemptAt = const Value.absent()}) =>
       OutboxEntry(
         id: id ?? this.id,
         clientMutationId: clientMutationId ?? this.clientMutationId,
@@ -931,6 +983,9 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
         lastError: lastError.present ? lastError.value : this.lastError,
         createdAt: createdAt ?? this.createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
+        attempts: attempts ?? this.attempts,
+        nextAttemptAt:
+            nextAttemptAt.present ? nextAttemptAt.value : this.nextAttemptAt,
       );
   OutboxEntry copyWithCompanion(OutboxEntriesCompanion data) {
     return OutboxEntry(
@@ -946,6 +1001,10 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
       lastError: data.lastError.present ? data.lastError.value : this.lastError,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      attempts: data.attempts.present ? data.attempts.value : this.attempts,
+      nextAttemptAt: data.nextAttemptAt.present
+          ? data.nextAttemptAt.value
+          : this.nextAttemptAt,
     );
   }
 
@@ -960,14 +1019,26 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
           ..write('status: $status, ')
           ..write('lastError: $lastError, ')
           ..write('createdAt: $createdAt, ')
-          ..write('updatedAt: $updatedAt')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('attempts: $attempts, ')
+          ..write('nextAttemptAt: $nextAttemptAt')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, clientMutationId, entity, operation,
-      payloadJson, status, lastError, createdAt, updatedAt);
+  int get hashCode => Object.hash(
+      id,
+      clientMutationId,
+      entity,
+      operation,
+      payloadJson,
+      status,
+      lastError,
+      createdAt,
+      updatedAt,
+      attempts,
+      nextAttemptAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -980,7 +1051,9 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
           other.status == this.status &&
           other.lastError == this.lastError &&
           other.createdAt == this.createdAt &&
-          other.updatedAt == this.updatedAt);
+          other.updatedAt == this.updatedAt &&
+          other.attempts == this.attempts &&
+          other.nextAttemptAt == this.nextAttemptAt);
 }
 
 class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
@@ -993,6 +1066,8 @@ class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
   final Value<String?> lastError;
   final Value<DateTime> createdAt;
   final Value<DateTime> updatedAt;
+  final Value<int> attempts;
+  final Value<DateTime?> nextAttemptAt;
   const OutboxEntriesCompanion({
     this.id = const Value.absent(),
     this.clientMutationId = const Value.absent(),
@@ -1003,6 +1078,8 @@ class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
     this.lastError = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
+    this.attempts = const Value.absent(),
+    this.nextAttemptAt = const Value.absent(),
   });
   OutboxEntriesCompanion.insert({
     this.id = const Value.absent(),
@@ -1014,6 +1091,8 @@ class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
     this.lastError = const Value.absent(),
     required DateTime createdAt,
     required DateTime updatedAt,
+    this.attempts = const Value.absent(),
+    this.nextAttemptAt = const Value.absent(),
   })  : clientMutationId = Value(clientMutationId),
         entity = Value(entity),
         operation = Value(operation),
@@ -1030,6 +1109,8 @@ class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
     Expression<String>? lastError,
     Expression<DateTime>? createdAt,
     Expression<DateTime>? updatedAt,
+    Expression<int>? attempts,
+    Expression<DateTime>? nextAttemptAt,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -1041,6 +1122,8 @@ class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
       if (lastError != null) 'last_error': lastError,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
+      if (attempts != null) 'attempts': attempts,
+      if (nextAttemptAt != null) 'next_attempt_at': nextAttemptAt,
     });
   }
 
@@ -1053,7 +1136,9 @@ class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
       Value<String>? status,
       Value<String?>? lastError,
       Value<DateTime>? createdAt,
-      Value<DateTime>? updatedAt}) {
+      Value<DateTime>? updatedAt,
+      Value<int>? attempts,
+      Value<DateTime?>? nextAttemptAt}) {
     return OutboxEntriesCompanion(
       id: id ?? this.id,
       clientMutationId: clientMutationId ?? this.clientMutationId,
@@ -1064,6 +1149,8 @@ class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
       lastError: lastError ?? this.lastError,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      attempts: attempts ?? this.attempts,
+      nextAttemptAt: nextAttemptAt ?? this.nextAttemptAt,
     );
   }
 
@@ -1097,6 +1184,12 @@ class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
     if (updatedAt.present) {
       map['updated_at'] = Variable<DateTime>(updatedAt.value);
     }
+    if (attempts.present) {
+      map['attempts'] = Variable<int>(attempts.value);
+    }
+    if (nextAttemptAt.present) {
+      map['next_attempt_at'] = Variable<DateTime>(nextAttemptAt.value);
+    }
     return map;
   }
 
@@ -1111,7 +1204,9 @@ class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
           ..write('status: $status, ')
           ..write('lastError: $lastError, ')
           ..write('createdAt: $createdAt, ')
-          ..write('updatedAt: $updatedAt')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('attempts: $attempts, ')
+          ..write('nextAttemptAt: $nextAttemptAt')
           ..write(')'))
         .toString();
   }
@@ -2439,6 +2534,403 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
   }
 }
 
+class $LocalCropPlansTable extends LocalCropPlans
+    with TableInfo<$LocalCropPlansTable, LocalCropPlan> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $LocalCropPlansTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _plotCodeMeta =
+      const VerificationMeta('plotCode');
+  @override
+  late final GeneratedColumn<String> plotCode = GeneratedColumn<String>(
+      'plot_code', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _seasonMeta = const VerificationMeta('season');
+  @override
+  late final GeneratedColumn<int> season = GeneratedColumn<int>(
+      'season', aliasedName, false,
+      type: DriftSqlType.int, requiredDuringInsert: true);
+  static const VerificationMeta _cropsJsonMeta =
+      const VerificationMeta('cropsJson');
+  @override
+  late final GeneratedColumn<String> cropsJson = GeneratedColumn<String>(
+      'crops_json', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('[]'));
+  static const VerificationMeta _ownerClientIdMeta =
+      const VerificationMeta('ownerClientId');
+  @override
+  late final GeneratedColumn<String> ownerClientId = GeneratedColumn<String>(
+      'owner_client_id', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
+  static const VerificationMeta _syncStatusMeta =
+      const VerificationMeta('syncStatus');
+  @override
+  late final GeneratedColumn<String> syncStatus = GeneratedColumn<String>(
+      'sync_status', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('pending'));
+  static const VerificationMeta _tenantIdMeta =
+      const VerificationMeta('tenantId');
+  @override
+  late final GeneratedColumn<String> tenantId = GeneratedColumn<String>(
+      'tenant_id', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
+  static const VerificationMeta _updatedAtMeta =
+      const VerificationMeta('updatedAt');
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+      'updated_at', aliasedName, false,
+      type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  @override
+  List<GeneratedColumn> get $columns => [
+        plotCode,
+        season,
+        cropsJson,
+        ownerClientId,
+        syncStatus,
+        tenantId,
+        updatedAt
+      ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'local_crop_plans';
+  @override
+  VerificationContext validateIntegrity(Insertable<LocalCropPlan> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('plot_code')) {
+      context.handle(_plotCodeMeta,
+          plotCode.isAcceptableOrUnknown(data['plot_code']!, _plotCodeMeta));
+    } else if (isInserting) {
+      context.missing(_plotCodeMeta);
+    }
+    if (data.containsKey('season')) {
+      context.handle(_seasonMeta,
+          season.isAcceptableOrUnknown(data['season']!, _seasonMeta));
+    } else if (isInserting) {
+      context.missing(_seasonMeta);
+    }
+    if (data.containsKey('crops_json')) {
+      context.handle(_cropsJsonMeta,
+          cropsJson.isAcceptableOrUnknown(data['crops_json']!, _cropsJsonMeta));
+    }
+    if (data.containsKey('owner_client_id')) {
+      context.handle(
+          _ownerClientIdMeta,
+          ownerClientId.isAcceptableOrUnknown(
+              data['owner_client_id']!, _ownerClientIdMeta));
+    }
+    if (data.containsKey('sync_status')) {
+      context.handle(
+          _syncStatusMeta,
+          syncStatus.isAcceptableOrUnknown(
+              data['sync_status']!, _syncStatusMeta));
+    }
+    if (data.containsKey('tenant_id')) {
+      context.handle(_tenantIdMeta,
+          tenantId.isAcceptableOrUnknown(data['tenant_id']!, _tenantIdMeta));
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(_updatedAtMeta,
+          updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta));
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {plotCode, season, tenantId};
+  @override
+  LocalCropPlan map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return LocalCropPlan(
+      plotCode: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}plot_code'])!,
+      season: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}season'])!,
+      cropsJson: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}crops_json'])!,
+      ownerClientId: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}owner_client_id'])!,
+      syncStatus: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}sync_status'])!,
+      tenantId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}tenant_id'])!,
+      updatedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}updated_at'])!,
+    );
+  }
+
+  @override
+  $LocalCropPlansTable createAlias(String alias) {
+    return $LocalCropPlansTable(attachedDatabase, alias);
+  }
+}
+
+class LocalCropPlan extends DataClass implements Insertable<LocalCropPlan> {
+  final String plotCode;
+  final int season;
+  final String cropsJson;
+  final String ownerClientId;
+
+  /// pending | synced
+  final String syncStatus;
+  final String tenantId;
+  final DateTime updatedAt;
+  const LocalCropPlan(
+      {required this.plotCode,
+      required this.season,
+      required this.cropsJson,
+      required this.ownerClientId,
+      required this.syncStatus,
+      required this.tenantId,
+      required this.updatedAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['plot_code'] = Variable<String>(plotCode);
+    map['season'] = Variable<int>(season);
+    map['crops_json'] = Variable<String>(cropsJson);
+    map['owner_client_id'] = Variable<String>(ownerClientId);
+    map['sync_status'] = Variable<String>(syncStatus);
+    map['tenant_id'] = Variable<String>(tenantId);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  LocalCropPlansCompanion toCompanion(bool nullToAbsent) {
+    return LocalCropPlansCompanion(
+      plotCode: Value(plotCode),
+      season: Value(season),
+      cropsJson: Value(cropsJson),
+      ownerClientId: Value(ownerClientId),
+      syncStatus: Value(syncStatus),
+      tenantId: Value(tenantId),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory LocalCropPlan.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return LocalCropPlan(
+      plotCode: serializer.fromJson<String>(json['plotCode']),
+      season: serializer.fromJson<int>(json['season']),
+      cropsJson: serializer.fromJson<String>(json['cropsJson']),
+      ownerClientId: serializer.fromJson<String>(json['ownerClientId']),
+      syncStatus: serializer.fromJson<String>(json['syncStatus']),
+      tenantId: serializer.fromJson<String>(json['tenantId']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'plotCode': serializer.toJson<String>(plotCode),
+      'season': serializer.toJson<int>(season),
+      'cropsJson': serializer.toJson<String>(cropsJson),
+      'ownerClientId': serializer.toJson<String>(ownerClientId),
+      'syncStatus': serializer.toJson<String>(syncStatus),
+      'tenantId': serializer.toJson<String>(tenantId),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  LocalCropPlan copyWith(
+          {String? plotCode,
+          int? season,
+          String? cropsJson,
+          String? ownerClientId,
+          String? syncStatus,
+          String? tenantId,
+          DateTime? updatedAt}) =>
+      LocalCropPlan(
+        plotCode: plotCode ?? this.plotCode,
+        season: season ?? this.season,
+        cropsJson: cropsJson ?? this.cropsJson,
+        ownerClientId: ownerClientId ?? this.ownerClientId,
+        syncStatus: syncStatus ?? this.syncStatus,
+        tenantId: tenantId ?? this.tenantId,
+        updatedAt: updatedAt ?? this.updatedAt,
+      );
+  LocalCropPlan copyWithCompanion(LocalCropPlansCompanion data) {
+    return LocalCropPlan(
+      plotCode: data.plotCode.present ? data.plotCode.value : this.plotCode,
+      season: data.season.present ? data.season.value : this.season,
+      cropsJson: data.cropsJson.present ? data.cropsJson.value : this.cropsJson,
+      ownerClientId: data.ownerClientId.present
+          ? data.ownerClientId.value
+          : this.ownerClientId,
+      syncStatus:
+          data.syncStatus.present ? data.syncStatus.value : this.syncStatus,
+      tenantId: data.tenantId.present ? data.tenantId.value : this.tenantId,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LocalCropPlan(')
+          ..write('plotCode: $plotCode, ')
+          ..write('season: $season, ')
+          ..write('cropsJson: $cropsJson, ')
+          ..write('ownerClientId: $ownerClientId, ')
+          ..write('syncStatus: $syncStatus, ')
+          ..write('tenantId: $tenantId, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(plotCode, season, cropsJson, ownerClientId,
+      syncStatus, tenantId, updatedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LocalCropPlan &&
+          other.plotCode == this.plotCode &&
+          other.season == this.season &&
+          other.cropsJson == this.cropsJson &&
+          other.ownerClientId == this.ownerClientId &&
+          other.syncStatus == this.syncStatus &&
+          other.tenantId == this.tenantId &&
+          other.updatedAt == this.updatedAt);
+}
+
+class LocalCropPlansCompanion extends UpdateCompanion<LocalCropPlan> {
+  final Value<String> plotCode;
+  final Value<int> season;
+  final Value<String> cropsJson;
+  final Value<String> ownerClientId;
+  final Value<String> syncStatus;
+  final Value<String> tenantId;
+  final Value<DateTime> updatedAt;
+  final Value<int> rowid;
+  const LocalCropPlansCompanion({
+    this.plotCode = const Value.absent(),
+    this.season = const Value.absent(),
+    this.cropsJson = const Value.absent(),
+    this.ownerClientId = const Value.absent(),
+    this.syncStatus = const Value.absent(),
+    this.tenantId = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  LocalCropPlansCompanion.insert({
+    required String plotCode,
+    required int season,
+    this.cropsJson = const Value.absent(),
+    this.ownerClientId = const Value.absent(),
+    this.syncStatus = const Value.absent(),
+    this.tenantId = const Value.absent(),
+    required DateTime updatedAt,
+    this.rowid = const Value.absent(),
+  })  : plotCode = Value(plotCode),
+        season = Value(season),
+        updatedAt = Value(updatedAt);
+  static Insertable<LocalCropPlan> custom({
+    Expression<String>? plotCode,
+    Expression<int>? season,
+    Expression<String>? cropsJson,
+    Expression<String>? ownerClientId,
+    Expression<String>? syncStatus,
+    Expression<String>? tenantId,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (plotCode != null) 'plot_code': plotCode,
+      if (season != null) 'season': season,
+      if (cropsJson != null) 'crops_json': cropsJson,
+      if (ownerClientId != null) 'owner_client_id': ownerClientId,
+      if (syncStatus != null) 'sync_status': syncStatus,
+      if (tenantId != null) 'tenant_id': tenantId,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  LocalCropPlansCompanion copyWith(
+      {Value<String>? plotCode,
+      Value<int>? season,
+      Value<String>? cropsJson,
+      Value<String>? ownerClientId,
+      Value<String>? syncStatus,
+      Value<String>? tenantId,
+      Value<DateTime>? updatedAt,
+      Value<int>? rowid}) {
+    return LocalCropPlansCompanion(
+      plotCode: plotCode ?? this.plotCode,
+      season: season ?? this.season,
+      cropsJson: cropsJson ?? this.cropsJson,
+      ownerClientId: ownerClientId ?? this.ownerClientId,
+      syncStatus: syncStatus ?? this.syncStatus,
+      tenantId: tenantId ?? this.tenantId,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (plotCode.present) {
+      map['plot_code'] = Variable<String>(plotCode.value);
+    }
+    if (season.present) {
+      map['season'] = Variable<int>(season.value);
+    }
+    if (cropsJson.present) {
+      map['crops_json'] = Variable<String>(cropsJson.value);
+    }
+    if (ownerClientId.present) {
+      map['owner_client_id'] = Variable<String>(ownerClientId.value);
+    }
+    if (syncStatus.present) {
+      map['sync_status'] = Variable<String>(syncStatus.value);
+    }
+    if (tenantId.present) {
+      map['tenant_id'] = Variable<String>(tenantId.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LocalCropPlansCompanion(')
+          ..write('plotCode: $plotCode, ')
+          ..write('season: $season, ')
+          ..write('cropsJson: $cropsJson, ')
+          ..write('ownerClientId: $ownerClientId, ')
+          ..write('syncStatus: $syncStatus, ')
+          ..write('tenantId: $tenantId, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -2446,12 +2938,18 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $OutboxEntriesTable outboxEntries = $OutboxEntriesTable(this);
   late final $LocalCommerceTable localCommerce = $LocalCommerceTable(this);
   late final $LocalPlotsTable localPlots = $LocalPlotsTable(this);
+  late final $LocalCropPlansTable localCropPlans = $LocalCropPlansTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
   @override
-  List<DatabaseSchemaEntity> get allSchemaEntities =>
-      [localProducers, outboxEntries, localCommerce, localPlots];
+  List<DatabaseSchemaEntity> get allSchemaEntities => [
+        localProducers,
+        outboxEntries,
+        localCommerce,
+        localPlots,
+        localCropPlans
+      ];
 }
 
 typedef $$LocalProducersTableCreateCompanionBuilder = LocalProducersCompanion
@@ -2774,6 +3272,8 @@ typedef $$OutboxEntriesTableCreateCompanionBuilder = OutboxEntriesCompanion
   Value<String?> lastError,
   required DateTime createdAt,
   required DateTime updatedAt,
+  Value<int> attempts,
+  Value<DateTime?> nextAttemptAt,
 });
 typedef $$OutboxEntriesTableUpdateCompanionBuilder = OutboxEntriesCompanion
     Function({
@@ -2786,6 +3286,8 @@ typedef $$OutboxEntriesTableUpdateCompanionBuilder = OutboxEntriesCompanion
   Value<String?> lastError,
   Value<DateTime> createdAt,
   Value<DateTime> updatedAt,
+  Value<int> attempts,
+  Value<DateTime?> nextAttemptAt,
 });
 
 class $$OutboxEntriesTableFilterComposer
@@ -2824,6 +3326,12 @@ class $$OutboxEntriesTableFilterComposer
 
   ColumnFilters<DateTime> get updatedAt => $composableBuilder(
       column: $table.updatedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get attempts => $composableBuilder(
+      column: $table.attempts, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get nextAttemptAt => $composableBuilder(
+      column: $table.nextAttemptAt, builder: (column) => ColumnFilters(column));
 }
 
 class $$OutboxEntriesTableOrderingComposer
@@ -2862,6 +3370,13 @@ class $$OutboxEntriesTableOrderingComposer
 
   ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
       column: $table.updatedAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get attempts => $composableBuilder(
+      column: $table.attempts, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get nextAttemptAt => $composableBuilder(
+      column: $table.nextAttemptAt,
+      builder: (column) => ColumnOrderings(column));
 }
 
 class $$OutboxEntriesTableAnnotationComposer
@@ -2899,6 +3414,12 @@ class $$OutboxEntriesTableAnnotationComposer
 
   GeneratedColumn<DateTime> get updatedAt =>
       $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get attempts =>
+      $composableBuilder(column: $table.attempts, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get nextAttemptAt => $composableBuilder(
+      column: $table.nextAttemptAt, builder: (column) => column);
 }
 
 class $$OutboxEntriesTableTableManager extends RootTableManager<
@@ -2936,6 +3457,8 @@ class $$OutboxEntriesTableTableManager extends RootTableManager<
             Value<String?> lastError = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
             Value<DateTime> updatedAt = const Value.absent(),
+            Value<int> attempts = const Value.absent(),
+            Value<DateTime?> nextAttemptAt = const Value.absent(),
           }) =>
               OutboxEntriesCompanion(
             id: id,
@@ -2947,6 +3470,8 @@ class $$OutboxEntriesTableTableManager extends RootTableManager<
             lastError: lastError,
             createdAt: createdAt,
             updatedAt: updatedAt,
+            attempts: attempts,
+            nextAttemptAt: nextAttemptAt,
           ),
           createCompanionCallback: ({
             Value<int> id = const Value.absent(),
@@ -2958,6 +3483,8 @@ class $$OutboxEntriesTableTableManager extends RootTableManager<
             Value<String?> lastError = const Value.absent(),
             required DateTime createdAt,
             required DateTime updatedAt,
+            Value<int> attempts = const Value.absent(),
+            Value<DateTime?> nextAttemptAt = const Value.absent(),
           }) =>
               OutboxEntriesCompanion.insert(
             id: id,
@@ -2969,6 +3496,8 @@ class $$OutboxEntriesTableTableManager extends RootTableManager<
             lastError: lastError,
             createdAt: createdAt,
             updatedAt: updatedAt,
+            attempts: attempts,
+            nextAttemptAt: nextAttemptAt,
           ),
           withReferenceMapper: (p0) => p0
               .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
@@ -3598,6 +4127,211 @@ typedef $$LocalPlotsTableProcessedTableManager = ProcessedTableManager<
     (LocalPlot, BaseReferences<_$AppDatabase, $LocalPlotsTable, LocalPlot>),
     LocalPlot,
     PrefetchHooks Function()>;
+typedef $$LocalCropPlansTableCreateCompanionBuilder = LocalCropPlansCompanion
+    Function({
+  required String plotCode,
+  required int season,
+  Value<String> cropsJson,
+  Value<String> ownerClientId,
+  Value<String> syncStatus,
+  Value<String> tenantId,
+  required DateTime updatedAt,
+  Value<int> rowid,
+});
+typedef $$LocalCropPlansTableUpdateCompanionBuilder = LocalCropPlansCompanion
+    Function({
+  Value<String> plotCode,
+  Value<int> season,
+  Value<String> cropsJson,
+  Value<String> ownerClientId,
+  Value<String> syncStatus,
+  Value<String> tenantId,
+  Value<DateTime> updatedAt,
+  Value<int> rowid,
+});
+
+class $$LocalCropPlansTableFilterComposer
+    extends Composer<_$AppDatabase, $LocalCropPlansTable> {
+  $$LocalCropPlansTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get plotCode => $composableBuilder(
+      column: $table.plotCode, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get season => $composableBuilder(
+      column: $table.season, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get cropsJson => $composableBuilder(
+      column: $table.cropsJson, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get ownerClientId => $composableBuilder(
+      column: $table.ownerClientId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get syncStatus => $composableBuilder(
+      column: $table.syncStatus, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get tenantId => $composableBuilder(
+      column: $table.tenantId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+      column: $table.updatedAt, builder: (column) => ColumnFilters(column));
+}
+
+class $$LocalCropPlansTableOrderingComposer
+    extends Composer<_$AppDatabase, $LocalCropPlansTable> {
+  $$LocalCropPlansTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get plotCode => $composableBuilder(
+      column: $table.plotCode, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get season => $composableBuilder(
+      column: $table.season, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get cropsJson => $composableBuilder(
+      column: $table.cropsJson, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get ownerClientId => $composableBuilder(
+      column: $table.ownerClientId,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get syncStatus => $composableBuilder(
+      column: $table.syncStatus, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get tenantId => $composableBuilder(
+      column: $table.tenantId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+      column: $table.updatedAt, builder: (column) => ColumnOrderings(column));
+}
+
+class $$LocalCropPlansTableAnnotationComposer
+    extends Composer<_$AppDatabase, $LocalCropPlansTable> {
+  $$LocalCropPlansTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get plotCode =>
+      $composableBuilder(column: $table.plotCode, builder: (column) => column);
+
+  GeneratedColumn<int> get season =>
+      $composableBuilder(column: $table.season, builder: (column) => column);
+
+  GeneratedColumn<String> get cropsJson =>
+      $composableBuilder(column: $table.cropsJson, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerClientId => $composableBuilder(
+      column: $table.ownerClientId, builder: (column) => column);
+
+  GeneratedColumn<String> get syncStatus => $composableBuilder(
+      column: $table.syncStatus, builder: (column) => column);
+
+  GeneratedColumn<String> get tenantId =>
+      $composableBuilder(column: $table.tenantId, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$LocalCropPlansTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $LocalCropPlansTable,
+    LocalCropPlan,
+    $$LocalCropPlansTableFilterComposer,
+    $$LocalCropPlansTableOrderingComposer,
+    $$LocalCropPlansTableAnnotationComposer,
+    $$LocalCropPlansTableCreateCompanionBuilder,
+    $$LocalCropPlansTableUpdateCompanionBuilder,
+    (
+      LocalCropPlan,
+      BaseReferences<_$AppDatabase, $LocalCropPlansTable, LocalCropPlan>
+    ),
+    LocalCropPlan,
+    PrefetchHooks Function()> {
+  $$LocalCropPlansTableTableManager(
+      _$AppDatabase db, $LocalCropPlansTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$LocalCropPlansTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$LocalCropPlansTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$LocalCropPlansTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> plotCode = const Value.absent(),
+            Value<int> season = const Value.absent(),
+            Value<String> cropsJson = const Value.absent(),
+            Value<String> ownerClientId = const Value.absent(),
+            Value<String> syncStatus = const Value.absent(),
+            Value<String> tenantId = const Value.absent(),
+            Value<DateTime> updatedAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              LocalCropPlansCompanion(
+            plotCode: plotCode,
+            season: season,
+            cropsJson: cropsJson,
+            ownerClientId: ownerClientId,
+            syncStatus: syncStatus,
+            tenantId: tenantId,
+            updatedAt: updatedAt,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String plotCode,
+            required int season,
+            Value<String> cropsJson = const Value.absent(),
+            Value<String> ownerClientId = const Value.absent(),
+            Value<String> syncStatus = const Value.absent(),
+            Value<String> tenantId = const Value.absent(),
+            required DateTime updatedAt,
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              LocalCropPlansCompanion.insert(
+            plotCode: plotCode,
+            season: season,
+            cropsJson: cropsJson,
+            ownerClientId: ownerClientId,
+            syncStatus: syncStatus,
+            tenantId: tenantId,
+            updatedAt: updatedAt,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$LocalCropPlansTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $LocalCropPlansTable,
+    LocalCropPlan,
+    $$LocalCropPlansTableFilterComposer,
+    $$LocalCropPlansTableOrderingComposer,
+    $$LocalCropPlansTableAnnotationComposer,
+    $$LocalCropPlansTableCreateCompanionBuilder,
+    $$LocalCropPlansTableUpdateCompanionBuilder,
+    (
+      LocalCropPlan,
+      BaseReferences<_$AppDatabase, $LocalCropPlansTable, LocalCropPlan>
+    ),
+    LocalCropPlan,
+    PrefetchHooks Function()>;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -3610,4 +4344,6 @@ class $AppDatabaseManager {
       $$LocalCommerceTableTableManager(_db, _db.localCommerce);
   $$LocalPlotsTableTableManager get localPlots =>
       $$LocalPlotsTableTableManager(_db, _db.localPlots);
+  $$LocalCropPlansTableTableManager get localCropPlans =>
+      $$LocalCropPlansTableTableManager(_db, _db.localCropPlans);
 }

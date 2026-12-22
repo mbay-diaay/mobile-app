@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -45,6 +47,7 @@ class SyncController extends GetxController
     _w = ever(net.online, (_) => _maybeSend());
     _toFixReset = ever(session.toFix, (_) => toFixPaging.reset());
     _pendingReset = ever(session.pending, (_) => pendingPaging.reset());
+    unawaited(session.refreshPendingFromOutbox());
   }
 
   @override
@@ -97,35 +100,50 @@ class SyncView extends GetView<SyncController> {
             child: Obx(() {
               final online = controller.net.online.value;
               final sent = controller.sent.value;
+              final outbox = Get.isRegistered<OutboxService>()
+                  ? Get.find<OutboxService>()
+                  : null;
+              final errors = (outbox?.errorCount.value ?? 0) +
+                  (outbox?.deadCount.value ?? 0);
               final (
                 IconData icon,
                 Color bg,
                 Color fg,
                 String title,
                 String sub
-              ) = sent || (online && s.pending.isEmpty)
+              ) = errors > 0
                   ? (
-                      Symbols.cloud_done_rounded,
-                      AppColors.lime,
-                      AppColors.forest,
-                      'Tout est envoyé',
-                      'Le serveur a bien reçu vos données.'
+                      Symbols.error_rounded,
+                      AppColors.coral,
+                      AppColors.maroon,
+                      'sync.errorsTitle'.tr,
+                      (outbox?.deadCount.value ?? 0) > 0
+                          ? 'sync.deadHint'.tr
+                          : 'sync.retryHint'.tr
                     )
-                  : online
+                  : sent || (online && s.pending.isEmpty)
                       ? (
-                          Symbols.cloud_sync_rounded,
+                          Symbols.cloud_done_rounded,
                           AppColors.lime,
                           AppColors.forest,
-                          'Envoi en cours…',
-                          'Ne coupez pas le réseau.'
+                          'Tout est envoyé',
+                          'Le serveur a bien reçu vos données.'
                         )
-                      : (
-                          Symbols.cloud_off_rounded,
-                          AppColors.white(.1),
-                          Colors.white,
-                          '${s.toFix.length} élément${s.toFix.length > 1 ? 's' : ''} à corriger',
-                          'Pas de réseau. Tout reste gardé sur le téléphone.'
-                        );
+                      : online
+                          ? (
+                              Symbols.cloud_sync_rounded,
+                              AppColors.lime,
+                              AppColors.forest,
+                              'Envoi en cours…',
+                              'Ne coupez pas le réseau.'
+                            )
+                          : (
+                              Symbols.cloud_off_rounded,
+                              AppColors.white(.1),
+                              Colors.white,
+                              '${s.toFix.length} élément${s.toFix.length > 1 ? 's' : ''} à corriger',
+                              'Pas de réseau. Tout reste gardé sur le téléphone.'
+                            );
               return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -252,6 +270,11 @@ class SyncView extends GetView<SyncController> {
               final issues = s.toFix.toList();
               final pending = s.pending.toList();
               final online = controller.net.online.value;
+              final outbox = Get.isRegistered<OutboxService>()
+                  ? Get.find<OutboxService>()
+                  : null;
+              final errorN = (outbox?.errorCount.value ?? 0) +
+                  (outbox?.deadCount.value ?? 0);
               final fixPage = controller.toFixPaging;
               final pendPage = controller.pendingPaging;
               final visibleIssues = fixPage.visibleOf(issues);
@@ -264,6 +287,35 @@ class SyncView extends GetView<SyncController> {
                 padding: EdgeInsets.fromLTRB(
                     16, 14, 16, 16 + MediaQuery.paddingOf(context).bottom),
                 children: [
+                  if (errorN > 0) ...[
+                    FadeSlideIn(
+                      child: Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                            color: AppColors.redSoft,
+                            borderRadius: BorderRadius.circular(20)),
+                        child: Row(children: [
+                          const IconTile(Symbols.error_rounded,
+                              size: 36,
+                              radius: 12,
+                              bg: AppColors.coral,
+                              fg: AppColors.maroon,
+                              iconSize: 18),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                                (outbox?.deadCount.value ?? 0) > 0
+                                    ? 'sync.deadHint'.tr
+                                    : 'sync.retryHint'.tr,
+                                style: jakarta(12.5,
+                                    weight: FontWeight.w700,
+                                    color: AppColors.maroon)),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  ],
                   if (issues.isNotEmpty) ...[
                     _SectionTitle(
                         count: issues.length,

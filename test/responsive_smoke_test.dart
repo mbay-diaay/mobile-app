@@ -75,6 +75,9 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.byType(RoleGateView), findsOneWidget);
         expect(find.byType(Scaffold), findsWidgets);
+        // Le diaporama RoleGate pose un Timer.periodic : l’annuler avant dispose.
+        await Get.delete<RoleGateController>(force: true);
+        await tester.pump();
       });
     }
   });

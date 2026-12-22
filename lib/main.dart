@@ -60,7 +60,7 @@ Future<void> main() async {
     // Seed / session locale : JAMAIS d’expulsion (vérifier AVANT tout clearTokens amont).
     // Uniquement jeton `local:` — un flag démo orphelin ne doit pas re-seed
     // et bloquer l’API après une vraie connexion.
-    if (api.isLocalSession) { 
+    if (api.isLocalSession) {
       debugPrint(
           '[SESSION] IGNORE onSessionExpired (seed/local) → ré-assert tokens');
       // Tokens seulement — pas de assignAll Rx pendant un frame de navigation.
@@ -115,6 +115,9 @@ Future<void> main() async {
       role != AppRole.producer &&
       !session.isDemoSeed) {
     await session.restoreProducers();
+  }
+  if (role == AppRole.producer) {
+    await session.restoreProducerSpace();
   }
   runApp(const MbayDiaayApp());
 }

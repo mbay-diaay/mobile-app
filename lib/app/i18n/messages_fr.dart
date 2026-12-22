@@ -101,8 +101,7 @@ const Map<String, String> messagesFr = {
   'producers.countPaged': '@shown / @count producteurs, SCOOP @scoop',
   'producers.empty': 'Aucun producteur trouvé',
   'producers.emptyHint': 'Vérifiez l\'orthographe ou créez une fiche.',
-  'producers.archived':
-      'Fiches archivées, touchez une fiche pour la restaurer',
+  'producers.archived': 'Fiches archivées, touchez une fiche pour la restaurer',
   'producers.noneArchived': 'Aucune fiche archivée',
   'producers.noneArchivedHint': 'Les fiches archivées apparaissent ici.',
   'producers.fix': '@count à corriger',
@@ -246,11 +245,9 @@ const Map<String, String> messagesFr = {
   'profile.fiche': 'Ma fiche producteur',
   'profile.ficheSub': 'Voir ma fiche, demander une correction',
   'profile.helpContact': 'Aide et contact',
-  'profile.helpContactSub':
-      'Une question ? Écrivez ou appelez le CRADESC',
+  'profile.helpContactSub': 'Une question ? Écrivez ou appelez le CRADESC',
   'profile.legal': 'Légal',
-  'profile.legalSub':
-      'Confidentialité, conditions, supprimer mon compte',
+  'profile.legalSub': 'Confidentialité, conditions, supprimer mon compte',
   'profile.refresh': 'Actualiser mes données',
   'profile.refreshSubProducer': 'Recharger mon profil depuis le serveur',
   'profile.refreshSubTech': '@count fiches sur ce téléphone',
@@ -286,6 +283,12 @@ const Map<String, String> messagesFr = {
   'offline.toastOff': 'Mode hors ligne, aucune requête serveur',
   'offline.toastOn': 'Réseau rétabli',
   'sync.pending': 'En attente d\'envoi',
+  'sync.error': 'Envoi en erreur',
+  'sync.dead': 'Envoi bloqué',
+  'sync.retryHint': 'Nouvel essai automatique dès que possible.',
+  'sync.deadHint': 'Trop d\'essais. Les données restent sur le téléphone.',
+  'sync.errorsTitle': 'Envois en erreur',
+  'offline.kept': 'Gardé sur le téléphone, envoi dès le retour du réseau.',
 
   // Accueil (stats / pending) + langue + todo / carte / sync
   'home.searchSub': 'un producteur',
@@ -505,10 +508,15 @@ const Map<String, String> messagesFr = {
   // Parcelles / campagnes chrome
   'prod.plots.title': 'Mes parcelles',
   'prod.plots.seeAll': 'Tout voir',
+  'prod.plots.localTitle': 'Relevées sur ce téléphone',
+  'prod.plots.localEmptySub': 'Pas encore envoyées à la coopérative',
+  'prod.plots.localEmpty':
+      'Aucune parcelle relevée pour l\'instant. Touchez « Relever une parcelle » en haut.',
+  'prod.plots.localKept':
+      'Gardées sur ce téléphone, envoi dès le retour du réseau.',
   'prod.campaigns.title': 'Mes campagnes',
   'prod.campaigns.lead': 'Campagnes et plans de culture',
-  'prod.campaigns.runningLead':
-      '@running en cours, @plans plan(s) de culture',
+  'prod.campaigns.runningLead': '@running en cours, @plans plan(s) de culture',
   'prod.campaigns.empty': 'Aucune campagne',
   'prod.campaigns.emptyHint':
       'Votre coopérative ouvre les campagnes officielles. Vous pouvez aussi créer la vôtre.',

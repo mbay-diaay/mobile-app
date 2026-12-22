@@ -203,8 +203,7 @@ const Map<String, String> brouillonsWo = {
   'profile.fiche': 'Sama fiche beykat',
   'profile.ficheSub': 'Xool sama fiche, laaj correction',
   'profile.helpContact': 'Ndimbal ak contact',
-  'profile.helpContactSub':
-      'Am nga laaj ? Bindal walla woote CRADESC',
+  'profile.helpContactSub': 'Am nga laaj ? Bindal walla woote CRADESC',
   'profile.legal': 'Yu yoon',
   'profile.legalSub': 'Sutura, conditions, far sa kont',
   'profile.refresh': 'Yeesal samay données',
@@ -240,6 +239,12 @@ const Map<String, String> brouillonsWo = {
   'offline.toastOff': 'Mode hors ligne, amul requête serveur',
   'offline.toastOn': 'Reseau dellu na',
   'sync.pending': 'Ci xaar yónnee',
+  'sync.error': 'Yónnee ju jaarul',
+  'sync.dead': 'Yónnee taxaw',
+  'sync.retryHint': 'Dinañu jéema yónnee bu gaaw.',
+  'sync.deadHint': 'Jéem yu bari. Njoxe yi des nañu ci telefon bi.',
+  'sync.errorsTitle': 'Yónnee yu jaarul',
+  'offline.kept': 'Des na ci telefon bi, dinañu yónnee bu reseau dellu.',
   'crops.save': 'Buubal ngir aar',
   'auth.prod.phoneOnly': 'Dugg ak numéro telefon, amul e-mail.',
   'auth.tech.byEmail': 'Kont e-mail (test)',
@@ -436,8 +441,7 @@ const Map<String, String> brouillonsWo = {
   'prod.money.byCoop': 'Sama kooperatif',
   'prod.money.cancelExpense': 'Far njëg bii',
   'prod.money.cancelExpenseTitle': 'Far njëg bi?',
-  'prod.money.cancelExpenseMsg':
-      'Dinañu ko jële ci total yi. Bindal lu tax.',
+  'prod.money.cancelExpenseMsg': 'Dinañu ko jële ci total yi. Bindal lu tax.',
   'prod.money.expenseCancelled': 'Njëg far nañu',
   'prod.money.expenseCoopOnly':
       'Njëg bii sa kooperatif a ko bind: ñoom rekk mën nañu ko soppi.',
@@ -465,10 +469,15 @@ const Map<String, String> brouillonsWo = {
   // Parcelles / campagnes
   'prod.plots.title': 'Samay tool',
   'prod.plots.seeAll': 'Xool lépp',
+  'prod.plots.localTitle': 'Yu ñu nattal ci telefon bii',
+  'prod.plots.localEmptySub': 'Yónneegul ko kooperatif',
+  'prod.plots.localEmpty':
+      'Amagul tool bu ñu nattal. Bësal « Nattal ab tool » ci kaw.',
+  'prod.plots.localKept':
+      'Des nañu ci telefon bi, dinañu yónnee bu reseau dellu.',
   'prod.campaigns.title': 'Samay campagnes',
   'prod.campaigns.lead': 'Campagnes ak plans culture',
-  'prod.campaigns.runningLead':
-      '@running ci biir, @plans plan(s) culture',
+  'prod.campaigns.runningLead': '@running ci biir, @plans plan(s) culture',
   'prod.campaigns.empty': 'Amul campagne',
   'prod.campaigns.emptyHint':
       'Sa kooperatif ubbi na campagnes yu officiel. Man nga sos sa bopp.',

@@ -5,14 +5,19 @@ import 'tables.dart';
 
 part 'app_database.g.dart';
 
-@DriftDatabase(
-    tables: [LocalProducers, OutboxEntries, LocalCommerce, LocalPlots])
+@DriftDatabase(tables: [
+  LocalProducers,
+  OutboxEntries,
+  LocalCommerce,
+  LocalPlots,
+  LocalCropPlans,
+])
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor])
       : super(executor ?? driftDatabase(name: 'mbay_diaay_tech'));
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -29,6 +34,11 @@ class AppDatabase extends _$AppDatabase {
           if (from < 4) {
             await m.createTable(localPlots);
           }
+          if (from < 5) {
+            await m.createTable(localCropPlans);
+            await m.addColumn(outboxEntries, outboxEntries.attempts);
+            await m.addColumn(outboxEntries, outboxEntries.nextAttemptAt);
+          }
         },
       );
 
@@ -36,6 +46,20 @@ class AppDatabase extends _$AppDatabase {
         ..where((t) => t.status.equals('pending') | t.status.equals('error'))
         ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
       .get();
+
+  /// Entrées encore à traiter, y compris celles en backoff ou mortes.
+  Future<List<OutboxEntry>> unfinishedOutbox() => (select(outboxEntries)
+        ..where((t) =>
+            t.status.equals('pending') |
+            t.status.equals('error') |
+            t.status.equals('dead'))
+        ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
+      .get();
+
+  Future<OutboxEntry?> outboxByMutationId(String clientMutationId) =>
+      (select(outboxEntries)
+            ..where((t) => t.clientMutationId.equals(clientMutationId)))
+          .getSingleOrNull();
 
   Future<void> enqueueOutbox({
     required String clientMutationId,
@@ -56,11 +80,62 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
-  Future<void> markOutbox(int id, {required String status, String? error}) {
+  /// Met à jour une mutation encore ouverte, sinon l'insère.
+  Future<void> upsertPendingOutbox({
+    required String clientMutationId,
+    required String entity,
+    required String operation,
+    required String payloadJson,
+  }) async {
+    final existing = await outboxByMutationId(clientMutationId);
+    if (existing == null) {
+      await enqueueOutbox(
+        clientMutationId: clientMutationId,
+        entity: entity,
+        operation: operation,
+        payloadJson: payloadJson,
+      );
+      return;
+    }
+    if (existing.status == 'sent' || existing.status == 'skipped') {
+      await enqueueOutbox(
+        clientMutationId:
+            '$clientMutationId-${DateTime.now().millisecondsSinceEpoch}',
+        entity: entity,
+        operation: operation,
+        payloadJson: payloadJson,
+      );
+      return;
+    }
+    await (update(outboxEntries)..where((t) => t.id.equals(existing.id))).write(
+      OutboxEntriesCompanion(
+        payloadJson: Value(payloadJson),
+        status: const Value('pending'),
+        lastError: const Value(null),
+        nextAttemptAt: const Value(null),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+  }
+
+  Future<void> markOutbox(
+    int id, {
+    required String status,
+    String? error,
+    int? attempts,
+    DateTime? nextAttemptAt,
+    bool clearNextAttempt = false,
+  }) {
     return (update(outboxEntries)..where((t) => t.id.equals(id))).write(
       OutboxEntriesCompanion(
         status: Value(status),
         lastError: Value(error),
+        attempts: attempts == null ? const Value.absent() : Value(attempts),
+        nextAttemptAt: clearNextAttempt
+            ? const Value(null)
+            : (nextAttemptAt == null
+                ? const Value.absent()
+                : Value(nextAttemptAt)),
         updatedAt: Value(DateTime.now()),
       ),
     );
@@ -84,6 +159,8 @@ class AppDatabase extends _$AppDatabase {
         .write(LocalCommerceCompanion(tenantId: Value(tenantId)));
     await (update(localPlots)..where((t) => t.tenantId.equals('')))
         .write(LocalPlotsCompanion(tenantId: Value(tenantId)));
+    await (update(localCropPlans)..where((t) => t.tenantId.equals('')))
+        .write(LocalCropPlansCompanion(tenantId: Value(tenantId)));
   }
 
   /// Fiche envoyée alors qu'une autre coopérative était affichée.
@@ -125,6 +202,9 @@ class AppDatabase extends _$AppDatabase {
       (select(localPlots)..where((t) => t.clientId.equals(clientId)))
           .getSingleOrNull();
 
+  Future<LocalPlot?> plotByCode(String code) =>
+      (select(localPlots)..where((t) => t.code.equals(code))).getSingleOrNull();
+
   Future<void> markPlotSent(String clientId, String remoteId) =>
       (update(localPlots)..where((t) => t.clientId.equals(clientId))).write(
         LocalPlotsCompanion(
@@ -143,17 +223,60 @@ class AppDatabase extends _$AppDatabase {
       );
 
   Future<void> setPlotOwnerRemote(String ownerClientId, String ownerRemoteId) =>
-      (update(localPlots)
-            ..where((t) => t.ownerClientId.equals(ownerClientId)))
+      (update(localPlots)..where((t) => t.ownerClientId.equals(ownerClientId)))
           .write(LocalPlotsCompanion(
-            ownerRemoteId: Value(ownerRemoteId),
-            updatedAt: Value(DateTime.now()),
-          ));
+        ownerRemoteId: Value(ownerRemoteId),
+        updatedAt: Value(DateTime.now()),
+      ));
+
+  Future<void> deletePlot(String clientId) =>
+      (delete(localPlots)..where((t) => t.clientId.equals(clientId))).go();
+
+  Future<void> upsertCropPlan(LocalCropPlansCompanion row) =>
+      into(localCropPlans).insertOnConflictUpdate(row);
+
+  Future<List<LocalCropPlan>> allCropPlans({String? tenantId}) {
+    final query = select(localCropPlans);
+    if (tenantId != null) query.where((t) => t.tenantId.equals(tenantId));
+    return query.get();
+  }
+
+  Future<List<LocalCropPlan>> cropPlansForPlot(String plotCode,
+      {String? tenantId}) {
+    final query = select(localCropPlans)
+      ..where((t) => t.plotCode.equals(plotCode));
+    if (tenantId != null) query.where((t) => t.tenantId.equals(tenantId));
+    return query.get();
+  }
+
+  Future<Set<String>> pendingCropPlotCodes({String? tenantId}) async {
+    final rows = await allCropPlans(tenantId: tenantId);
+    return {
+      for (final r in rows)
+        if (r.syncStatus != 'synced') r.plotCode,
+    };
+  }
+
+  Future<void> markCropPlansSynced(String plotCode, {String? tenantId}) {
+    final q = update(localCropPlans)..where((t) => t.plotCode.equals(plotCode));
+    if (tenantId != null) q.where((t) => t.tenantId.equals(tenantId));
+    return q.write(LocalCropPlansCompanion(
+      syncStatus: const Value('synced'),
+      updatedAt: Value(DateTime.now()),
+    ));
+  }
+
+  Future<void> deleteCropPlans(String plotCode, {String? tenantId}) {
+    final q = delete(localCropPlans)..where((t) => t.plotCode.equals(plotCode));
+    if (tenantId != null) q.where((t) => t.tenantId.equals(tenantId));
+    return q.go();
+  }
 
   Future<void> clearAll() async {
     await delete(outboxEntries).go();
     await delete(localProducers).go();
     await delete(localCommerce).go();
     await delete(localPlots).go();
+    await delete(localCropPlans).go();
   }
 }
