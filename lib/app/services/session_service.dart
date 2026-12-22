@@ -247,20 +247,42 @@ class SessionService extends GetxService {
   /// Saisies producteur sans preuve de compte : visibles, jamais envoyées
   /// tant que le producteur connecté ne les a pas confirmées.
   final unconfirmedProducerData = false.obs;
+  final unconfirmedItems = <UnconfirmedProducerItem>[].obs;
+  final declinedUnconfirmed = false.obs;
+  String _unconfirmedFingerprint = '';
+
+  bool get showUnconfirmedBanner =>
+      unconfirmedProducerData.value && !declinedUnconfirmed.value;
 
   Future<void> refreshUnconfirmedProducerData() async {
     if (!Get.isRegistered<AppDatabase>()) {
       unconfirmedProducerData.value = false;
+      unconfirmedItems.clear();
       return;
     }
-    unconfirmedProducerData.value =
-        await Get.find<AppDatabase>().hasUnattributedProducerData();
+    try {
+      final db = Get.find<AppDatabase>();
+      if (!db.isAlive) return;
+      final id = producerAccountId;
+      final items = await _buildUnconfirmedItems(db, id);
+      unconfirmedItems.assignAll(items);
+      unconfirmedProducerData.value = items.isNotEmpty;
+      final fingerprint = items.map((e) => e.fingerprint).join('|');
+      if (fingerprint != _unconfirmedFingerprint) {
+        _unconfirmedFingerprint = fingerprint;
+        declinedUnconfirmed.value = false;
+      }
+    } catch (_) {
+      unconfirmedProducerData.value = false;
+      unconfirmedItems.clear();
+    }
   }
 
   Future<void> confirmUnattributedProducerData() async {
     final id = producerAccountId;
     if (id.isEmpty || !Get.isRegistered<AppDatabase>()) return;
     await Get.find<AppDatabase>().confirmUnattributedProducerData(id);
+    declinedUnconfirmed.value = false;
     await hydrateLocalPlots();
     await hydrateLocalCropPlans();
     await refreshPendingFromOutbox();
@@ -268,6 +290,16 @@ class SessionService extends GetxService {
     if (Get.isRegistered<OutboxService>()) {
       await Get.find<OutboxService>().flush();
     }
+  }
+
+  /// Les saisies restent en attente, non envoyées, sans suppression.
+  Future<void> declineUnattributedProducerData() async {
+    declinedUnconfirmed.value = true;
+  }
+
+  Future<bool> producerMutationHeld(String clientMutationId) async {
+    if (!Get.isRegistered<OutboxService>()) return false;
+    return Get.find<OutboxService>().mutationHeldForAccount(clientMutationId);
   }
 
   /// Copie les caches non isolés vers la clé du compte, puis les retire
@@ -1735,6 +1767,10 @@ class SessionService extends GetxService {
         },
       );
     }
+    if (await producerMutationHeld('plot-update:${plot.localId}')) {
+      lastSyncError.value = 'offline.awaitAccount'.tr;
+      return;
+    }
     if (owner.remoteId != null && plot.remoteId != null && !appOffline) {
       try {
         await Get.find<ApiClient>().patch(
@@ -1792,7 +1828,9 @@ class SessionService extends GetxService {
           },
         );
       }
-      if (!appOffline) {
+      if (await producerMutationHeld(mutationId)) {
+        lastSyncError.value = 'offline.awaitAccount'.tr;
+      } else if (!appOffline) {
         try {
           await Get.find<ApiClient>().request(
               'DELETE', '/producers/${owner.remoteId}/plots/${plot.remoteId}');
@@ -2096,6 +2134,7 @@ class SessionService extends GetxService {
       if (plan.isEmpty) {
         await db.deleteCropPlans(plotCode,
             tenantId: _activeTenantId, accountId: account);
+        if (owner.code == 'MOI') await refreshUnconfirmedProducerData();
         return;
       }
       for (final e in plan.entries) {
@@ -2110,6 +2149,7 @@ class SessionService extends GetxService {
           updatedAt: drift.Value(DateTime.now()),
         ));
       }
+      if (owner.code == 'MOI') await refreshUnconfirmedProducerData();
     } catch (e) {
       debugPrint('[ERROR][SessionService.persistCropPlans] $e');
     }
@@ -2220,6 +2260,7 @@ class SessionService extends GetxService {
     if (!Get.isRegistered<AppDatabase>()) return;
     try {
       final db = Get.find<AppDatabase>();
+      if (!db.isAlive) return;
       final rows = await db.unfinishedOutbox();
       final producerSession = appRole.value == AppRole.producer;
       final account = producerSession ? producerAccountId : '';
@@ -2264,13 +2305,7 @@ class SessionService extends GetxService {
     OutboxEntry e, {
     required bool producerSession,
   }) async {
-    final base = switch ('${e.entity}/${e.operation}') {
-      'producer/create' => 'Nouvelle fiche',
-      'plot/create' => 'Parcelle relevée',
-      'plot/validate' => 'Géométrie validée',
-      'crops/sync' || 'crops/create' => 'Cultures déclarées',
-      _ => '${e.entity} · ${e.operation}',
-    };
+    final base = await _readableOutboxLabel(db, e);
     if (producerSession &&
         e.accountId.isEmpty &&
         await db.isProducerScopedOutbox(e)) {
@@ -2340,6 +2375,7 @@ class SessionService extends GetxService {
             owner.code == 'MOI' ? moiAccount : (existing?.accountId ?? '')),
         updatedAt: drift.Value(DateTime.now()),
       ));
+      if (owner.code == 'MOI') await refreshUnconfirmedProducerData();
     } catch (e) {
       debugPrint('[ERROR][SessionService.persistLocalPlot] $e');
     }
@@ -2670,6 +2706,10 @@ class SessionService extends GetxService {
         },
       );
     }
+    if (await producerMutationHeld(mutationId)) {
+      lastSyncError.value = 'offline.awaitAccount'.tr;
+      return;
+    }
     final online = !Get.isRegistered<NetworkService>() ||
         Get.find<NetworkService>().online.value;
     if (!online || path == null) {
@@ -2875,6 +2915,9 @@ class SessionService extends GetxService {
           payload: _cropsPayload(owner, plotCode, plot, removed),
         );
       }
+      if (await producerMutationHeld('crops:$plotCode')) {
+        lastSyncError.value = 'offline.awaitAccount'.tr;
+      }
       pending.removeWhere((x) => x.label.startsWith('Cultures déclarées'));
       pending.add(const PendingItem(Symbols.eco_rounded, 'Cultures déclarées'));
       return;
@@ -3071,4 +3114,229 @@ class SessionService extends GetxService {
       if (!e.isNetwork) rethrow;
     }
   }
+
+  String _dayLabel(DateTime at) {
+    final d = at.day.toString().padLeft(2, '0');
+    final m = at.month.toString().padLeft(2, '0');
+    return '$d/$m/${at.year}';
+  }
+
+  Map<String, dynamic> _payloadOf(OutboxEntry e) {
+    try {
+      final raw = jsonDecode(e.payloadJson);
+      if (raw is Map) return Map<String, dynamic>.from(raw);
+    } catch (_) {}
+    return {};
+  }
+
+  Map<String, dynamic> _bodyOf(Map<String, dynamic> payload) {
+    final body = payload['body'];
+    if (body is Map) return Map<String, dynamic>.from(body);
+    return payload;
+  }
+
+  String _outboxTypeKey(String entity) => switch (entity) {
+        'me_expense' => 'expense',
+        'me_sale' => 'sale',
+        'plot' => 'plot',
+        'crops' => 'crop',
+        'me_plan' => 'plan',
+        'dossier' || 'dossier_document' => 'dossier',
+        'me_campaign' => 'campaign',
+        'me_producer' || 'me_piece' || 'producer' => 'record',
+        _ => 'other',
+      };
+
+  String _outboxTypeLabel(OutboxEntry e) {
+    return switch (e.entity) {
+      'me_expense' => 'Charge',
+      'me_sale' => 'Vente',
+      'plot' => 'Parcelle',
+      'crops' => 'Culture',
+      'me_plan' => 'Plan',
+      'dossier' || 'dossier_document' => 'Dossier',
+      'me_campaign' => 'Campagne',
+      'me_producer' || 'me_piece' || 'producer' => 'Fiche',
+      'commerce' => 'Commerce',
+      'correction' => 'Correction',
+      _ => e.entity,
+    };
+  }
+
+  Future<String> _readableOutboxLabel(AppDatabase db, OutboxEntry e) async {
+    final payload = _payloadOf(e);
+    final body = _bodyOf(payload);
+    final type = _outboxTypeLabel(e);
+    String detail = '';
+    switch (e.entity) {
+      case 'me_expense':
+      case 'me_sale':
+        final amount = body['amountFcfa'] ??
+            payload['amountFcfa'] ??
+            ((body['quantityKg'] is num && body['pricePerKgFcfa'] is num)
+                ? ((body['quantityKg'] as num) *
+                        (body['pricePerKgFcfa'] as num))
+                    .round()
+                : null);
+        if (amount != null) detail = '$amount FCFA';
+        final reason = '${payload['reason'] ?? ''}'.trim();
+        if (e.operation == 'cancel' && reason.isNotEmpty) {
+          detail = detail.isEmpty ? reason : '$detail, $reason';
+        }
+      case 'plot':
+        detail =
+            '${body['name'] ?? payload['plotCode'] ?? payload['plotClientId'] ?? payload['clientId'] ?? ''}'
+                .trim();
+        if (detail.isEmpty) {
+          final id =
+              '${payload['plotClientId'] ?? payload['clientId'] ?? ''}'.trim();
+          final plot = id.isEmpty
+              ? null
+              : await db.plotByClientIdForAccount(id,
+                  accountId:
+                      e.accountId.isEmpty ? producerAccountId : e.accountId);
+          detail = (plot?.label ?? plot?.code ?? id).trim();
+        }
+      case 'crops':
+        final crops = payload['crops'];
+        if (crops is List && crops.isNotEmpty) {
+          detail = [
+            for (final c in crops)
+              if (c is Map) '${c['name'] ?? c['crop'] ?? ''}'.trim()
+          ].where((s) => s.isNotEmpty).join(', ');
+        }
+        final plotCode = '${payload['plotCode'] ?? ''}'.trim();
+        if (plotCode.isNotEmpty) {
+          detail = detail.isEmpty ? plotCode : '$detail, $plotCode';
+        }
+      case 'me_plan':
+        detail = '${body['campaign'] ?? payload['campaign'] ?? ''}'.trim();
+      case 'dossier':
+        final draft = payload['draft'];
+        if (draft is Map) {
+          detail =
+              '${draft['firstName'] ?? ''} ${draft['lastName'] ?? ''}'.trim();
+        }
+        if (detail.isEmpty) {
+          detail = '${payload['dossierId'] ?? payload['localId'] ?? ''}'.trim();
+        }
+      case 'dossier_document':
+        detail = '${payload['kind'] ?? ''}'.trim();
+      case 'me_campaign':
+        detail = '${body['name'] ?? payload['name'] ?? ''}'.trim();
+      case 'me_producer':
+        detail = body.keys.take(3).join(', ');
+      case 'producer':
+        detail =
+            '${payload['firstName'] ?? ''} ${payload['lastName'] ?? payload['clientCode'] ?? ''}'
+                .trim();
+      case 'commerce':
+        detail = '${body['label'] ?? payload['label'] ?? ''}'.trim();
+      case 'correction':
+        detail =
+            '${payload['clientCode'] ?? ''} ${payload['motif'] ?? ''}'.trim();
+    }
+    if (detail.isEmpty) {
+      return switch ('${e.entity}/${e.operation}') {
+        'producer/create' => 'Nouvelle fiche',
+        'plot/create' => 'Parcelle relevée',
+        'plot/validate' => 'Géométrie validée',
+        'plot/update' => 'Parcelle modifiée',
+        'crops/sync' || 'crops/create' => 'Cultures déclarées',
+        _ => type,
+      };
+    }
+    return '$type · $detail';
+  }
+
+  Future<List<UnconfirmedProducerItem>> _buildUnconfirmedItems(
+      AppDatabase db, String accountId) async {
+    final items = <UnconfirmedProducerItem>[];
+    final seenPlots = <String>{};
+    for (final e in await db.unfinishedOutbox()) {
+      if (accountId.isEmpty) {
+        if (e.accountId.isNotEmpty || !await db.isProducerScopedOutbox(e)) {
+          continue;
+        }
+      } else if (!await db.isConfirmableUnattributed(e, accountId)) {
+        continue;
+      }
+      final payload = _payloadOf(e);
+      final body = _bodyOf(payload);
+      final related = [
+        '${payload['plotCode'] ?? ''}',
+        '${payload['plotClientId'] ?? ''}',
+        '${payload['clientId'] ?? ''}',
+        '${payload['dossierId'] ?? ''}',
+      ].map((s) => s.trim()).firstWhere((s) => s.isNotEmpty, orElse: () => '');
+      if (related.isNotEmpty) seenPlots.add(related);
+      var detail = '';
+      final amount = body['amountFcfa'];
+      if (amount != null) detail = '$amount FCFA';
+      if (detail.isEmpty) {
+        detail = (await _readableOutboxLabel(db, e))
+            .split(' · ')
+            .skip(1)
+            .join(' · ');
+      }
+      items.add(UnconfirmedProducerItem(
+        typeKey: _outboxTypeKey(e.entity),
+        typeLabel: _outboxTypeLabel(e),
+        title: detail.isEmpty ? _outboxTypeLabel(e) : detail,
+        amountLabel: amount == null ? '' : '$amount FCFA',
+        dateLabel: _dayLabel(e.createdAt),
+        related: related,
+        fingerprint: 'outbox:${e.clientMutationId}',
+      ));
+    }
+    for (final p in await db.plotsForOwner('MOI', includeUnassigned: true)) {
+      if (p.accountId.isNotEmpty) continue;
+      if (seenPlots.contains(p.clientId) || seenPlots.contains(p.code)) {
+        continue;
+      }
+      items.add(UnconfirmedProducerItem(
+        typeKey: 'plot',
+        typeLabel: 'Parcelle',
+        title: (p.label ?? '').trim().isEmpty ? p.code : p.label!.trim(),
+        amountLabel: p.areaHa <= 0 ? '' : '${p.areaHa} ha',
+        dateLabel: _dayLabel(p.updatedAt),
+        related: p.code,
+        fingerprint: 'plot:${p.clientId}',
+      ));
+    }
+    for (final c in await db.allCropPlans(accountId: accountId)) {
+      if (c.ownerClientId != 'MOI' || c.accountId.isNotEmpty) continue;
+      if (seenPlots.contains(c.plotCode)) continue;
+      items.add(UnconfirmedProducerItem(
+        typeKey: 'crop',
+        typeLabel: 'Culture',
+        title: c.plotCode,
+        amountLabel: '',
+        dateLabel: _dayLabel(c.updatedAt),
+        related: c.plotCode,
+        fingerprint: 'crops:${c.plotCode}:${c.season}',
+      ));
+    }
+    return items;
+  }
+}
+
+/// Saisie producteur encore sans compte, affichée avant confirmation.
+class UnconfirmedProducerItem {
+  const UnconfirmedProducerItem({
+    required this.typeKey,
+    required this.typeLabel,
+    required this.title,
+    required this.amountLabel,
+    required this.dateLabel,
+    required this.fingerprint,
+    this.related = '',
+  });
+  final String typeKey;
+  final String typeLabel;
+  final String title;
+  final String amountLabel;
+  final String dateLabel;
+  final String related;
+  final String fingerprint;
 }

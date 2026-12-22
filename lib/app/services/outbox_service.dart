@@ -31,6 +31,8 @@ class OutboxService extends GetxService {
   final deadCount = 0.obs;
   Worker? _netWorker;
   Timer? _retryTimer;
+  Timer? _bootFlush;
+  var _closed = false;
 
   static const maxAttempts = OutboxRetry.maxAttempts;
 
@@ -44,13 +46,17 @@ class OutboxService extends GetxService {
       });
     }
     unawaited(refreshCounts());
-    unawaited(Future<void>.delayed(const Duration(seconds: 2), flush));
+    _bootFlush = Timer(const Duration(seconds: 2), () {
+      unawaited(flush());
+    });
   }
 
   @override
   void onClose() {
+    _closed = true;
     _netWorker?.dispose();
     _retryTimer?.cancel();
+    _bootFlush?.cancel();
     super.onClose();
   }
 
@@ -71,22 +77,108 @@ class OutboxService extends GetxService {
 
   /// Retient la coopérative de la saisie : l'envoi partira vers elle, même si
   /// une autre est affichée au retour du réseau.
-  Map<String, dynamic> _tagged(Map<String, dynamic> payload) => {
+  /// [accountId] vide : ne pas tamponner `_account` (donnée encore sans compte).
+  Map<String, dynamic> _tagged(Map<String, dynamic> payload,
+          {required String accountId}) =>
+      {
         if (_client.tenantId != null) _kTenant: _client.tenantId,
-        if (_accountId.isNotEmpty) _kAccount: _accountId,
+        if (accountId.isNotEmpty) _kAccount: accountId,
         ...payload,
       };
 
+  /// Compte à écrire. Une retouche de donnée encore sans compte reste vide.
+  Future<String> _accountForWrite({
+    required String clientMutationId,
+    required String entity,
+    required Map<String, dynamic> payload,
+  }) async {
+    if (!_producerSession) return '';
+    final existing = await _db.outboxByMutationId(clientMutationId);
+    if (existing != null &&
+        existing.status != 'sent' &&
+        existing.status != 'skipped') {
+      if (existing.accountId.isNotEmpty) return existing.accountId;
+      if (await _db.isProducerScopedOutbox(existing)) return '';
+    }
+    if (await _touchesUnassignedProducerData(
+        entity, payload, clientMutationId)) {
+      return '';
+    }
+    return _accountId;
+  }
+
+  Future<bool> _touchesUnassignedProducerData(
+    String entity,
+    Map<String, dynamic> payload,
+    String clientMutationId,
+  ) async {
+    for (final id in [
+      '${payload['plotClientId'] ?? ''}',
+      '${payload['clientId'] ?? ''}',
+      '${payload['plotCode'] ?? ''}',
+    ]) {
+      final key = id.trim();
+      if (key.isEmpty) continue;
+      if (await _db.moiPlotUnassigned(key) ||
+          await _db.moiCropsUnassigned(key)) {
+        return true;
+      }
+    }
+    for (final related in [
+      clientMutationId,
+      '${payload['localId'] ?? ''}',
+      '${payload['dossierId'] ?? ''}',
+      '${payload['id'] ?? ''}',
+    ]) {
+      final key = related.trim();
+      if (key.isEmpty) continue;
+      final row = await _db.outboxByMutationId(key);
+      if (row != null &&
+          row.accountId.isEmpty &&
+          await _db.isProducerScopedOutbox(row)) {
+        return true;
+      }
+    }
+    if (entity == 'me_producer') {
+      final row = await _db.outboxByMutationId('me-producer');
+      if (row != null && row.accountId.isEmpty) return true;
+    }
+    return false;
+  }
+
+  /// Entrée producteur encore sans compte : garder en local, ne pas envoyer.
+  Future<bool> mutationHeldForAccount(String clientMutationId) async {
+    if (!_producerSession) return false;
+    final e = await _db.outboxByMutationId(clientMutationId);
+    if (e == null) return false;
+    return e.accountId.isEmpty && await _db.isProducerScopedOutbox(e);
+  }
+
+  Future<void> _afterWrite() async {
+    if (_closed) return;
+    await refreshCounts();
+    if (Get.isRegistered<SessionService>()) {
+      final session = Get.find<SessionService>();
+      await session.refreshUnconfirmedProducerData();
+      await session.refreshPendingFromOutbox();
+    }
+  }
+
   Future<String> enqueueProducerCreate(Map<String, dynamic> payload) async {
     final id = _uuid.v4();
+    final account = await _accountForWrite(
+      clientMutationId: id,
+      entity: 'producer',
+      payload: payload,
+    );
     await _db.enqueueOutbox(
       clientMutationId: id,
       entity: 'producer',
       operation: 'create',
-      payloadJson: jsonEncode(_tagged(payload)),
-      accountId: _accountId,
+      payloadJson: jsonEncode(_tagged(payload, accountId: account)),
+      accountId: account,
     );
-    await refreshCounts();
+    await _afterWrite();
     return id;
   }
 
@@ -97,14 +189,19 @@ class OutboxService extends GetxService {
     String? clientMutationId,
   }) async {
     final id = clientMutationId ?? _uuid.v4();
+    final account = await _accountForWrite(
+      clientMutationId: id,
+      entity: entity,
+      payload: payload,
+    );
     await _db.enqueueOutbox(
       clientMutationId: id,
       entity: entity,
       operation: operation,
-      payloadJson: jsonEncode(_tagged(payload)),
-      accountId: _accountId,
+      payloadJson: jsonEncode(_tagged(payload, accountId: account)),
+      accountId: account,
     );
-    await refreshCounts();
+    await _afterWrite();
     return id;
   }
 
@@ -115,14 +212,19 @@ class OutboxService extends GetxService {
     required String operation,
     required Map<String, dynamic> payload,
   }) async {
+    final account = await _accountForWrite(
+      clientMutationId: clientMutationId,
+      entity: entity,
+      payload: payload,
+    );
     await _db.upsertPendingOutbox(
       clientMutationId: clientMutationId,
       entity: entity,
       operation: operation,
-      payloadJson: jsonEncode(_tagged(payload)),
-      accountId: _accountId,
+      payloadJson: jsonEncode(_tagged(payload, accountId: account)),
+      accountId: account,
     );
-    await refreshCounts();
+    await _afterWrite();
     return clientMutationId;
   }
 
@@ -136,7 +238,7 @@ class OutboxService extends GetxService {
           await _db.markOutbox(e.id, status: 'sent', clearNextAttempt: true);
         }
       }
-      await refreshCounts();
+      await _afterWrite();
     } catch (e) {
       debugPrint('[ERROR][OutboxService.markSent] $e');
     }
@@ -149,11 +251,13 @@ class OutboxService extends GetxService {
     if (existing == null) return;
     // `skipped` : anciennes lignes, encore lues pour ne pas les réécrire.
     if (existing.status == 'sent' || existing.status == 'skipped') return;
-    await _db.updateOutboxPayload(existing.id, jsonEncode(_tagged(payload)));
-    await refreshCounts();
+    await _db.updateOutboxPayload(existing.id,
+        jsonEncode(_tagged(payload, accountId: existing.accountId)));
+    await _afterWrite();
   }
 
   Future<void> refreshCounts() async {
+    if (_closed || !_db.isAlive) return;
     try {
       final rows = await _db.unfinishedOutbox();
       final producerSession = _producerSession;
@@ -192,6 +296,7 @@ class OutboxService extends GetxService {
 
   /// Envoie les entrées en attente. Renvoie le nombre envoyées avec succès.
   Future<int> flush() async {
+    if (_closed) return 0;
     if (flushing.value) return 0;
     if (Get.isRegistered<NetworkService>() &&
         !Get.find<NetworkService>().online.value) {
@@ -302,10 +407,10 @@ class OutboxService extends GetxService {
     } finally {
       flushing.value = false;
       await refreshCounts();
-      if (Get.isRegistered<SessionService>()) {
-        unawaited(Get.find<SessionService>().refreshPendingFromOutbox());
+      if (!_closed && Get.isRegistered<SessionService>()) {
+        await Get.find<SessionService>().refreshPendingFromOutbox();
       }
-      _scheduleRetry(soonestRetry);
+      if (!_closed) _scheduleRetry(soonestRetry);
     }
     return ok;
   }

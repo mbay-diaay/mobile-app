@@ -896,6 +896,28 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
           Get.back(result: true);
           return;
         }
+        if (Get.isRegistered<OutboxService>()) {
+          await Get.find<OutboxService>().enqueueOrReplace(
+            clientMutationId: 'me-campaign-update:${edit.id}',
+            entity: 'me_campaign',
+            operation: 'update',
+            payload: {
+              'id': edit.id,
+              'body': {
+                'name': n,
+                'startDate': isoDay(start),
+                'endDate': isoDay(end),
+              },
+            },
+          );
+          if (await Get.find<OutboxService>()
+              .mutationHeldForAccount('me-campaign-update:${edit.id}')) {
+            showToast('offline.awaitAccount'.tr,
+                icon: Symbols.cloud_off_rounded);
+            Get.back(result: true);
+            return;
+          }
+        }
         await Get.find<ProducerMeService>().updateCampaign(edit.id,
             name: n, startDate: isoDay(start), endDate: isoDay(end));
         final i = d.campaigns.indexWhere((c) => c.id == edit.id);

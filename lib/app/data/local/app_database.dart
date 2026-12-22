@@ -18,6 +18,15 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor])
       : super(executor ?? driftDatabase(name: 'mbay_diaay_tech'));
 
+  var _alive = true;
+  bool get isAlive => _alive;
+
+  @override
+  Future<void> close() {
+    _alive = false;
+    return super.close();
+  }
+
   @override
   int get schemaVersion => 6;
 
@@ -203,7 +212,8 @@ FROM local_crop_plans''');
         lastError: const Value(null),
         nextAttemptAt: const Value(null),
         updatedAt: Value(DateTime.now()),
-        accountId: accountId.isEmpty ? const Value.absent() : Value(accountId),
+        // Toujours écrire le compte résolu : vide = rester sans propriétaire.
+        accountId: Value(accountId),
       ),
     );
   }
@@ -559,9 +569,23 @@ FROM local_crop_plans''');
     }
   }
 
-  Future<bool> hasUnattributedProducerData() async {
+  /// Ligne producteur sans compte, confirmable par [accountId].
+  /// Une preuve payload d'un autre compte n'est pas confirmable ici.
+  Future<bool> isConfirmableUnattributed(
+      OutboxEntry e, String accountId) async {
+    if (e.accountId.isNotEmpty) return false;
+    if (!await isProducerScopedOutbox(e)) return false;
+    final hint = producerAccountHint(e);
+    return hint == null || hint == accountId;
+  }
+
+  Future<bool> hasUnattributedProducerData({String? accountId}) async {
     for (final e in await unfinishedOutbox()) {
-      if (e.accountId.isEmpty && await isProducerScopedOutbox(e)) return true;
+      if (accountId == null || accountId.isEmpty) {
+        if (e.accountId.isEmpty && await isProducerScopedOutbox(e)) return true;
+      } else if (await isConfirmableUnattributed(e, accountId)) {
+        return true;
+      }
     }
     final plots = await (select(localPlots)
           ..where(
@@ -573,6 +597,21 @@ FROM local_crop_plans''');
               (t) => t.ownerClientId.equals('MOI') & t.accountId.equals('')))
         .get();
     return crops.isNotEmpty;
+  }
+
+  /// Parcelle `MOI` encore sans compte, pour [clientId] ou [code].
+  Future<bool> moiPlotUnassigned(String id) async {
+    if (id.isEmpty) return false;
+    final byId = await plotByClientId(id, accountId: '');
+    if (byId != null && byId.ownerClientId == 'MOI') return true;
+    final byCode = await plotByCode(id, accountId: '');
+    return byCode != null && byCode.ownerClientId == 'MOI';
+  }
+
+  Future<bool> moiCropsUnassigned(String plotCode) async {
+    if (plotCode.isEmpty) return false;
+    final plans = await cropPlansForPlot(plotCode);
+    return plans.any((p) => p.ownerClientId == 'MOI' && p.accountId.isEmpty);
   }
 
   Future<void> deleteProducerRow(String code) =>

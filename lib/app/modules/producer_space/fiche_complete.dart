@@ -157,7 +157,10 @@ class _FicheCompleteViewState extends State<FicheCompleteView> {
           payload: {'filePath': stored, 'kind': 'cni'},
         );
       }
-      if (!appOffline) {
+      if (!appOffline &&
+          !(Get.isRegistered<OutboxService>() &&
+              await Get.find<OutboxService>()
+                  .mutationHeldForAccount('me-piece:cni'))) {
         await Get.find<ProducerMeService>().uploadMyPiece(stored, kind: 'cni');
         if (Get.isRegistered<OutboxService>()) {
           await Get.find<OutboxService>().markSent('me-piece:cni');

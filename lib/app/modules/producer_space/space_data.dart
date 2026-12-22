@@ -609,6 +609,10 @@ class ProducerSpace extends GetxController {
       );
     }
     if (appOffline) return;
+    if (Get.isRegistered<OutboxService>() &&
+        await Get.find<OutboxService>().mutationHeldForAccount(localId)) {
+      return;
+    }
     try {
       final created = await _api.createExpense(body);
       final i = expenses.indexWhere((e) => e.id == localId);
@@ -647,6 +651,10 @@ class ProducerSpace extends GetxController {
       );
     }
     if (appOffline) return;
+    if (Get.isRegistered<OutboxService>() &&
+        await Get.find<OutboxService>().mutationHeldForAccount(mutationId)) {
+      return;
+    }
     try {
       await _api.cancelExpense(e.id, reason: reason);
       if (Get.isRegistered<OutboxService>()) {
@@ -680,6 +688,10 @@ class ProducerSpace extends GetxController {
       );
     }
     if (appOffline) return;
+    if (Get.isRegistered<OutboxService>() &&
+        await Get.find<OutboxService>().mutationHeldForAccount(localId)) {
+      return;
+    }
     try {
       final created = await _api.createSale(body);
       final i = sales.indexWhere((s) => s.id == localId);
@@ -713,6 +725,10 @@ class ProducerSpace extends GetxController {
       );
     }
     if (appOffline) return;
+    if (Get.isRegistered<OutboxService>() &&
+        await Get.find<OutboxService>().mutationHeldForAccount(mutationId)) {
+      return;
+    }
     try {
       await _api.cancelSale(s.id, reason: reason);
       if (Get.isRegistered<OutboxService>()) {
@@ -760,6 +776,10 @@ class ProducerSpace extends GetxController {
       );
     }
     if (appOffline) return c;
+    if (Get.isRegistered<OutboxService>() &&
+        await Get.find<OutboxService>().mutationHeldForAccount(localId)) {
+      return c;
+    }
     try {
       final created = await _api.createCampaign(
           name: name, startDate: startDate, endDate: endDate);
@@ -836,6 +856,11 @@ class ProducerSpace extends GetxController {
       );
     }
     if (appOffline) return;
+    if (Get.isRegistered<OutboxService>() &&
+        await Get.find<OutboxService>()
+            .mutationHeldForAccount('me-plan:$localId')) {
+      return;
+    }
     try {
       if (isCreate) {
         final created = await _api.createPlan({
@@ -916,6 +941,10 @@ class ProducerSpace extends GetxController {
       );
     }
     if (appOffline) return;
+    if (Get.isRegistered<OutboxService>() &&
+        await Get.find<OutboxService>().mutationHeldForAccount(mutationId)) {
+      return;
+    }
     try {
       await _api.patchCampaignStatus(c.id, status);
       if (Get.isRegistered<OutboxService>()) {
@@ -939,6 +968,10 @@ class ProducerSpace extends GetxController {
       );
     }
     if (appOffline) return;
+    if (Get.isRegistered<OutboxService>() &&
+        await Get.find<OutboxService>().mutationHeldForAccount('me-producer')) {
+      return;
+    }
     await _api.patchMyProducer(body);
     if (Get.isRegistered<OutboxService>()) {
       await Get.find<OutboxService>().markSent('me-producer');

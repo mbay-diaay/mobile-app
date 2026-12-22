@@ -12,6 +12,7 @@ import '../../routes/app_routes.dart';
 import '../../services/network_service.dart';
 import '../../services/outbox_service.dart';
 import '../../services/session_service.dart';
+import '../producer_space/unconfirmed_panel.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
@@ -288,33 +289,11 @@ class SyncView extends GetView<SyncController> {
                     16, 14, 16, 16 + MediaQuery.paddingOf(context).bottom),
                 children: [
                   if (s.appRole.value == AppRole.producer &&
-                      s.unconfirmedProducerData.value) ...[
-                    FadeSlideIn(
-                      child: Container(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                            color: AppColors.amberSoft,
-                            borderRadius: BorderRadius.circular(20)),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('offline.confirmMineHint'.tr,
-                                style: jakarta(13,
-                                    weight: FontWeight.w700,
-                                    color: AppColors.amberInk)),
-                            const SizedBox(height: 10),
-                            Pressable(
-                              onTap: () async {
-                                await s.confirmUnattributedProducerData();
-                              },
-                              child: Text('offline.confirmMine'.tr,
-                                  style: jakarta(13,
-                                      weight: FontWeight.w800,
-                                      color: AppColors.forest)),
-                            ),
-                          ],
-                        ),
+                      s.showUnconfirmedBanner) ...[
+                    const FadeSlideIn(
+                      child: Padding(
+                        padding: EdgeInsets.only(bottom: 12),
+                        child: UnconfirmedProducerBanner(),
                       ),
                     ),
                   ],

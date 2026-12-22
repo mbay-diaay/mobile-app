@@ -5,7 +5,9 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Value;
+import 'package:mbay_diaay/app/core/app_colors.dart';
 import 'package:mbay_diaay/app/data/local/app_database.dart';
+import 'package:mbay_diaay/app/data/mock_data.dart';
 import 'package:mbay_diaay/app/services/api_client.dart';
 import 'package:mbay_diaay/app/services/auth_service.dart';
 import 'package:mbay_diaay/app/services/network_service.dart';
@@ -342,7 +344,13 @@ CREATE TABLE local_commerce (
 
 Future<AppDatabase> _openMigrated(File file) async {
   final db = AppDatabase(NativeDatabase(file));
-  addTearDown(db.close);
+  addTearDown(() async {
+    if (Get.isRegistered<OutboxService>()) {
+      Get.find<OutboxService>().onClose();
+    }
+    Get.reset();
+    await db.close();
+  });
   await db.customSelect('SELECT 1').get();
   return db;
 }
@@ -366,7 +374,12 @@ Future<void> _boot(_FakeApi api, AppDatabase db,
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  tearDown(Get.reset);
+  tearDown(() async {
+    if (Get.isRegistered<OutboxService>()) {
+      Get.find<OutboxService>().onClose();
+    }
+    Get.reset();
+  });
 
   test(
       'migration v5 vers v6 : données, stamp, technicien, isolation producteur',
@@ -720,5 +733,128 @@ void main() {
     api.calls.clear();
     expect(await Get.find<OutboxService>().flush(), 0);
     expect(api.calls.where((c) => c.contains('/me/expenses')), isEmpty);
+  });
+
+  test(
+      'B retouche parcelle et cultures MOI legacy : rien n’est attribué ni envoyé avant confirmation',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('mbay-v5-edit-b-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/mbay.sqlite');
+    _createV5(file.path);
+    final db = await _openMigrated(file);
+
+    final api = _FakeApi();
+    await _boot(api, db, prefs: {'producer_last_id': 'prod-B'});
+    final session = Get.find<SessionService>();
+    session.appRole.value = AppRole.producer;
+    await session.adoptProducerAccount('prod-B');
+    await session.saveProducerUser(const AuthUser(
+      id: 'prod-B',
+      email: 'b@test',
+      name: 'Bineta',
+      role: AuthUser.producerRole,
+    ));
+    await session.restoreProducerSpace();
+    expect(session.plots['MOI'] ?? const [], isNotEmpty);
+
+    const owner = Producer(
+      initials: 'MOI',
+      name: 'Moi',
+      village: '',
+      age: 0,
+      tint: AppColors.lime,
+      code: 'MOI',
+    );
+    final plot = session.plots['MOI']!.first;
+    await session.updatePlot(owner, plot, name: 'Parcelle B', areaHa: 0.4);
+    await session.declareCrops(owner, plot.code, {
+      0: [
+        Crop('Ar', 'Arachide', '', AppColors.lime, AppColors.forest,
+            AppColors.forest, 100)
+      ],
+    });
+    await session.sendCrops(owner, plot.code);
+
+    expect((await db.plotsForOwner('MOI')).single.accountId, '');
+    expect((await db.cropPlansForPlot('PA-MOI')).single.accountId, '');
+    expect(
+        (await db.outboxByMutationId('plot-update:${plot.localId}'))?.accountId,
+        '');
+    expect((await db.outboxByMutationId('crops:PA-MOI'))?.accountId, '');
+    expect((await db.outboxByMutationId('me-exp-legacy'))?.accountId, '');
+    api.calls.clear();
+    expect(await Get.find<OutboxService>().flush(), 0);
+    expect(api.calls.where((c) => c.contains('/me/')), isEmpty);
+
+    await session.confirmUnattributedProducerData();
+    expect(
+        (await db.plotsForOwner('MOI', accountId: 'prod-B')).single.accountId,
+        'prod-B');
+    expect((await db.cropPlansForPlot('PA-MOI')).single.accountId, 'prod-B');
+    expect((await db.outboxByMutationId('me-exp-legacy'))?.accountId, 'prod-B');
+    expect(
+        (await db.outboxByMutationId('plot-update:${plot.localId}'))?.accountId,
+        'prod-B');
+    expect(api.calls.any((c) => c.contains('/me/expenses')), isTrue);
+  });
+
+  test('A confirme une ligne dont le payload prouve B : refusée', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    await db.enqueueOutbox(
+      clientMutationId: 'me-exp-B',
+      entity: 'me_expense',
+      operation: 'create',
+      payloadJson: jsonEncode({
+        '_account': 'prod-B',
+        'body': {'amountFcfa': 800},
+      }),
+    );
+    final api = _FakeApi();
+    await _boot(api, db, prefs: {'producer_last_id': 'prod-A'});
+    final session = Get.find<SessionService>();
+    session.appRole.value = AppRole.producer;
+    await session.adoptProducerAccount('prod-A');
+    await session.saveProducerUser(const AuthUser(
+      id: 'prod-A',
+      email: 'a@test',
+      name: 'Awa',
+      role: AuthUser.producerRole,
+    ));
+    await session.confirmUnattributedProducerData();
+    expect((await db.outboxByMutationId('me-exp-B'))?.accountId, '');
+    api.calls.clear();
+    expect(await Get.find<OutboxService>().flush(), 0);
+    expect(api.calls.where((c) => c.contains('/me/expenses')), isEmpty);
+  });
+
+  test('saisie neuve de B part sans confirmation', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final api = _FakeApi();
+    await _boot(api, db, prefs: {'producer_last_id': 'prod-B'});
+    final session = Get.find<SessionService>();
+    session.appRole.value = AppRole.producer;
+    await session.adoptProducerAccount('prod-B');
+    await session.saveProducerUser(const AuthUser(
+      id: 'prod-B',
+      email: 'b@test',
+      name: 'Bineta',
+      role: AuthUser.producerRole,
+    ));
+    await Get.find<OutboxService>().enqueueGeneric(
+      entity: 'me_expense',
+      operation: 'create',
+      payload: {
+        'body': {'amountFcfa': 250},
+      },
+      clientMutationId: 'me-exp-B-new',
+    );
+    expect((await db.outboxByMutationId('me-exp-B-new'))?.accountId, 'prod-B');
+    api.calls.clear();
+    expect(await Get.find<OutboxService>().flush(), greaterThan(0));
+    expect(api.calls.any((c) => c.contains('/me/expenses')), isTrue);
+    expect((await db.outboxByMutationId('me-exp-B-new'))?.status, 'sent');
   });
 }

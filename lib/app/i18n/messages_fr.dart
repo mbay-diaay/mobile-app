@@ -302,7 +302,19 @@ const Map<String, String> messagesFr = {
   'offline.awaitAccount': 'en attente de confirmation du compte',
   'offline.confirmMine': 'Ces saisies sont les miennes',
   'offline.confirmMineHint':
-      'Des saisies sans compte identifié restent sur ce téléphone. Confirmez qu’elles vous appartiennent pour les envoyer.',
+      'Des saisies sans compte identifié restent sur ce téléphone. Vérifiez la liste, puis confirmez qu’elles vous appartiennent pour les envoyer.',
+  'offline.confirmNotMine': 'Ce ne sont pas mes saisies',
+  'offline.confirmDeclined':
+      'Ces saisies restent en attente. Elles ne seront pas envoyées.',
+  'offline.type.expense': 'Charge',
+  'offline.type.sale': 'Vente',
+  'offline.type.plot': 'Parcelle',
+  'offline.type.crop': 'Culture',
+  'offline.type.plan': 'Plan',
+  'offline.type.dossier': 'Dossier',
+  'offline.type.campaign': 'Campagne',
+  'offline.type.record': 'Fiche',
+  'offline.type.other': 'Saisie',
 
   // Accueil (stats / pending) + langue + todo / carte / sync
   'home.searchSub': 'un producteur',

@@ -424,6 +424,12 @@ class _DossierController extends GetxController {
         showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
         return;
       }
+      if (Get.isRegistered<OutboxService>() &&
+          await Get.find<OutboxService>()
+              .mutationHeldForAccount('dossier-doc:${c.id}:$kind')) {
+        showToast('offline.awaitAccount'.tr, icon: Symbols.cloud_off_rounded);
+        return;
+      }
       await _me.uploadDossierPiece(c.id, stored, kind: kind);
       await load();
       showToast('Pièce ajoutée à votre dossier',
@@ -503,7 +509,11 @@ class _DossierController extends GetxController {
             payload: {'dossierId': c.id, 'draft': draft},
           );
         }
-        if (!appOffline && !c.id.startsWith('local:')) {
+        if (!appOffline &&
+            !c.id.startsWith('local:') &&
+            !(Get.isRegistered<OutboxService>() &&
+                await Get.find<OutboxService>()
+                    .mutationHeldForAccount('dossier-update:${c.id}'))) {
           await _me.updateDossier(c.id, draft);
           if (Get.isRegistered<OutboxService>()) {
             await Get.find<OutboxService>().markSent('dossier-update:${c.id}');
@@ -534,7 +544,10 @@ class _DossierController extends GetxController {
             clientMutationId: localId,
           );
         }
-        if (!appOffline) {
+        if (!appOffline &&
+            !(Get.isRegistered<OutboxService>() &&
+                await Get.find<OutboxService>()
+                    .mutationHeldForAccount(localId))) {
           final created =
               await _me.createDossier(scoopId: scoopId, draft: draft);
           final remoteId = '${created['id'] ?? ''}';
@@ -610,6 +623,12 @@ class _DossierController extends GetxController {
       }
       if (appOffline || c.id.startsWith('local:')) {
         showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+        return;
+      }
+      if (Get.isRegistered<OutboxService>() &&
+          await Get.find<OutboxService>()
+              .mutationHeldForAccount('dossier-submit:${c.id}')) {
+        showToast('offline.awaitAccount'.tr, icon: Symbols.cloud_off_rounded);
         return;
       }
       await _me.submitDossier(c.id);
