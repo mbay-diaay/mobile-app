@@ -315,6 +315,13 @@ const Map<String, String> messagesFr = {
   'offline.type.campaign': 'Campagne',
   'offline.type.record': 'Fiche',
   'offline.type.other': 'Saisie',
+  'offline.type.commerce': 'Commerce',
+  'offline.type.correction': 'Correction',
+  'offline.label.producerCreate': 'Nouvelle fiche',
+  'offline.label.plotCreate': 'Parcelle relevée',
+  'offline.label.plotValidate': 'Géométrie validée',
+  'offline.label.plotUpdate': 'Parcelle modifiée',
+  'offline.label.cropsSync': 'Cultures déclarées',
 
   // Accueil (stats / pending) + langue + todo / carte / sync
   'home.searchSub': 'un producteur',

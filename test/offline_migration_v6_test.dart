@@ -3,11 +3,13 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Value;
 import 'package:mbay_diaay/app/core/app_colors.dart';
 import 'package:mbay_diaay/app/data/local/app_database.dart';
 import 'package:mbay_diaay/app/data/mock_data.dart';
+import 'package:mbay_diaay/app/i18n/app_translations.dart';
 import 'package:mbay_diaay/app/services/api_client.dart';
 import 'package:mbay_diaay/app/services/auth_service.dart';
 import 'package:mbay_diaay/app/services/network_service.dart';
@@ -369,6 +371,35 @@ Future<void> _boot(_FakeApi api, AppDatabase db,
   Get.put<SessionService>(session, permanent: true);
   Get.put(ProducersService(client: api), permanent: true);
   Get.put(OutboxService(db: db, client: api), permanent: true);
+  Get.addTranslations(AppTranslations().keys);
+  Get.locale = const Locale('fr', 'SN');
+}
+
+Future<void> _loginProducer(String id, {String name = 'Bineta'}) async {
+  final session = Get.find<SessionService>();
+  session.appRole.value = AppRole.producer;
+  await session.adoptProducerAccount(id);
+  await session.saveProducerUser(AuthUser(
+    id: id,
+    email: '${id.toLowerCase()}@test',
+    name: name,
+    role: AuthUser.producerRole,
+  ));
+}
+
+Future<void> _seedUnowned(
+  AppDatabase db, {
+  required String clientMutationId,
+  required String entity,
+  required String operation,
+  required Map<String, dynamic> payload,
+}) {
+  return db.enqueueOutbox(
+    clientMutationId: clientMutationId,
+    entity: entity,
+    operation: operation,
+    payloadJson: jsonEncode(payload),
+  );
 }
 
 void main() {
@@ -856,5 +887,301 @@ void main() {
     expect(await Get.find<OutboxService>().flush(), greaterThan(0));
     expect(api.calls.any((c) => c.contains('/me/expenses')), isTrue);
     expect((await db.outboxByMutationId('me-exp-B-new'))?.status, 'sent');
+  });
+
+  test('refus : rien envoyé, rien supprimé', () async {
+    final dir = await Directory.systemTemp.createTemp('mbay-v5-decline-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/mbay.sqlite');
+    _createV5(file.path);
+    final db = await _openMigrated(file);
+    final api = _FakeApi();
+    await _boot(api, db, prefs: {'producer_last_id': 'prod-B'});
+    await _loginProducer('prod-B');
+    final session = Get.find<SessionService>();
+    await session.refreshUnconfirmedProducerData();
+    expect(session.unconfirmedProducerData.value, isTrue);
+    final before = (await db.unfinishedOutbox()).length;
+    expect(before, greaterThan(0));
+
+    await session.declineUnattributedProducerData();
+    expect(session.showDeclinedUnconfirmed, isTrue);
+    expect(session.showUnconfirmedBanner, isFalse);
+    expect((await db.outboxByMutationId('me-exp-legacy'))?.accountId, '');
+    expect((await db.outboxByMutationId('me-exp-legacy'))?.status, 'pending');
+    expect((await db.unfinishedOutbox()).length, before);
+    api.calls.clear();
+    expect(await Get.find<OutboxService>().flush(), 0);
+    expect(api.calls, isEmpty);
+    expect((await db.outboxByMutationId('me-exp-legacy'))?.status, 'pending');
+    expect((await db.unfinishedOutbox()).length, before);
+
+    Get.locale = const Locale('fr', 'SN');
+    expect('offline.confirmDeclined'.tr,
+        'Ces saisies restent en attente. Elles ne seront pas envoyées.');
+    Get.locale = const Locale('wo', 'SN');
+    expect('offline.confirmDeclined'.tr,
+        'Bind yii dinañu xaar. Duñu leen yónnee.');
+  });
+
+  test(
+      'retouche dossier, charge, vente, campagne, fiche et pièce sans compte : reste sans compte, non envoyé',
+      () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    await _seedUnowned(db,
+        clientMutationId: 'dossier-update:dos-1',
+        entity: 'dossier',
+        operation: 'update',
+        payload: {
+          'dossierId': 'dos-1',
+          'draft': {'firstName': 'Awa'},
+        });
+    await _seedUnowned(db,
+        clientMutationId: 'me-exp-legacy',
+        entity: 'me_expense',
+        operation: 'create',
+        payload: {
+          'body': {'amountFcfa': 500},
+        });
+    await _seedUnowned(db,
+        clientMutationId: 'me-sale-legacy',
+        entity: 'me_sale',
+        operation: 'create',
+        payload: {
+          'body': {'quantityKg': 10, 'pricePerKgFcfa': 200},
+        });
+    await _seedUnowned(db,
+        clientMutationId: 'me-campaign-update:camp-1',
+        entity: 'me_campaign',
+        operation: 'update',
+        payload: {
+          'id': 'camp-1',
+          'body': {'name': 'Hivernage'},
+        });
+    await _seedUnowned(db,
+        clientMutationId: 'me-producer',
+        entity: 'me_producer',
+        operation: 'update',
+        payload: {
+          'body': {'village': 'Mboro'},
+        });
+    await _seedUnowned(db,
+        clientMutationId: 'me-piece:cni',
+        entity: 'me_piece',
+        operation: 'upload',
+        payload: {
+          'filePath': '/tmp/mbay-missing-cni.jpg',
+          'kind': 'cni',
+        });
+
+    final api = _FakeApi();
+    await _boot(api, db, prefs: {'producer_last_id': 'prod-B'});
+    await _loginProducer('prod-B');
+    final outbox = Get.find<OutboxService>();
+
+    await outbox.enqueueOrReplace(
+      clientMutationId: 'dossier-update:dos-1',
+      entity: 'dossier',
+      operation: 'update',
+      payload: {
+        'dossierId': 'dos-1',
+        'draft': {'firstName': 'Bineta'},
+      },
+    );
+    await outbox.enqueueOrReplace(
+      clientMutationId: 'me-exp-legacy',
+      entity: 'me_expense',
+      operation: 'create',
+      payload: {
+        'body': {'amountFcfa': 750},
+      },
+    );
+    await outbox.enqueueOrReplace(
+      clientMutationId: 'me-sale-legacy',
+      entity: 'me_sale',
+      operation: 'create',
+      payload: {
+        'body': {'quantityKg': 12, 'pricePerKgFcfa': 220},
+      },
+    );
+    await outbox.enqueueOrReplace(
+      clientMutationId: 'me-campaign-update:camp-1',
+      entity: 'me_campaign',
+      operation: 'update',
+      payload: {
+        'id': 'camp-1',
+        'body': {'name': 'Saison sèche'},
+      },
+    );
+    await outbox.enqueueOrReplace(
+      clientMutationId: 'me-producer',
+      entity: 'me_producer',
+      operation: 'update',
+      payload: {
+        'body': {'village': 'Notto'},
+      },
+    );
+    await outbox.enqueueOrReplace(
+      clientMutationId: 'me-piece:cni',
+      entity: 'me_piece',
+      operation: 'upload',
+      payload: {
+        'filePath': '/tmp/mbay-missing-cni-2.jpg',
+        'kind': 'cni',
+      },
+    );
+
+    for (final id in [
+      'dossier-update:dos-1',
+      'me-exp-legacy',
+      'me-sale-legacy',
+      'me-campaign-update:camp-1',
+      'me-producer',
+      'me-piece:cni',
+    ]) {
+      expect((await db.outboxByMutationId(id))?.accountId, '', reason: id);
+      expect((await db.outboxByMutationId(id))?.status, 'pending', reason: id);
+      expect(await outbox.mutationHeldForAccount(id), isTrue, reason: id);
+    }
+    api.calls.clear();
+    expect(await outbox.flush(), 0);
+    expect(api.calls.where((c) => c.contains('/me/')), isEmpty);
+    expect(api.calls.where((c) => c.contains('dossier')), isEmpty);
+  });
+
+  test(
+      'saisie neuve du producteur pendant que des lignes legacy sont visibles : part sans confirmation',
+      () async {
+    final dir =
+        await Directory.systemTemp.createTemp('mbay-v5-new-while-legacy-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/mbay.sqlite');
+    _createV5(file.path);
+    final db = await _openMigrated(file);
+    final api = _FakeApi();
+    await _boot(api, db, prefs: {'producer_last_id': 'prod-B'});
+    await _loginProducer('prod-B');
+    expect((await db.outboxByMutationId('me-exp-legacy'))?.accountId, '');
+
+    await Get.find<OutboxService>().enqueueGeneric(
+      entity: 'me_expense',
+      operation: 'create',
+      payload: {
+        'body': {'amountFcfa': 250},
+      },
+      clientMutationId: 'me-exp-B-new',
+    );
+    expect((await db.outboxByMutationId('me-exp-B-new'))?.accountId, 'prod-B');
+    api.calls.clear();
+    expect(await Get.find<OutboxService>().flush(), greaterThan(0));
+    expect(api.calls.any((c) => c.contains('/me/expenses')), isTrue);
+    expect((await db.outboxByMutationId('me-exp-B-new'))?.status, 'sent');
+    expect((await db.outboxByMutationId('me-exp-legacy'))?.accountId, '');
+    expect((await db.outboxByMutationId('me-exp-legacy'))?.status, 'pending');
+  });
+
+  test('saisie neuve du technicien part sans confirmation', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final api = _FakeApi();
+    await _boot(api, db);
+    Get.find<SessionService>().appRole.value = AppRole.technician;
+    await Get.find<OutboxService>().enqueueGeneric(
+      entity: 'plot',
+      operation: 'create',
+      payload: {
+        'clientId': 'PA-NEW',
+        'ownerClientId': 'PR-1',
+        'ownerRemoteId': 'rid-1',
+        'path': '/producers/rid-1/plots',
+        'body': {'areaHa': 0.5},
+      },
+      clientMutationId: 'plot-tech-new',
+    );
+    expect((await db.outboxByMutationId('plot-tech-new'))?.accountId, '');
+    api.calls.clear();
+    expect(await Get.find<OutboxService>().flush(), greaterThan(0));
+    expect(api.calls.any((c) => c.contains('/producers/rid-1/plots')), isTrue);
+    expect((await db.outboxByMutationId('plot-tech-new'))?.status, 'sent');
+  });
+
+  test('libellés Sync traduits en WO', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final api = _FakeApi();
+    await _boot(api, db);
+    await _loginProducer('prod-B');
+    final outbox = Get.find<OutboxService>();
+    await outbox.enqueueGeneric(
+      entity: 'me_expense',
+      operation: 'create',
+      payload: {
+        'body': {'amountFcfa': 500},
+      },
+      clientMutationId: 'me-exp-wo',
+    );
+    await outbox.enqueueGeneric(
+      entity: 'me_sale',
+      operation: 'create',
+      payload: {
+        'body': {'quantityKg': 8, 'pricePerKgFcfa': 250},
+      },
+      clientMutationId: 'me-sale-wo',
+    );
+    await outbox.enqueueGeneric(
+      entity: 'plot',
+      operation: 'create',
+      payload: {
+        'clientId': 'PA-WO',
+        'ownerClientId': 'MOI',
+        'path': '/me/plots',
+        'body': {'areaHa': 0.3, 'name': 'Tool B'},
+      },
+      clientMutationId: 'plot-wo',
+    );
+
+    Get.locale = const Locale('wo', 'SN');
+    final session = Get.find<SessionService>();
+    await session.refreshPendingFromOutbox();
+    final labels = session.pending.map((p) => p.label).join(' | ');
+    expect(labels, contains('Charge'));
+    expect(labels, contains('Jaay'));
+    expect(labels, contains('Tool'));
+    expect(labels, isNot(contains('Vente')));
+    expect(labels, isNot(contains('Parcelle')));
+  });
+
+  test('sendPlot d’une parcelle MOI sans compte : pas de POST', () async {
+    final dir = await Directory.systemTemp.createTemp('mbay-v5-sendplot-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/mbay.sqlite');
+    _createV5(file.path);
+    final db = await _openMigrated(file);
+    final api = _FakeApi();
+    await _boot(api, db, prefs: {'producer_last_id': 'prod-B'});
+    await _loginProducer('prod-B');
+    final session = Get.find<SessionService>();
+    await session.restoreProducerSpace();
+    const owner = Producer(
+      initials: 'MOI',
+      name: 'Moi',
+      village: '',
+      age: 0,
+      tint: AppColors.lime,
+      code: 'MOI',
+    );
+    final plot = session.plots['MOI']!.first;
+    api.calls.clear();
+    final remote = await session.sendPlot(owner, plot);
+    expect(remote, isNull);
+    expect(api.calls.where((c) => c.contains('/me/plots')), isEmpty);
+    expect((await db.plotsForOwner('MOI')).single.accountId, '');
+    final created = (await db.pendingOutbox()).where((e) =>
+        e.entity == 'plot' &&
+        e.operation == 'create' &&
+        e.payloadJson.contains('PA-MOI'));
+    expect(created, isNotEmpty);
+    expect(created.every((e) => e.accountId.isEmpty), isTrue);
   });
 }

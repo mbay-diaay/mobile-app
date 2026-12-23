@@ -254,6 +254,9 @@ class SessionService extends GetxService {
   bool get showUnconfirmedBanner =>
       unconfirmedProducerData.value && !declinedUnconfirmed.value;
 
+  bool get showDeclinedUnconfirmed =>
+      unconfirmedProducerData.value && declinedUnconfirmed.value;
+
   Future<void> refreshUnconfirmedProducerData() async {
     if (!Get.isRegistered<AppDatabase>()) {
       unconfirmedProducerData.value = false;
@@ -523,6 +526,7 @@ class SessionService extends GetxService {
   final toFix = <SyncIssue>[].obs;
   final pending = <PendingItem>[].obs;
   final todoCount = 0.obs;
+  Set<String> _lastOutboxPendingLabels = {};
 
   /// Activité du jour : comptée par le serveur, avancée ici dès qu'on agit.
   final createdToday = 0.obs;
@@ -2279,17 +2283,33 @@ class SessionService extends GetxService {
         ));
       }
       final outboxLabels = {for (final p in fromOutbox) p.label};
+      final staleOutbox = _lastOutboxPendingLabels;
+      _lastOutboxPendingLabels = outboxLabels;
       pending.assignAll([
         ...fromOutbox,
         for (final p in pending)
           if (!outboxLabels.contains(p.label) &&
-              !p.label.startsWith('Nouvelle fiche') &&
-              !p.label.startsWith('Parcelle'))
+              !staleOutbox.contains(p.label) &&
+              !_mirrorsOutboxPending(p.label))
             p,
       ]);
     } catch (e) {
       debugPrint('[ERROR][SessionService.refreshPendingFromOutbox] $e');
     }
+  }
+
+  /// Libellés mémoire déjà représentés par la file outbox (FR historique + i18n).
+  bool _mirrorsOutboxPending(String label) {
+    const historical = ['Nouvelle fiche', 'Parcelle'];
+    if (historical.any(label.startsWith)) return true;
+    const keys = [
+      'offline.label.producerCreate',
+      'offline.label.plotCreate',
+      'offline.label.plotValidate',
+      'offline.label.plotUpdate',
+      'offline.label.cropsSync',
+    ];
+    return keys.any((k) => label.startsWith(k.tr));
   }
 
   IconData _iconForOutbox(String entity) => switch (entity) {
@@ -2595,6 +2615,10 @@ class SessionService extends GetxService {
       );
     }
 
+    if (await producerMutationHeld(mutationId)) {
+      lastSyncError.value = 'offline.awaitAccount'.tr;
+      return null;
+    }
     final online = !Get.isRegistered<NetworkService>() ||
         Get.find<NetworkService>().online.value;
     if (!online || path == null) {
@@ -3144,24 +3168,13 @@ class SessionService extends GetxService {
         'dossier' || 'dossier_document' => 'dossier',
         'me_campaign' => 'campaign',
         'me_producer' || 'me_piece' || 'producer' => 'record',
+        'commerce' => 'commerce',
+        'correction' => 'correction',
         _ => 'other',
       };
 
-  String _outboxTypeLabel(OutboxEntry e) {
-    return switch (e.entity) {
-      'me_expense' => 'Charge',
-      'me_sale' => 'Vente',
-      'plot' => 'Parcelle',
-      'crops' => 'Culture',
-      'me_plan' => 'Plan',
-      'dossier' || 'dossier_document' => 'Dossier',
-      'me_campaign' => 'Campagne',
-      'me_producer' || 'me_piece' || 'producer' => 'Fiche',
-      'commerce' => 'Commerce',
-      'correction' => 'Correction',
-      _ => e.entity,
-    };
-  }
+  String _outboxTypeLabel(OutboxEntry e) =>
+      'offline.type.${_outboxTypeKey(e.entity)}'.tr;
 
   Future<String> _readableOutboxLabel(AppDatabase db, OutboxEntry e) async {
     final payload = _payloadOf(e);
@@ -3238,11 +3251,11 @@ class SessionService extends GetxService {
     }
     if (detail.isEmpty) {
       return switch ('${e.entity}/${e.operation}') {
-        'producer/create' => 'Nouvelle fiche',
-        'plot/create' => 'Parcelle relevée',
-        'plot/validate' => 'Géométrie validée',
-        'plot/update' => 'Parcelle modifiée',
-        'crops/sync' || 'crops/create' => 'Cultures déclarées',
+        'producer/create' => 'offline.label.producerCreate'.tr,
+        'plot/create' => 'offline.label.plotCreate'.tr,
+        'plot/validate' => 'offline.label.plotValidate'.tr,
+        'plot/update' => 'offline.label.plotUpdate'.tr,
+        'crops/sync' || 'crops/create' => 'offline.label.cropsSync'.tr,
         _ => type,
       };
     }

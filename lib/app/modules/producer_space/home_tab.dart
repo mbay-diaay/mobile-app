@@ -18,6 +18,7 @@ import 'fiche_complete.dart';
 import 'space_data.dart';
 import 'space_tiles.dart';
 import 'space_widgets.dart';
+import 'unconfirmed_panel.dart';
 
 /// Accueil du producteur, dans le style de l'accueil d'origine : en-tête
 /// compact avec 3 compteurs, grille de 4 tuiles, puis l'historique groupé
@@ -46,6 +47,10 @@ class ProducerHomeTab extends StatelessWidget {
                   SpaceError(message: d.error.value!, onRetry: d.load),
                   const SizedBox(height: 12),
                 ],
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: UnconfirmedProducerBanner(compact: true),
+                ),
                 if (d.notLinked.value) ...[
                   // Sans fiche producteur, l'API refuse tout (`NOT_LINKED`) :
                   // on bloque l'accueil et on pousse vers le dossier.

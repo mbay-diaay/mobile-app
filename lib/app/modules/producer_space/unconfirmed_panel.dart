@@ -32,10 +32,12 @@ class UnconfirmedProducerPanel extends StatelessWidget {
           Text('offline.confirmMineHint'.tr,
               style: jakarta(13,
                   weight: FontWeight.w700, color: AppColors.amberInk)),
-          const SizedBox(height: 10),
-          for (var i = 0; i < items.length; i++) ...[
-            if (i > 0) const SizedBox(height: 8),
-            _UnconfirmedRow(item: items[i]),
+          if (items.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            for (var i = 0; i < items.length; i++) ...[
+              if (i > 0) const SizedBox(height: 8),
+              _UnconfirmedRow(item: items[i]),
+            ],
           ],
           const SizedBox(height: 12),
           Pressable(
@@ -105,18 +107,41 @@ class _UnconfirmedRow extends StatelessWidget {
 }
 
 /// Branche le panneau sur la session producteur.
+/// [compact] : accueil, sans le détail (le détail reste sur Sync).
 class UnconfirmedProducerBanner extends StatelessWidget {
-  const UnconfirmedProducerBanner({super.key});
+  const UnconfirmedProducerBanner({super.key, this.compact = false});
+
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     if (!Get.isRegistered<SessionService>()) return const SizedBox.shrink();
     final session = Get.find<SessionService>();
     return Obx(() {
-      if (session.appRole.value != AppRole.producer ||
-          !session.showUnconfirmedBanner ||
-          session.unconfirmedItems.isEmpty) {
+      if (session.appRole.value != AppRole.producer) {
         return const SizedBox.shrink();
+      }
+      if (session.showDeclinedUnconfirmed) {
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+              color: AppColors.amberSoft,
+              borderRadius: BorderRadius.circular(20)),
+          child: Text('offline.confirmDeclined'.tr,
+              style: jakarta(13,
+                  weight: FontWeight.w700, color: AppColors.amberInk)),
+        );
+      }
+      if (!session.showUnconfirmedBanner || session.unconfirmedItems.isEmpty) {
+        return const SizedBox.shrink();
+      }
+      if (compact) {
+        return UnconfirmedProducerPanel(
+          items: const [],
+          onConfirm: session.confirmUnattributedProducerData,
+          onDecline: session.declineUnattributedProducerData,
+        );
       }
       return UnconfirmedProducerPanel(
         items: session.unconfirmedItems.toList(),
