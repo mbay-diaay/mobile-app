@@ -81,13 +81,15 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 - `plotByClientId` / `plotByCode` : résolus avec le `accountId` de l’entrée, pour ne pas lever si deux comptes partagent le même `clientId`.
 - Dossier créé en ligne : l’id `local:` est remplacé par l’id serveur avant `load()`, pour ne pas afficher le brouillon et le dossier serveur ensemble.
 - **Backoff** : 2 s, 4 s, 8 s, 16 s, 32 s, 60 s. Erreurs réseau, `WAIT:` ou route d’écriture 404 restent `pending` sans plafond. Erreurs métier : max 5 tentatives → `dead`.
+- **409 « déjà reçu »** : si le serveur répond `CAMPAIGN_EXISTS` (ou un 409 équivalent) et qu’une campagne du même nom, du même compte et de la même période est déjà sur le serveur, l’id local est remplacé par l’id serveur et l’entrée passe `sent`. Même idée pour un plan, une parcelle, une charge, une vente ou un dossier quand le rapprochement est sûr. Sinon l’entrée reste visible avec `offline.alreadyExistsUnsure`, pas un code technique. Au lancement, les anciennes lignes `dead` de ce type sont rapprochées de la même façon, sans les effacer à la main.
+- **Verrou de saisie** : charge, vente, campagne, plan, parcelle et fiche ignorent un second glisser tant que le premier enregistrement n’est pas terminé.
 - **Plus de skip silencieux** commerce 404 : l’entrée reste en file. L’écran de succès n’affiche `offline.commerceWait` que si le POST n’est pas confirmé.
 - Cultures producteur (`ownerClientId = MOI`) : entrée outbox `crops:{plotCode}` qui lève `WAIT:` (route `/me/crops` absente). Pas d’envoi fantôme. L’écran succès affiche `offline.cropsWait`.
 - Dispatch create producteur : `POST /dossiers` (+ upload pièces + `submit`), **pas** `POST /producers`. Dès que le POST réussit, `dossierId` est écrit dans le payload. Chaque photo réussie est mémorisée dans `uploadedSides` pour ne pas être renvoyée à la reprise. Un submit raté reprend à l’upload / submit, **sans** recréer le dossier.
 - Plot create : `/producers/{ownerRemoteId}/plots` ou `/me/plots`. `clientMutationId` est déjà dans le contrat mobile de création de parcelle. Le serveur peut encore ignorer `contour` : le polygone reste dans Drift.
 - Autres routes (`/me/expenses`, `/me/sales`, `/dossiers`, corrections, commerce) : le contrat mobile actuel **ne documente pas** `clientMutationId`. La protection client est le marquage `sent` immédiat après succès, pour ne pas rejouer au flush.
 - Photos / pièces : ajout, remplacement et retrait sont local-first + outbox. Le cache `producer_record_*` est réécrit après chaque changement local. Le fichier copié hors cache temporaire est conservé jusqu’à l’envoi.
-- UI Sync : `markSent(flushed: n)` ne retire de `pending` que ce qui a vraiment été envoyé ; bandeau si `error` / `dead`.
+- UI Sync : `markSent(flushed: n)` ne retire de `pending` que ce qui a vraiment été envoyé ; bandeau si `error` / `dead`. Le producteur ouvre la même file depuis Profil › Synchronisation, ou depuis le bandeau d’accueil s’il reste des saisies. L’écran montre les envois en attente, en erreur et déjà reçus, en FR + WO.
 
 ---
 
@@ -130,9 +132,9 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 | Changement de compte | Isolation : stamp du compte précédent, mémoire MOI / `cropPlans` / `ProducerSpace` vidée, snapshots namespacés. L’outbox du précédent reste, elle n’est pas envoyée sous le nouveau JWT. Même compte : données gardées. Expiration : on retient l’id. Cold start déjà connecté : stamp avant hydratation |
 | Parcelles | `MyPlots` → Drift ; `GET /me/plots` persisté `synced` ; hors ligne l’onglet et le sélecteur de plan lisent Drift, avec `offline.cacheHint` ou `offline.neverLoaded` |
 | Cultures | Drift isolé par compte ; outbox `WAIT:` (`/me/crops` absente) ; `offline.cropsWait` |
-| Charges et ventes | Insertion locale `local:…` + snapshot + outbox ; `sent` si le POST réussit |
+| Charges et ventes | Insertion locale `local:…` + snapshot + outbox ; `sent` si le POST réussit, avec remplacement de l’id local par l’id serveur. Une copie locale déjà reçue n’est pas recomptée à côté de la ligne serveur. Totaux et répartitions recalculés depuis les listes locales, y compris les saisies en attente, dès l’ouverture hors ligne |
 | Annulation charge / vente déjà envoyée | Local-first + outbox `POST /me/expenses|sales/:id/cancel` |
-| Campagnes et plans | Insertion locale + snapshot + outbox ; édition d’une campagne `local:` met à jour snapshot **et** payload de création ; pas de doublon de plan après envoi |
+| Campagnes et plans | Insertion locale + snapshot + outbox ; édition d’une campagne `local:` met à jour snapshot **et** payload de création ; pas de doublon de plan après envoi. Un second glisser pendant l’enregistrement est ignoré. Le même nom de campagne personnelle est refusé localement (`offline.campaignNameTaken`) |
 | Statut de campagne | Local-first + outbox `PATCH /me/campaigns/:id/status` |
 | Compléter ma fiche | `patchFicheLocal` + outbox `me_producer` ; `loadFiche` garde le pending ; photo CNI persistée + outbox `me_piece` |
 | Dossier d’adhésion | Cache prefs isolé + brouillon local fusionné avec le GET + outbox create/update/submit/pièces ; `sent` après succès direct |
@@ -203,7 +205,7 @@ Simulation : Profil › « Réseau (simulation) », ou le chip de l’écran Syn
 3. Tuer l’app → rouvrir → fiche + parcelle + cultures encore là (Drift).
 4. Rétablir le réseau → flush auto ordonné → `remoteId` rattaché. Un succès déjà obtenu en ligne n’est pas renvoyé.
 5. Création de fiche : si `POST /dossiers` a réussi et `submit` a échoué, le retour réseau reprend submit, sans second dossier. Les photos déjà envoyées ne sont pas renvoyées.
-6. Producteur : charge / vente / plan / dossier hors ligne restent visibles après kill, file Sync non vide, libellé « Gardé sur le téléphone… ».
+6. Producteur : charge / vente / plan / dossier hors ligne restent visibles après kill, file Sync non vide, libellé « Gardé sur le téléphone… ». Le total finance hors ligne égale la somme des charges locales. Un second glisser sur la même campagne ne crée pas de doublon.
 7. Changement de compte producteur : les mutations du compte précédent ne partent pas sous le nouveau JWT.
 8. Producteur : `GET /me/plots` en ligne, puis hors ligne, les parcelles serveur restent visibles.
 

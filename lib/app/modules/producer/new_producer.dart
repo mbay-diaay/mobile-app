@@ -346,38 +346,44 @@ class NewProducerController extends GetxController {
       );
       if (!go) return;
     }
+    if (saving.value) return;
     saving.value = true;
     // Local-first : Drift + outbox, même hors ligne.
-    final updated = await Get.find<SessionService>().saveProducerEdit(
-      e,
-      first: _cap(first.text),
-      last: last.text.trim().isEmpty ? '' : _cap(last.text),
-      village: village.value,
-      org: org.value,
-      sex: switch (sex.value) { 0 => 'Femme', 1 => 'Homme', _ => e.sex },
-      age: ageValue,
-      phone: phone.text,
-      missing: missingRecordFields({
-        'cniMasked': cni.text,
-        'phoneMasked': phone.text,
-        'village': village.value,
-        'age': ageValue,
-      }),
-      orgId: orgId,
-      cni: cni.text.trim(),
-      birthDate: birthDateIso,
-    );
-    saving.value = false;
-    // Après la fermeture : une notification ouverte intercepterait le retour.
-    Get.back(result: updated);
-    showSuccess(
-        updated.missing.isEmpty ? 'Dossier complet' : 'Dossier enregistré',
-        updated.missing.isEmpty
-            ? updated.name
-            : '${updated.name} · il manque : ${updated.missing.join(', ')}');
+    try {
+      final updated = await Get.find<SessionService>().saveProducerEdit(
+        e,
+        first: _cap(first.text),
+        last: last.text.trim().isEmpty ? '' : _cap(last.text),
+        village: village.value,
+        org: org.value,
+        sex: switch (sex.value) { 0 => 'Femme', 1 => 'Homme', _ => e.sex },
+        age: ageValue,
+        phone: phone.text,
+        missing: missingRecordFields({
+          'cniMasked': cni.text,
+          'phoneMasked': phone.text,
+          'village': village.value,
+          'age': ageValue,
+        }),
+        orgId: orgId,
+        cni: cni.text.trim(),
+        birthDate: birthDateIso,
+      );
+      // Après la fermeture : une notification ouverte intercepterait le retour.
+      Get.back(result: updated);
+      showSuccess(
+          updated.missing.isEmpty ? 'Dossier complet' : 'Dossier enregistré',
+          updated.missing.isEmpty
+              ? updated.name
+              : '${updated.name} · il manque : ${updated.missing.join(', ')}');
+    } catch (_) {
+      saving.value = false;
+      rethrow;
+    }
   }
 
   Future<void> save() async {
+    if (saving.value) return;
     FocusManager.instance.primaryFocus?.unfocus();
     if (isEdit) return _saveEdit();
     final dup = _findDuplicate();
@@ -396,6 +402,15 @@ class NewProducerController extends GetxController {
       }
     }
     saving.value = true;
+    try {
+      await _saveCreate();
+    } catch (_) {
+      saving.value = false;
+      rethrow;
+    }
+  }
+
+  Future<void> _saveCreate() async {
     final firstName = _cap(first.text);
     final lastName = _cap(last.text);
     var synced = false;
@@ -601,7 +616,6 @@ class NewProducerController extends GetxController {
         }
       }
     }
-    saving.value = false;
     Get.offNamed(Routes.success, arguments: {
       'title': !synced
           ? 'Fiche enregistrée'

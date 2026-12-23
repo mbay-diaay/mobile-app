@@ -322,6 +322,21 @@ const Map<String, String> messagesFr = {
   'offline.label.plotValidate': 'Géométrie validée',
   'offline.label.plotUpdate': 'Parcelle modifiée',
   'offline.label.cropsSync': 'Cultures déclarées',
+  'offline.campaignNameTaken': 'Une campagne personnelle porte déjà ce nom.',
+  'offline.alreadyExistsUnsure':
+      'Le serveur a déjà une saisie proche. Elle reste visible, sans nouvel envoi automatique.',
+  'offline.alreadyReceived': 'Déjà reçue par le serveur.',
+  'prod.home.syncPending':
+      '@n saisie en attente d’envoi. Touchez pour voir la file.',
+  'sync.title': 'Synchronisation',
+  'sync.allSent': 'Tout est envoyé',
+  'sync.allSentSub': 'Le serveur a bien reçu vos données.',
+  'sync.sending': 'Envoi en cours…',
+  'sync.sendingSub': 'Ne coupez pas le réseau.',
+  'sync.offlineWait': 'Pas de réseau. Tout reste gardé sur le téléphone.',
+  'sync.empty': 'Rien en attente d’envoi.',
+  'sync.sentSection': 'Déjà envoyé',
+  'sync.toFix': 'À corriger',
 
   // Accueil (stats / pending) + langue + todo / carte / sync
   'home.searchSub': 'un producteur',

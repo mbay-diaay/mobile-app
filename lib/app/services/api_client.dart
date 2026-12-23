@@ -68,6 +68,11 @@ class ApiException implements Exception {
         'NOT_FOUND' => message.isEmpty
             ? 'Cette fonction n’est pas encore disponible sur le serveur.'
             : message,
+        'CAMPAIGN_EXISTS' =>
+          message.isEmpty ? 'Une campagne porte déjà ce nom.' : message,
+        'PLAN_EXISTS' => message.isEmpty
+            ? 'Un plan existe déjà pour cette campagne.'
+            : message,
         'BAD_REQUEST' ||
         'VALIDATION_ERROR' ||
         'VALIDATION' =>

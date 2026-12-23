@@ -49,6 +49,9 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
   /// Parcelle déjà envoyée (la validation a échoué ensuite) : ne pas la recréer.
   Plot? _saved;
 
+  /// Verrou : un second glisser ne recrée pas la parcelle.
+  bool _busy = false;
+
   void _leave() => Get.until((route) =>
       route.settings.name == Routes.shell ||
       route.settings.name == Routes.producerHome ||
@@ -91,6 +94,8 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
   }
 
   Future<void> _validate() async {
+    if (_busy) return;
+    setState(() => _busy = true);
     final area = plot.areaHa.toStringAsFixed(2).replaceAll('.', ',');
     final confirmed = await confirmSheet(
       title: 'Valider cette parcelle ?',
@@ -99,7 +104,10 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
       cancelLabel: 'Non',
       icon: Symbols.verified_rounded,
     );
-    if (!confirmed) return;
+    if (!confirmed) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
     final session = Get.find<SessionService>();
     if (_saved == null) {
       final sent = await runWithRetry(() async {
@@ -116,14 +124,20 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
         await session.addPlot(owner, stored, stored.areaHa);
         _saved = stored;
       }, title: 'Parcelle non enregistrée', acceptNetworkAsSuccess: true);
-      if (!sent) return;
+      if (!sent) {
+        if (mounted) setState(() => _busy = false);
+        return;
+      }
     }
     if (hasContour && !isProducer) {
       final validated = await runWithRetry(
           () => session.validatePlot(owner, _saved!),
           title: 'Géométrie non validée',
           acceptNetworkAsSuccess: true);
-      if (!validated) return;
+      if (!validated) {
+        if (mounted) setState(() => _busy = false);
+        return;
+      }
     }
     final title =
         hasContour && !isProducer ? 'Parcelle validée' : 'Parcelle enregistrée';
@@ -237,7 +251,7 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
                               : 'Glissez pour valider',
                           busyLabel: 'Validation…',
                           icon: Symbols.verified_rounded,
-                          onConfirm: _validate,
+                          onConfirm: _busy ? null : _validate,
                         ),
                         const SizedBox(height: 10),
                         FlatButton(

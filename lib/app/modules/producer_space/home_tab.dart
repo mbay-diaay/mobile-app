@@ -51,6 +51,29 @@ class ProducerHomeTab extends StatelessWidget {
                   padding: EdgeInsets.only(bottom: 12),
                   child: UnconfirmedProducerBanner(compact: true),
                 ),
+                Obx(() {
+                  final session = Get.find<SessionService>();
+                  final n = session.pending.length;
+                  if (n == 0) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Pressable(
+                      onTap: () => Get.toNamed(Routes.sync),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                            color: AppColors.amberSoft,
+                            borderRadius: BorderRadius.circular(20)),
+                        child: Text(
+                            'prod.home.syncPending'.trParams({'n': '$n'}),
+                            style: jakarta(13,
+                                weight: FontWeight.w700,
+                                color: AppColors.amberInk)),
+                      ),
+                    ),
+                  );
+                }),
                 if (d.notLinked.value) ...[
                   // Sans fiche producteur, l'API refuse tout (`NOT_LINKED`) :
                   // on bloque l'accueil et on pousse vers le dossier.

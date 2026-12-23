@@ -157,12 +157,14 @@ class _MyFicheViewState extends State<MyFicheView> {
       showToast('Demande envoyée à votre coopérative',
           icon: Symbols.check_circle_rounded);
       _load();
+      if (mounted) setState(() => _busy = false);
     } on ApiException catch (e) {
       if (mounted) {
-        setState(() => _error = e.userMessage);
+        setState(() {
+          _error = e.userMessage;
+          _busy = false;
+        });
       }
-    } finally {
-      if (mounted) setState(() => _busy = false);
     }
   }
 

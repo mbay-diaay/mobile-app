@@ -278,6 +278,9 @@ class ProducerSpace extends GetxController {
 
   final loadedOnce = false.obs;
 
+  /// Empêche une seconde création de campagne tant que la première n’est pas finie.
+  var _campaignWrite = false;
+
   /// Heure du dernier chargement réussi depuis l'API.
   final lastLoad = Rxn<DateTime>();
 
@@ -363,6 +366,10 @@ class ProducerSpace extends GetxController {
       fromCache.value = ok;
       if (!ok) {
         error.value = 'prod.home.offlineEmpty'.tr;
+      } else {
+        await _dropSentLocalMoney();
+        _recomputeMoneyFromLocal();
+        _dedupeCampaigns();
       }
       loading.value = false;
       loadedOnce.value = true;
@@ -412,6 +419,9 @@ class ProducerSpace extends GetxController {
       sales.insertAll(0, keepSales);
       plans.insertAll(0, keepPlans);
       campaigns.insertAll(0, keepCamps);
+      await _dropSentLocalMoney();
+      _dedupeCampaigns();
+      _recomputeMoneyFromLocal();
       await loadFiche();
       lastLoad.value = DateTime.now();
       fromCache.value = false;
@@ -480,6 +490,10 @@ class ProducerSpace extends GetxController {
       ficheMissing.assignAll(
           [for (final x in (m['ficheMissing'] as List? ?? const [])) '$x']);
       lastLoad.value = DateTime.tryParse('${m['at'] ?? ''}');
+      await _dropSentLocalMoney();
+      _recomputeMoneyFromLocal();
+      _dedupeCampaigns();
+      await _persistSnapshotNow();
       debugPrint(
           '[ProducerSpace] snapshot OK nExp=${expenses.length} nSales=${sales.length}');
       return true;
@@ -567,6 +581,181 @@ class ProducerSpace extends GetxController {
     }
   }
 
+  /// Après un envoi, l’id local devient l’id serveur pour ne pas garder
+  /// la saisie et sa copie déjà reçue.
+  Future<void> absorbReconciledIds() async {
+    await _dropSentLocalMoney();
+    _recomputeMoneyFromLocal();
+    _dedupeCampaigns();
+    await _persistSnapshotNow();
+  }
+
+  Future<void> _dropSentLocalMoney() async {
+    final pending = await _pendingLocalIds();
+    final session =
+        Get.isRegistered<SessionService>() ? Get.find<SessionService>() : null;
+    expenses.assignAll(_dedupeExpenses(expenses, pending, session));
+    sales.assignAll(_dedupeSales(sales, pending, session));
+    if (session != null) {
+      campaigns.assignAll([
+        for (final c in campaigns)
+          if (c.id.startsWith('local:') && session.remoteIdOf(c.id) != null)
+            Campaign.fromJson({
+              'id': session.remoteIdOf(c.id),
+              'name': c.name,
+              'startDate': c.startDate,
+              'endDate': c.endDate,
+              'status': c.status,
+              'kind': c.personal ? 'personnelle' : '',
+            })
+          else
+            c
+      ]);
+    }
+  }
+
+  List<Expense> _dedupeExpenses(
+      List<Expense> rows, Set<String> pending, SessionService? session) {
+    final remapped = [
+      for (final e in rows)
+        if (e.id.startsWith('local:') && session?.remoteIdOf(e.id) != null)
+          _expenseWithId(e, session!.remoteIdOf(e.id)!)
+        else
+          e
+    ];
+    final seen = <String>{};
+    final kept = <Expense>[];
+    for (final e in remapped) {
+      if (!seen.add(e.id)) continue;
+      kept.add(e);
+    }
+    final serverPrints = {
+      for (final e in kept)
+        if (!e.id.startsWith('local:')) _expensePrint(e)
+    };
+    return [
+      for (final e in kept)
+        if (!(e.id.startsWith('local:') &&
+            !pending.contains(e.id) &&
+            serverPrints.contains(_expensePrint(e))))
+          e
+    ];
+  }
+
+  List<Sale> _dedupeSales(
+      List<Sale> rows, Set<String> pending, SessionService? session) {
+    final remapped = [
+      for (final s in rows)
+        if (s.id.startsWith('local:') && session?.remoteIdOf(s.id) != null)
+          _saleWithId(s, session!.remoteIdOf(s.id)!)
+        else
+          s
+    ];
+    final seen = <String>{};
+    final kept = <Sale>[];
+    for (final s in remapped) {
+      if (!seen.add(s.id)) continue;
+      kept.add(s);
+    }
+    final serverPrints = {
+      for (final s in kept)
+        if (!s.id.startsWith('local:')) _salePrint(s)
+    };
+    return [
+      for (final s in kept)
+        if (!(s.id.startsWith('local:') &&
+            !pending.contains(s.id) &&
+            serverPrints.contains(_salePrint(s))))
+          s
+    ];
+  }
+
+  String _expensePrint(Expense e) =>
+      '${e.label}|${e.amount}|${e.date}|${e.crop}|${e.category}';
+
+  String _salePrint(Sale s) =>
+      '${s.crop}|${s.quantityKg}|${s.pricePerKg}|${s.date}|${s.buyer}';
+
+  Expense _expenseWithId(Expense e, String id) => Expense.fromJson({
+        'id': id,
+        'crop': e.crop,
+        'campaign': e.campaign,
+        'category': e.category,
+        'label': e.label,
+        'amountFcfa': e.amount,
+        'expenseDate': e.date,
+        'enteredByProducer': e.mine,
+        'plotCode': e.plotCode,
+      });
+
+  Sale _saleWithId(Sale s, String id) => Sale.fromJson({
+        'id': id,
+        'crop': s.crop,
+        'campaign': s.campaign,
+        'quantityKg': s.quantityKg,
+        'pricePerKgFcfa': s.pricePerKg,
+        'totalFcfa': s.total,
+        'paidFcfa': s.paid,
+        'paymentStatus': s.payment,
+        'buyer': s.buyer,
+        'channel': s.channel,
+        'saleDate': s.date,
+        'refusalReason': s.refusalReason,
+        'enteredByProducer': s.mine,
+        'validationStatus': switch (s.state) {
+          SaleState.pending => 'à valider',
+          SaleState.refused => 'refusée',
+          SaleState.validated => 'validée',
+        },
+      });
+
+  /// Totaux et compteurs dérivés des listes locales, y compris les saisies
+  /// encore en attente. Le résumé serveur peut rester en retard après relance.
+  void _recomputeMoneyFromLocal() {
+    expensesTotal.value = expenses.fold<int>(0, (sum, e) => sum + e.amount);
+    salesTotal.value = sales
+        .where((s) => s.state != SaleState.refused)
+        .fold<int>(0, (sum, s) => sum + s.total);
+    salesPaid.value = sales
+        .where((s) => s.state == SaleState.validated)
+        .fold<int>(0, (sum, s) => sum + s.paid);
+    salesPending.value =
+        sales.where((s) => s.state == SaleState.pending).length;
+    salesRefused.value =
+        sales.where((s) => s.state == SaleState.refused).length;
+  }
+
+  /// Une campagne personnelle du même nom et de la même période ne doit
+  /// apparaître qu’une fois : on garde l’id serveur s’il est déjà connu.
+  void _dedupeCampaigns() {
+    final kept = <Campaign>[];
+    final seen = <String>{};
+    final ordered = [...campaigns]..sort((a, b) {
+        final aLocal = a.id.startsWith('local:') ? 1 : 0;
+        final bLocal = b.id.startsWith('local:') ? 1 : 0;
+        return aLocal.compareTo(bLocal);
+      });
+    for (final c in ordered) {
+      final key =
+          '${c.personal}|${c.name.trim().toLowerCase()}|${_day(c.startDate)}|${_day(c.endDate)}';
+      if (!seen.add(key)) continue;
+      kept.add(c);
+    }
+    if (kept.length != campaigns.length) {
+      campaigns.assignAll(kept);
+    }
+  }
+
+  static String _day(String raw) =>
+      raw.length >= 10 ? raw.substring(0, 10) : raw;
+
+  bool campaignNameTaken(String name, {String? exceptId}) {
+    final n = name.trim().toLowerCase();
+    if (n.isEmpty) return false;
+    return campaigns.any((c) =>
+        c.personal && c.id != exceptId && c.name.trim().toLowerCase() == n);
+  }
+
   void _applySummary(Map<String, dynamic> s) {
     final p = s['producer'];
     if (p is Map) {
@@ -598,7 +787,7 @@ class ProducerSpace extends GetxController {
       'enteredByProducer': true,
     };
     expenses.insert(0, Expense.fromJson(local));
-    expensesTotal.value += _int(body['amountFcfa']);
+    _recomputeMoneyFromLocal();
     await _persistSnapshotNow();
     if (Get.isRegistered<OutboxService>()) {
       await Get.find<OutboxService>().enqueueGeneric(
@@ -625,6 +814,7 @@ class ProducerSpace extends GetxController {
         await Get.find<OutboxService>().markSent(localId);
       }
       await _reloadSummary();
+      _recomputeMoneyFromLocal();
       await _persistSnapshotNow();
     } on ApiException catch (e) {
       if (!e.isNetwork && e.code != 'NOT_FOUND') rethrow;
@@ -633,7 +823,7 @@ class ProducerSpace extends GetxController {
 
   Future<void> cancelExpense(Expense e, String reason) async {
     expenses.removeWhere((x) => x.id == e.id);
-    expensesTotal.value = (expensesTotal.value - e.amount).clamp(0, 1 << 30);
+    _recomputeMoneyFromLocal();
     await _persistSnapshotNow();
     if (e.id.startsWith('local:')) {
       if (Get.isRegistered<OutboxService>()) {
@@ -661,6 +851,7 @@ class ProducerSpace extends GetxController {
         await Get.find<OutboxService>().markSent(mutationId);
       }
       await _reloadSummary();
+      _recomputeMoneyFromLocal();
     } on ApiException catch (err) {
       if (!err.isNetwork) rethrow;
     }
@@ -678,6 +869,7 @@ class ProducerSpace extends GetxController {
       'validationStatus': 'à valider',
     };
     sales.insert(0, Sale.fromJson(local));
+    _recomputeMoneyFromLocal();
     await _persistSnapshotNow();
     if (Get.isRegistered<OutboxService>()) {
       await Get.find<OutboxService>().enqueueGeneric(
@@ -700,6 +892,7 @@ class ProducerSpace extends GetxController {
         await Get.find<OutboxService>().markSent(localId);
       }
       await _reloadSummary();
+      _recomputeMoneyFromLocal();
       await _persistSnapshotNow();
     } on ApiException catch (e) {
       if (!e.isNetwork && e.code != 'NOT_FOUND') rethrow;
@@ -708,6 +901,7 @@ class ProducerSpace extends GetxController {
 
   Future<void> cancelSale(Sale s, String reason) async {
     sales.removeWhere((x) => x.id == s.id);
+    _recomputeMoneyFromLocal();
     await _persistSnapshotNow();
     if (s.id.startsWith('local:')) {
       if (Get.isRegistered<OutboxService>()) {
@@ -742,6 +936,33 @@ class ProducerSpace extends GetxController {
 
   /// Campagne locale puis file d’attente.
   Future<Campaign> addCampaign({
+    required String name,
+    required String startDate,
+    required String endDate,
+    bool startNow = false,
+  }) async {
+    if (_campaignWrite) {
+      throw const ApiException(
+          'CAMPAIGN_EXISTS', 'Une campagne porte déjà ce nom.');
+    }
+    if (campaignNameTaken(name)) {
+      throw const ApiException(
+          'CAMPAIGN_EXISTS', 'Une campagne personnelle porte déjà ce nom.');
+    }
+    _campaignWrite = true;
+    try {
+      return await _addCampaignUnlocked(
+        name: name,
+        startDate: startDate,
+        endDate: endDate,
+        startNow: startNow,
+      );
+    } finally {
+      _campaignWrite = false;
+    }
+  }
+
+  Future<Campaign> _addCampaignUnlocked({
     required String name,
     required String startDate,
     required String endDate,
@@ -896,6 +1117,39 @@ class ProducerSpace extends GetxController {
 
   /// Persiste une campagne (y compris encore `local:`) dans le snapshot.
   Future<void> persistCampaigns() => _persistSnapshotNow();
+
+  /// Remplace l’id local par l’id serveur après un 409 déjà reçu.
+  Future<void> reconcileCampaign(
+      String localId, Map<String, dynamic> remote) async {
+    final id = '${remote['id'] ?? ''}';
+    if (id.isEmpty) return;
+    final i = campaigns.indexWhere((c) => c.id == localId);
+    final json = {
+      if (i >= 0) ...{
+        'name': campaigns[i].name,
+        'startDate': campaigns[i].startDate,
+        'endDate': campaigns[i].endDate,
+        'status': campaigns[i].status,
+        'kind': campaigns[i].personal ? 'personnelle' : '',
+      },
+      ...remote,
+      'id': id,
+    };
+    if (i >= 0) {
+      campaigns[i] = Campaign.fromJson(json);
+    }
+    campaigns.removeWhere((c) =>
+        c.id != id &&
+        c.personal &&
+        c.name.trim().toLowerCase() ==
+            '${json['name'] ?? ''}'.trim().toLowerCase() &&
+        _day(c.startDate) == _day('${json['startDate'] ?? ''}') &&
+        _day(c.endDate) == _day('${json['endDate'] ?? ''}'));
+    if (Get.isRegistered<SessionService>()) {
+      Get.find<SessionService>().reconcileLocalId(localId, id);
+    }
+    await _persistSnapshotNow();
+  }
 
   /// Met à jour le payload de création encore en file.
   Future<void> updateLocalCampaignOutbox(Campaign c) async {

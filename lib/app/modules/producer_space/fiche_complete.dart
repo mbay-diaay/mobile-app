@@ -64,6 +64,7 @@ class _FicheCompleteViewState extends State<FicheCompleteView> {
   String? error;
   String? bad;
   bool uploading = false;
+  bool _busy = false;
 
   List<String> get _missing => d.ficheMissing.toList();
   bool _needs(String f) => _missing.contains(f);
@@ -177,6 +178,7 @@ class _FicheCompleteViewState extends State<FicheCompleteView> {
   }
 
   Future<void> _save() async {
+    if (_busy) return;
     final body = <String, dynamic>{};
     if (_needs('phone')) {
       if (!PhoneSn.isValid(phone.text)) {
@@ -211,7 +213,10 @@ class _FicheCompleteViewState extends State<FicheCompleteView> {
       }
       body['cni'] = c;
     }
-    setState(() => error = bad = null);
+    setState(() {
+      error = bad = null;
+      _busy = true;
+    });
     if (body.isEmpty) {
       Get.back(result: true);
       return;
@@ -223,9 +228,14 @@ class _FicheCompleteViewState extends State<FicheCompleteView> {
           icon: Symbols.check_circle_rounded);
       Get.back(result: true);
     } on ApiException catch (e) {
-      setState(() => error = e.code == 'CNI_ALREADY_SET'
-          ? 'Votre CNI est déjà enregistrée : pour la changer, demandez une correction.'
-          : e.userMessage);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          error = e.code == 'CNI_ALREADY_SET'
+              ? 'Votre CNI est déjà enregistrée : pour la changer, demandez une correction.'
+              : e.userMessage;
+        });
+      }
     }
   }
 
@@ -243,7 +253,7 @@ class _FicheCompleteViewState extends State<FicheCompleteView> {
               ? 'Glissez pour terminer'
               : 'Glissez pour enregistrer',
           error: error,
-          busy: uploading,
+          busy: uploading || _busy,
           problem: null,
           onConfirm: _save,
           fields: [

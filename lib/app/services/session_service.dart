@@ -525,6 +525,9 @@ class SessionService extends GetxService {
   final cropPlans = <String, Map<int, List<Crop>>>{}.obs;
   final toFix = <SyncIssue>[].obs;
   final pending = <PendingItem>[].obs;
+
+  /// Dernières saisies déjà reçues par le serveur, pour l’écran Sync.
+  final recentSent = <PendingItem>[].obs;
   final todoCount = 0.obs;
   Set<String> _lastOutboxPendingLabels = {};
 
@@ -2293,6 +2296,22 @@ class SessionService extends GetxService {
               !_mirrorsOutboxPending(p.label))
             p,
       ]);
+      final sentRows = await db.recentSentOutbox();
+      final sentItems = <PendingItem>[];
+      for (final e in sentRows) {
+        if (!await db.outboxVisibleTo(
+          entry: e,
+          producerSession: producerSession,
+          accountId: account,
+        )) {
+          continue;
+        }
+        sentItems.add(PendingItem(
+          _iconForOutbox(e.entity),
+          await _readableOutboxLabel(db, e),
+        ));
+      }
+      recentSent.assignAll(sentItems);
     } catch (e) {
       debugPrint('[ERROR][SessionService.refreshPendingFromOutbox] $e');
     }
@@ -2331,9 +2350,28 @@ class SessionService extends GetxService {
         await db.isProducerScopedOutbox(e)) {
       return '$base · ${'offline.awaitAccount'.tr}';
     }
-    if (e.status == 'dead') return '$base · échec';
-    if (e.status == 'error') return '$base · à renvoyer';
+    if (e.status == 'dead' || e.status == 'error') {
+      final hint = _humanOutboxError(e);
+      return hint.isEmpty ? base : '$base · $hint';
+    }
     return base;
+  }
+
+  String _humanOutboxError(OutboxEntry e) {
+    final raw = e.lastError ?? '';
+    if (raw.contains('alreadyExistsUnsure') ||
+        raw.contains('CAMPAIGN_EXISTS') ||
+        raw.contains('PLAN_EXISTS') ||
+        raw.contains('409')) {
+      return 'offline.alreadyExistsUnsure'.tr;
+    }
+    if (e.status == 'dead') return 'sync.dead'.tr;
+    if (e.status == 'error') return 'sync.error'.tr;
+    final cleaned = raw.replaceFirst(RegExp(r'^attempt=\d+\|'), '');
+    if (cleaned.contains('ApiException') || cleaned.contains('HTTP_')) {
+      return e.status == 'dead' ? 'sync.dead'.tr : 'sync.error'.tr;
+    }
+    return cleaned;
   }
 
   Plot _plotFromLocal(LocalPlot r) {

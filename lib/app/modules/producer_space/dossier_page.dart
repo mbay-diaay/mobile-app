@@ -1519,6 +1519,7 @@ class _DossierFormState extends State<_DossierForm> {
   late bool createMember = init['createMember'] != false;
   String? error;
   String? bad; // champ en erreur
+  bool _busy = false;
 
   @override
   void dispose() {
@@ -1566,6 +1567,7 @@ class _DossierFormState extends State<_DossierForm> {
       });
 
   Future<void> _save() async {
+    if (_busy) return;
     final c = cni.text.replaceAll(RegExp(r'\D'), '');
     final years = int.tryParse(age.text.trim());
     final b = birth.text.trim();
@@ -1597,7 +1599,10 @@ class _DossierFormState extends State<_DossierForm> {
     if (orgId.isEmpty) {
       return _fail('org', 'Choisissez votre organisation (GIE).');
     }
-    setState(() => error = bad = null);
+    setState(() {
+      error = bad = null;
+      _busy = true;
+    });
     final ok = await widget.controller.save({
       'firstName': first.text.trim(),
       'lastName': last.text.trim(),
@@ -1610,7 +1615,11 @@ class _DossierFormState extends State<_DossierForm> {
       'orgId': orgId,
       'createMember': createMember,
     });
-    if (ok) Get.back<void>();
+    if (ok) {
+      Get.back<void>();
+      return;
+    }
+    if (mounted) setState(() => _busy = false);
   }
 
   @override
@@ -1623,7 +1632,7 @@ class _DossierFormState extends State<_DossierForm> {
           'Ce que la coopérative doit savoir pour vous inscrire. Vous pourrez tout vérifier avant d\'envoyer.',
       cta: 'Glissez pour enregistrer',
       error: error,
-      busy: false,
+      busy: _busy,
       problem: null,
       onConfirm: _save,
       fields: [

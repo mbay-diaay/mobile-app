@@ -159,6 +159,7 @@ class _PlanFormViewState extends State<PlanFormView> {
   String? campaign;
   Plan? existing;
   String? error;
+  bool _saving = false;
 
   /// Étape affichée : 0 saison, 1 cultures, 2 vérifier.
   int step = 0;
@@ -355,6 +356,7 @@ class _PlanFormViewState extends State<PlanFormView> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     if (campaign == null) {
       setState(() => error = 'Choisissez d\'abord une campagne.');
       return;
@@ -368,6 +370,7 @@ class _PlanFormViewState extends State<PlanFormView> {
       return;
     }
     final sel = d.campaigns.firstWhereOrNull((c) => c.name == campaign);
+    setState(() => _saving = true);
     try {
       await d.savePlanLocal(
         existing: existing,
@@ -389,20 +392,28 @@ class _PlanFormViewState extends State<PlanFormView> {
         final known = {for (final l in lines) '${l.crop}|${l.plotKey}'};
         lines.addAll(
             mine.where((l) => !known.contains('${l.crop}|${l.plotKey}')));
-        setState(() => error =
-            'Vous aviez déjà un plan pour cette campagne : il est chargé avec vos ajouts. Vérifiez puis glissez à nouveau.');
+        setState(() {
+          _saving = false;
+          error =
+              'Vous aviez déjà un plan pour cette campagne : il est chargé avec vos ajouts. Vérifiez puis glissez à nouveau.';
+        });
         return;
       }
       final det = e.details is Map ? e.details as Map : const {};
-      setState(() => error = switch (e.code) {
-            'PLOT_AREA_EXCEEDED' =>
-              'Trop de surface sur une parcelle : il reste ${_ha(((det['freeAreaHa'] as num?) ?? 0).toDouble())} ha libres sur ${_ha(((det['plotAreaHa'] as num?) ?? 0).toDouble())} ha. Corrigez à l\'étape 2.',
-            'CAMPAIGN_CLOSED' =>
-              'Cette campagne est clôturée : plus de nouveau plan.',
-            'PLAN_NOT_DRAFT' =>
-              'Ce plan a déjà été validé par la coopérative : il n\'est plus modifiable.',
-            _ => e.userMessage,
-          });
+      setState(() {
+        _saving = false;
+        error = switch (e.code) {
+          'PLOT_AREA_EXCEEDED' =>
+            'Trop de surface sur une parcelle : il reste ${_ha(((det['freeAreaHa'] as num?) ?? 0).toDouble())} ha libres sur ${_ha(((det['plotAreaHa'] as num?) ?? 0).toDouble())} ha. Corrigez à l\'étape 2.',
+          'CAMPAIGN_CLOSED' =>
+            'Cette campagne est clôturée : plus de nouveau plan.',
+          'PLAN_NOT_DRAFT' =>
+            'Ce plan a déjà été validé par la coopérative : il n\'est plus modifiable.',
+          _ => e.userMessage,
+        };
+      });
+    } catch (_) {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -612,7 +623,7 @@ class _PlanFormViewState extends State<PlanFormView> {
                     icon: step == 2
                         ? Symbols.check_rounded
                         : Symbols.arrow_forward_rounded,
-                    onConfirm: blocked != null
+                    onConfirm: blocked != null || _saving
                         ? null
                         : step == 2
                             ? _save

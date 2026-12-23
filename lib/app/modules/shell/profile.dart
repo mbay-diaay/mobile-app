@@ -310,29 +310,27 @@ class _ProfileTabState extends State<ProfileTab> {
                   onTap: _pickLanguage,
                 )),
                 // Synchronisation : vrai état du réseau + envois en attente.
-                if (!isProducer)
-                  row(_Setting(
-                    icon: Symbols.sync_rounded,
-                    title: 'profile.sync'.tr,
-                    subWidget: Obx(() {
-                      final n = s.pending.length;
-                      final net0 = net.online.value
-                          ? 'profile.online'.tr
-                          : 'profile.offline'.tr;
-                      return Text(
-                        n == 0
-                            ? 'profile.syncAllSent'.trParams({'net': net0})
-                            : 'profile.syncPending'
-                                .trParams({'net': net0, 'n': '$n'}),
-                        style: jakarta(13,
-                            color:
-                                n == 0 ? AppColors.muted : AppColors.amberIcon,
-                            weight: n == 0 ? FontWeight.w400 : FontWeight.w700),
-                      );
-                    }),
-                    trailing: Obx(() => _NetDot(online: net.online.value)),
-                    onTap: () => Get.toNamed(Routes.sync),
-                  )),
+                row(_Setting(
+                  icon: Symbols.sync_rounded,
+                  title: 'profile.sync'.tr,
+                  subWidget: Obx(() {
+                    final n = s.pending.length;
+                    final net0 = net.online.value
+                        ? 'profile.online'.tr
+                        : 'profile.offline'.tr;
+                    return Text(
+                      n == 0
+                          ? 'profile.syncAllSent'.trParams({'net': net0})
+                          : 'profile.syncPending'
+                              .trParams({'net': net0, 'n': '$n'}),
+                      style: jakarta(13,
+                          color: n == 0 ? AppColors.muted : AppColors.amberIcon,
+                          weight: n == 0 ? FontWeight.w400 : FontWeight.w700),
+                    );
+                  }),
+                  trailing: Obx(() => _NetDot(online: net.online.value)),
+                  onTap: () => Get.toNamed(Routes.sync),
+                )),
                 row(_Setting(
                   icon: Symbols.support_agent_rounded,
                   title: 'profile.helpContact'.tr,

@@ -723,6 +723,7 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
               DateTime.now().day)));
   late bool startNow = widget.startNow;
   String? dateError;
+  bool _busy = false;
 
   /// Champ en faute (contour rouge) : 'start', 'end' ou null.
   String? badField;
@@ -820,6 +821,7 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
   }
 
   Future<void> _create() async {
+    if (_busy) return;
     final n = name.text.trim();
     final start = _parse(startCtl.text), end = _parse(endCtl.text);
     if (n.isEmpty) {
@@ -857,6 +859,11 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
     }
     final d = Get.find<ProducerSpace>();
     final edit = widget.edit;
+    if (d.campaignNameTaken(n, exceptId: edit?.id)) {
+      showToast('offline.campaignNameTaken'.tr, icon: Symbols.error_rounded);
+      return;
+    }
+    setState(() => _busy = true);
     if (edit != null) {
       try {
         if (edit.id.startsWith('local:') || appOffline) {
@@ -939,7 +946,11 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
         showToast('Campagne modifiée', icon: Symbols.check_circle_rounded);
         Get.back(result: true);
       } on ApiException catch (e) {
+        if (mounted) setState(() => _busy = false);
         showToast(e.userMessage, icon: Symbols.error_rounded);
+      } catch (_) {
+        if (mounted) setState(() => _busy = false);
+        rethrow;
       }
       return;
     }
@@ -956,7 +967,11 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
           icon: Symbols.check_circle_rounded);
       Get.back(result: true);
     } on ApiException catch (e) {
+      if (mounted) setState(() => _busy = false);
       showToast(e.userMessage, icon: Symbols.error_rounded);
+    } catch (_) {
+      if (mounted) setState(() => _busy = false);
+      rethrow;
     }
   }
 
@@ -982,7 +997,7 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
             ? 'Glissez pour créer'
             : 'Glissez pour enregistrer',
         error: null,
-        busy: false,
+        busy: _busy,
         problem: null,
         onConfirm: _create,
         fields: [

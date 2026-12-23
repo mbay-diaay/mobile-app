@@ -99,9 +99,12 @@ class _ExpenseFormViewState extends State<ExpenseFormView> {
               : 'offline.kept'.tr,
           icon: Symbols.check_circle_rounded);
     } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.userMessage);
-    } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _error = e.userMessage;
+          _busy = false;
+        });
+      }
     }
   }
 
@@ -225,9 +228,12 @@ class _SaleFormViewState extends State<SaleFormView> {
               : 'Vente envoyée à votre coopérative pour validation',
           icon: Symbols.check_circle_rounded);
     } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.userMessage);
-    } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _error = e.userMessage;
+          _busy = false;
+        });
+      }
     }
   }
 

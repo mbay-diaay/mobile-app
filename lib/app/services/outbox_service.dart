@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/local/app_database.dart';
+import '../modules/producer_space/space_data.dart';
 import 'api_client.dart';
 import 'network_service.dart';
 import 'outbox_retry.dart';
@@ -312,6 +313,7 @@ class OutboxService extends GetxService {
     DateTime? soonestRetry;
     try {
       await _db.repairMisattributedTechnicianOutbox();
+      ok += await _repairAlreadyReceived();
       final producerSession = _producerSession;
       final account = producerSession ? _accountId : '';
       final pending = <OutboxEntry>[];
@@ -372,7 +374,13 @@ class OutboxService extends GetxService {
           ok++;
         } catch (e) {
           debugPrint('[ERROR][OutboxService.flush] $e');
-          final msg = e.toString();
+          if (await _reconcileAlreadyReceived(entry, e)) {
+            await _db.markOutbox(entry.id,
+                status: 'sent', attempts: attempts, clearNextAttempt: true);
+            ok++;
+            continue;
+          }
+          final msg = _readableFlushError(entry, e);
           final missingRoute = OutboxRetry.isMissingWriteRoute(
                   entry.entity, msg) ||
               (e is ApiException &&
@@ -410,9 +418,283 @@ class OutboxService extends GetxService {
       if (!_closed && Get.isRegistered<SessionService>()) {
         await Get.find<SessionService>().refreshPendingFromOutbox();
       }
+      if (!_closed && Get.isRegistered<ProducerSpace>()) {
+        await Get.find<ProducerSpace>().absorbReconciledIds();
+      }
       if (!_closed) _scheduleRetry(soonestRetry);
     }
     return ok;
+  }
+
+  /// Au boot / retour réseau : les 409 déjà classés `dead` sont rapprochés
+  /// s’ils correspondent à une création déjà sur le serveur.
+  Future<int> _repairAlreadyReceived() async {
+    var n = 0;
+    for (final entry in await _db.unfinishedOutbox()) {
+      if (entry.status != 'dead' && entry.status != 'error') continue;
+      if (!await _db.outboxSendableBy(
+        entry: entry,
+        producerSession: _producerSession,
+        accountId: _producerSession ? _accountId : '',
+      )) {
+        continue;
+      }
+      final err = entry.lastError ?? '';
+      if (!_looksAlreadyReceived(err)) continue;
+      try {
+        if (await _reconcileAlreadyReceived(entry, err)) {
+          await _db.markOutbox(entry.id,
+              status: 'sent', clearNextAttempt: true);
+          n++;
+        } else {
+          await _db.markOutbox(entry.id,
+              status: entry.status,
+              error: _readableFlushError(entry, err),
+              attempts: entry.attempts);
+        }
+      } catch (e) {
+        debugPrint('[ERROR][OutboxService.repairAlreadyReceived] $e');
+      }
+    }
+    return n;
+  }
+
+  bool _looksAlreadyReceived(Object e) {
+    if (e is ApiException) {
+      return e.status == 409 ||
+          e.code == 'CAMPAIGN_EXISTS' ||
+          e.code == 'PLAN_EXISTS' ||
+          e.code.endsWith('_EXISTS') ||
+          e.code == 'CONFLICT';
+    }
+    final raw = e.toString();
+    final m = raw.toUpperCase();
+    return m.contains('CAMPAIGN_EXISTS') ||
+        m.contains('PLAN_EXISTS') ||
+        m.contains(' 409') ||
+        m.contains('(409') ||
+        raw.contains('alreadyExistsUnsure') ||
+        raw.contains('offline.alreadyExistsUnsure'.tr);
+  }
+
+  String _readableFlushError(OutboxEntry entry, Object e) {
+    if (_looksAlreadyReceived(e)) {
+      return 'offline.alreadyExistsUnsure'.tr;
+    }
+    if (e is ApiException) {
+      final msg = e.userMessage.trim();
+      if (msg.isNotEmpty) return msg;
+    }
+    final raw = e.toString();
+    if (raw.contains('WAIT:')) return raw;
+    return raw;
+  }
+
+  Future<bool> _reconcileAlreadyReceived(OutboxEntry entry, Object e) async {
+    if (!_looksAlreadyReceived(e)) return false;
+    final payload = jsonDecode(entry.payloadJson) as Map<String, dynamic>;
+    payload.remove(_kTenant);
+    payload.remove(_kAccount);
+    try {
+      if (entry.entity == 'me_campaign' && entry.operation == 'create') {
+        return await _reconcileCampaign(payload, e);
+      }
+      if (entry.entity == 'me_plan' && entry.operation == 'create') {
+        return await _reconcilePlan(payload, e);
+      }
+      if (entry.entity == 'plot' && entry.operation == 'create') {
+        return await _reconcilePlot(payload, e);
+      }
+      if ((entry.entity == 'me_expense' || entry.entity == 'me_sale') &&
+          entry.operation == 'create') {
+        return await _reconcileMeMoney(entry.entity, payload, e);
+      }
+      if (entry.entity == 'dossier' && entry.operation == 'create') {
+        return await _reconcileDossier(payload, e);
+      }
+    } catch (err) {
+      debugPrint('[ERROR][OutboxService.reconcile] $err');
+    }
+    return false;
+  }
+
+  List<Map<String, dynamic>> _asItems(dynamic data) {
+    if (data is List) {
+      return [
+        for (final e in data)
+          if (e is Map) Map<String, dynamic>.from(e),
+      ];
+    }
+    if (data is Map && data['items'] is List) {
+      return [
+        for (final e in data['items'] as List)
+          if (e is Map) Map<String, dynamic>.from(e),
+      ];
+    }
+    return const [];
+  }
+
+  String _day(Object? raw) {
+    final s = '$raw';
+    return s.length >= 10 ? s.substring(0, 10) : s;
+  }
+
+  String? _idFromConflict(Object e) {
+    if (e is! ApiException) return null;
+    final d = e.details;
+    if (d is Map) {
+      final id = d['id'] ?? d['campaignId'] ?? d['existingId'];
+      if (id != null && '$id'.isNotEmpty) return '$id';
+    }
+    return null;
+  }
+
+  Future<bool> _reconcileCampaign(
+      Map<String, dynamic> payload, Object e) async {
+    final body = payload['body'] is Map
+        ? Map<String, dynamic>.from(payload['body'] as Map)
+        : payload;
+    final name = '${body['name'] ?? ''}'.trim().toLowerCase();
+    final start = _day(body['startDate']);
+    final end = _day(body['endDate']);
+    if (name.isEmpty || start.isEmpty || end.isEmpty) return false;
+    final hinted = _idFromConflict(e);
+    final remote = _asItems(
+        await _client.get('/me/campaigns', query: {'page': 1, 'limit': 100}));
+    final matches = [
+      for (final c in remote)
+        if ('${c['name'] ?? ''}'.trim().toLowerCase() == name &&
+            _day(c['startDate']) == start &&
+            _day(c['endDate']) == end)
+          c
+    ];
+    Map<String, dynamic>? hit;
+    if (hinted != null) {
+      hit = matches.cast<Map<String, dynamic>?>().firstWhere(
+            (c) => '${c?['id']}' == hinted,
+            orElse: () => matches.length == 1 ? matches.first : null,
+          );
+      hit ??= remote.cast<Map<String, dynamic>?>().firstWhere(
+            (c) => '${c?['id']}' == hinted,
+            orElse: () => null,
+          );
+    } else if (matches.length == 1) {
+      hit = matches.first;
+    }
+    if (hit == null) return false;
+    final id = '${hit['id'] ?? ''}';
+    final localId = payload['localId'] as String?;
+    if (id.isEmpty || localId == null) return false;
+    if (Get.isRegistered<SessionService>()) {
+      Get.find<SessionService>().reconcileLocalId(localId, id);
+    }
+    return true;
+  }
+
+  Future<bool> _reconcilePlan(Map<String, dynamic> payload, Object e) async {
+    final body = payload['body'] is Map
+        ? Map<String, dynamic>.from(payload['body'] as Map)
+        : payload;
+    final hinted = _idFromConflict(e);
+    final remote = _asItems(
+        await _client.get('/me/plans', query: {'page': 1, 'limit': 100}));
+    Map<String, dynamic>? hit;
+    if (hinted != null) {
+      for (final p in remote) {
+        if ('${p['id']}' == hinted) hit = p;
+      }
+    }
+    if (hit == null) {
+      final campaignId = '${body['campaignId'] ?? ''}';
+      final campaign = '${body['campaign'] ?? ''}';
+      final matches = [
+        for (final p in remote)
+          if ((campaignId.isNotEmpty && '${p['campaignId']}' == campaignId) ||
+              (campaign.isNotEmpty && '${p['campaign']}' == campaign))
+            p
+      ];
+      if (matches.length == 1) hit = matches.first;
+    }
+    if (hit == null) return false;
+    final id = '${hit['id'] ?? ''}';
+    final localId = payload['id'] as String? ?? payload['localId'] as String?;
+    if (id.isEmpty || localId == null) return false;
+    if (Get.isRegistered<SessionService>()) {
+      Get.find<SessionService>().reconcileLocalId(localId, id);
+    }
+    return true;
+  }
+
+  Future<bool> _reconcilePlot(Map<String, dynamic> payload, Object e) async {
+    final hinted = _idFromConflict(e);
+    final clientId = payload['clientId'] as String? ??
+        payload['clientMutationId'] as String?;
+    if (hinted == null || hinted.isEmpty || clientId == null) return false;
+    if (Get.isRegistered<SessionService>()) {
+      Get.find<SessionService>().reconcilePlotCreate(
+        clientId: clientId,
+        remoteId: hinted,
+        accountId: '${payload['_plotAccount'] ?? ''}',
+      );
+    }
+    return true;
+  }
+
+  Future<bool> _reconcileMeMoney(
+      String entity, Map<String, dynamic> payload, Object e) async {
+    final localId = payload['localId'] as String?;
+    if (localId == null) return false;
+    final hinted = _idFromConflict(e);
+    if (hinted != null && hinted.isNotEmpty) {
+      if (Get.isRegistered<SessionService>()) {
+        Get.find<SessionService>().reconcileLocalId(localId, hinted);
+      }
+      return true;
+    }
+    final body = payload['body'] is Map
+        ? Map<String, dynamic>.from(payload['body'] as Map)
+        : payload;
+    final path = entity == 'me_sale' ? '/me/sales' : '/me/expenses';
+    final remote =
+        _asItems(await _client.get(path, query: {'page': 1, 'limit': 100}));
+    final matches = [
+      for (final row in remote)
+        if (_sameMoney(entity, body, row)) row
+    ];
+    if (matches.length != 1) return false;
+    final id = '${matches.first['id'] ?? ''}';
+    if (id.isEmpty) return false;
+    if (Get.isRegistered<SessionService>()) {
+      Get.find<SessionService>().reconcileLocalId(localId, id);
+    }
+    return true;
+  }
+
+  bool _sameMoney(
+      String entity, Map<String, dynamic> local, Map<String, dynamic> remote) {
+    if (entity == 'me_sale') {
+      return '${local['crop'] ?? ''}' == '${remote['crop'] ?? ''}' &&
+          '${local['saleDate'] ?? ''}'.startsWith(_day(remote['saleDate'])) &&
+          '${local['quantityKg'] ?? ''}' == '${remote['quantityKg'] ?? ''}' &&
+          '${local['pricePerKgFcfa'] ?? ''}' ==
+              '${remote['pricePerKgFcfa'] ?? ''}';
+    }
+    return '${local['label'] ?? ''}' == '${remote['label'] ?? ''}' &&
+        '${local['amountFcfa'] ?? ''}' == '${remote['amountFcfa'] ?? ''}' &&
+        _day(local['expenseDate']) == _day(remote['expenseDate']) &&
+        '${local['crop'] ?? ''}' == '${remote['crop'] ?? ''}' &&
+        '${local['category'] ?? ''}' == '${remote['category'] ?? ''}';
+  }
+
+  Future<bool> _reconcileDossier(Map<String, dynamic> payload, Object e) async {
+    final hinted = _idFromConflict(e);
+    if (hinted == null || hinted.isEmpty) return false;
+    final localId = payload['localId'] as String?;
+    if (localId != null && Get.isRegistered<SessionService>()) {
+      Get.find<SessionService>().reconcileLocalId(localId, hinted);
+    }
+    payload['dossierId'] = hinted;
+    return true;
   }
 
   DateTime? _earlier(DateTime? a, DateTime? b) {
@@ -698,8 +980,16 @@ class OutboxService extends GetxService {
   }
 
   Future<void> _sendMeCreate(String path, Map<String, dynamic> payload) async {
-    await _client.post(path,
+    final created = await _client.post(path,
         body: payload['body'] as Map<String, dynamic>? ?? payload);
+    final id = created is Map ? created['id']?.toString() : null;
+    final localId = payload['localId'] as String?;
+    if (id != null &&
+        id.isNotEmpty &&
+        localId != null &&
+        Get.isRegistered<SessionService>()) {
+      Get.find<SessionService>().reconcileLocalId(localId, id);
+    }
   }
 
   Future<void> _sendMeCampaign(

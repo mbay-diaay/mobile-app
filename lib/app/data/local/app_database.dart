@@ -148,6 +148,14 @@ FROM local_crop_plans''');
         ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
       .get();
 
+  /// Dernières mutations déjà reçues par le serveur, pour l’écran Sync.
+  Future<List<OutboxEntry>> recentSentOutbox({int limit = 20}) =>
+      (select(outboxEntries)
+            ..where((t) => t.status.equals('sent'))
+            ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)])
+            ..limit(limit))
+          .get();
+
   Future<OutboxEntry?> outboxByMutationId(String clientMutationId) =>
       (select(outboxEntries)
             ..where((t) => t.clientMutationId.equals(clientMutationId)))

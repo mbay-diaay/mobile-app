@@ -127,23 +127,23 @@ class SyncView extends GetView<SyncController> {
                           Symbols.cloud_done_rounded,
                           AppColors.lime,
                           AppColors.forest,
-                          'Tout est envoyé',
-                          'Le serveur a bien reçu vos données.'
+                          'sync.allSent'.tr,
+                          'sync.allSentSub'.tr
                         )
                       : online
                           ? (
                               Symbols.cloud_sync_rounded,
                               AppColors.lime,
                               AppColors.forest,
-                              'Envoi en cours…',
-                              'Ne coupez pas le réseau.'
+                              'sync.sending'.tr,
+                              'sync.sendingSub'.tr
                             )
                           : (
                               Symbols.cloud_off_rounded,
                               AppColors.white(.1),
                               Colors.white,
                               '${s.toFix.length} élément${s.toFix.length > 1 ? 's' : ''} à corriger',
-                              'Pas de réseau. Tout reste gardé sur le téléphone.'
+                              'sync.offlineWait'.tr
                             );
               return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -152,7 +152,7 @@ class SyncView extends GetView<SyncController> {
                       SquareIconButton.onDark(onTap: Get.back),
                       const SizedBox(width: 10),
                       Expanded(
-                          child: Text('Synchronisation',
+                          child: Text('sync.title'.tr,
                               style: jakarta(13,
                                   weight: FontWeight.w700,
                                   color: Colors.white))),
@@ -270,6 +270,7 @@ class SyncView extends GetView<SyncController> {
             child: Obx(() {
               final issues = s.toFix.toList();
               final pending = s.pending.toList();
+              final sentItems = s.recentSent.toList();
               final online = controller.net.online.value;
               final outbox = Get.isRegistered<OutboxService>()
                   ? Get.find<OutboxService>()
@@ -331,7 +332,7 @@ class SyncView extends GetView<SyncController> {
                         count: issues.length,
                         label: issues.length > fixPage.pageSize
                             ? 'À corriger · ${visibleIssues.length}/${issues.length}'
-                            : 'À corriger',
+                            : 'sync.toFix'.tr,
                         bg: AppColors.coral,
                         fg: AppColors.maroon),
                     const SizedBox(height: 8),
@@ -366,7 +367,7 @@ class SyncView extends GetView<SyncController> {
                               size: 40, radius: 13),
                           const SizedBox(width: 12),
                           Expanded(
-                              child: Text("Rien en attente d'envoi.",
+                              child: Text('sync.empty'.tr,
                                   style: jakarta(13, weight: FontWeight.w700))),
                         ]),
                       ),
@@ -415,6 +416,31 @@ class SyncView extends GetView<SyncController> {
                         loading: pendPage.loadingMore.value,
                         onLoadMore: () => pendPage.loadMore(pending.length),
                       ),
+                  ],
+                  if (sentItems.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    _SectionTitle(
+                        count: sentItems.length,
+                        label: 'sync.sentSection'.tr,
+                        bg: AppColors.lime,
+                        fg: AppColors.forest),
+                    const SizedBox(height: 8),
+                    FadeSlideIn(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 2),
+                        decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20)),
+                        child: Column(children: [
+                          for (final (i, it) in sentItems.indexed)
+                            _PendingRow(
+                                item: it,
+                                last: i == sentItems.length - 1,
+                                state: 2),
+                        ]),
+                      ),
+                    ),
                   ],
                 ],
               );
