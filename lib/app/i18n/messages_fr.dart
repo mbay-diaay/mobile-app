@@ -18,6 +18,8 @@ const Map<String, String> messagesFr = {
   'common.swipeCreate': 'Glissez pour créer mon compte',
   'common.busy': 'Patientez…',
   'common.changeRole': 'Changer de rôle',
+  'web.apiMissing':
+      'Adresse du serveur de test manquante. Relancez avec --dart-define=API_URL= suivi de l\'adresse du serveur de test.',
 
   // Rôle
   'role.title': 'Mbay Diaay',

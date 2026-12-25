@@ -1,14 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/local/app_database.dart';
+import '../io/local_fs.dart';
 import '../modules/producer_space/space_data.dart';
 import 'api_client.dart';
 import 'network_service.dart';
@@ -285,16 +283,8 @@ class OutboxService extends GetxService {
   }
 
   /// Copie une photo CNI hors du cache temporaire vers le stockage app.
-  Future<String> persistCniPhoto(String tempPath,
-      {required String side}) async {
-    final docs = await getApplicationDocumentsDirectory();
-    final dir = Directory(p.join(docs.path, 'cni'));
-    if (!await dir.exists()) await dir.create(recursive: true);
-    final dest = File(
-        p.join(dir.path, '${DateTime.now().millisecondsSinceEpoch}_$side.jpg'));
-    await File(tempPath).copy(dest.path);
-    return dest.path;
-  }
+  Future<String> persistCniPhoto(String tempPath, {required String side}) =>
+      persistLocalPhoto(tempPath, side: side);
 
   /// Envoie les entrées en attente. Renvoie le nombre envoyées avec succès.
   Future<int> flush() async {
@@ -1039,7 +1029,7 @@ class OutboxService extends GetxService {
     if (id == null || filePath == null) {
       throw StateError('WAIT: Photo en attente de fiche ($clientCode)');
     }
-    if (!File(filePath).existsSync()) {
+    if (!localFileExists(filePath)) {
       throw StateError('Fichier photo introuvable');
     }
     final kind = payload['kind'] as String? ?? 'cni';
@@ -1404,7 +1394,7 @@ class OutboxService extends GetxService {
       if (uploaded.contains(side)) continue;
       final path = payload[side] as String?;
       if (path == null || path.isEmpty) continue;
-      if (!File(path).existsSync()) continue;
+      if (!localFileExists(path)) continue;
       try {
         await svc.uploadDossierDocument(dossierId, path, kind: kind);
         uploaded.add(side);

@@ -21,6 +21,8 @@ const Map<String, String> brouillonsWo = {
   'common.swipeCreate': 'Buubal ngir sos sa kont',
   'common.busy': 'Xaarlul…',
   'common.changeRole': 'Soppi sa rol',
+  'web.apiMissing':
+      'Amul adresse serveur bu test. Tambaliwaat ak --dart-define=API_URL= te nga topp ko adresse serveur bu test.',
   'role.title': 'Mbay Diaay',
   'role.lead': 'Kan nga? Benn appli, ñaari yoon.',
   'role.tech': 'Teknisyen',

@@ -1,8 +1,8 @@
-import 'dart:io' show Platform;
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../io/host_platform.dart';
 
 /// Stockage secrets (PIN, jetons, installationId).
 ///
@@ -16,7 +16,7 @@ class AppSecureStorage {
     mOptions: MacOsOptions(usesDataProtectionKeychain: false),
   );
 
-  static bool get _macosDebugPrefs => kDebugMode && !kIsWeb && Platform.isMacOS;
+  static bool get _macosDebugPrefs => kDebugMode && !kIsWeb && hostIsMacOS;
 
   Future<String?> read({required String key}) async {
     if (_macosDebugPrefs) return _prefsRead(key);

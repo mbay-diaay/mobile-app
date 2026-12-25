@@ -16,7 +16,14 @@ part 'app_database.g.dart';
 ])
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor])
-      : super(executor ?? driftDatabase(name: 'mbay_diaay_tech'));
+      : super(executor ??
+            driftDatabase(
+              name: 'mbay_diaay_tech',
+              web: DriftWebOptions(
+                sqlite3Wasm: Uri.parse('sqlite3.wasm'),
+                driftWorker: Uri.parse('drift_worker.js'),
+              ),
+            ));
 
   var _alive = true;
   bool get isAlive => _alive;

@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -15,6 +14,7 @@ import '../../core/phone_sn.dart';
 import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
 import '../../data/local/app_database.dart';
+import '../../io/local_fs.dart';
 import '../../services/api_client.dart';
 import '../../services/network_service.dart';
 import '../../services/outbox_service.dart';
@@ -1450,7 +1450,7 @@ class _CniSlot extends StatelessWidget {
                   key: ValueKey(path),
                   borderRadius: BorderRadius.circular(16),
                   child: Stack(fit: StackFit.expand, children: [
-                    Image.file(File(path!), fit: BoxFit.cover),
+                    localPathImage(path!, fit: BoxFit.cover),
                     const DecoratedBox(
                       decoration: BoxDecoration(
                         gradient: LinearGradient(

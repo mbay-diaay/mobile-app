@@ -364,6 +364,9 @@ class SurveyController extends GetxController {
     closed.value = false;
   }
 
+  /// Saisie directe longueur × largeur, si la caméra ou le GPS manque.
+  Future<void> openManualSize() => _manualSize();
+
   /// Saisie manuelle (secours sans GPS) : longueur × largeur en mètres, pour un
   /// champ rectangulaire. La parcelle est marquée « Surface déclarée ».
   Future<void> openManual() async {
@@ -1246,6 +1249,16 @@ class _GpsProblem extends StatelessWidget {
                 height: 48,
                 radius: 16,
                 onTap: c.startGps),
+            const SizedBox(height: 10),
+            FlatButton(
+              label: 'Saisir longueur et largeur',
+              icon: Symbols.edit_note_rounded,
+              bg: AppColors.lime,
+              fg: AppColors.forest,
+              height: 48,
+              radius: 16,
+              onTap: c.openManualSize,
+            ),
             const SizedBox(height: 10),
             FlatButton(
               label: 'Choisir une autre méthode',

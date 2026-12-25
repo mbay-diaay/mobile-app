@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -16,6 +15,7 @@ import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../core/phone_sn.dart';
 import '../../data/local/app_database.dart';
+import '../../io/local_fs.dart';
 import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
 import '../../services/offline.dart';
@@ -402,7 +402,7 @@ class _DossierController extends GetxController {
       return;
     }
     if (file == null) return;
-    if (await File(file.path).length() > _maxPieceBytes) {
+    if (await localFileLength(file.path) > _maxPieceBytes) {
       showToast('Image trop lourde : 5 Mo au plus',
           icon: Symbols.error_rounded);
       return;

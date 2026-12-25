@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
+import '../io/local_fs.dart';
 import 'secure_storage.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -37,6 +37,8 @@ class ApiException implements Exception {
   /// Message affichable à l'utilisateur, en français.
   String get userMessage => switch (code) {
         'NETWORK' => 'Pas de connexion. Vérifiez votre réseau et réessayez.',
+        'NO_API_URL' =>
+          'Adresse du serveur de test manquante. Relancez avec --dart-define=API_URL= suivi de l\'adresse du serveur de test.',
         'TENANT_FORBIDDEN' =>
           'Cette coopérative n\'est plus liée à votre compte.',
         'INVALID_CREDENTIALS' => 'Identifiants incorrects.',
@@ -239,7 +241,17 @@ class ApiClient extends GetxService {
         if (tenantId != null) 'X-Scoop-Id': tenantId!,
       };
 
+  void _ensureApiUrl() {
+    if (ApiConfig.webApiMissing || _baseUrl.isEmpty) {
+      throw const ApiException(
+        'NO_API_URL',
+        'Adresse du serveur de test manquante. Relancez avec --dart-define=API_URL= suivi de l\'adresse du serveur de test.',
+      );
+    }
+  }
+
   Uri _uri(String path, [Map<String, dynamic>? query]) {
+    _ensureApiUrl();
     final uri = Uri.parse('$_baseUrl$path');
     if (query == null || query.isEmpty) return uri;
     return uri.replace(
@@ -334,11 +346,12 @@ class ApiClient extends GetxService {
         !Get.find<NetworkService>().online.value) {
       throw const ApiException('NETWORK', 'Réseau indisponible');
     }
+    _ensureApiUrl();
     Future<http.Response> once() async {
       final req = http.MultipartRequest(method, _uri(path))
         ..headers['Accept'] = 'application/json'
         ..fields.addAll(fields)
-        ..files.add(await http.MultipartFile.fromPath(field, filePath));
+        ..files.add(await localMultipartFile(field, filePath));
       if (_accessToken != null) {
         req.headers['Authorization'] = 'Bearer $_accessToken';
       }
@@ -351,8 +364,6 @@ class ApiClient extends GetxService {
         return await http.Response.fromStream(streamed);
       } on TimeoutException {
         throw const ApiException('NETWORK', 'Délai dépassé');
-      } on SocketException {
-        throw const ApiException('NETWORK', 'Réseau indisponible');
       } on http.ClientException {
         throw const ApiException('NETWORK', 'Réseau indisponible');
       }
@@ -374,6 +385,7 @@ class ApiClient extends GetxService {
         !Get.find<NetworkService>().online.value) {
       throw const ApiException('NETWORK', 'Réseau indisponible');
     }
+    _ensureApiUrl();
     final req = http.Request(method, _uri(path, query))
       ..headers.addAll(_headers);
     if (body != null) req.body = jsonEncode(body);
@@ -382,10 +394,6 @@ class ApiClient extends GetxService {
       return await http.Response.fromStream(streamed);
     } on TimeoutException {
       throw const ApiException('NETWORK', 'Délai dépassé');
-    } on SocketException catch (e) {
-      throw ApiException(
-          'NETWORK', 'Connexion refusée par le réseau : ${e.message}',
-          details: 'URL : ${_uri(path, query)}');
     } on http.ClientException catch (e) {
       final m = e.message;
       // macOS / certains clients : « Cannot POST /v1/… » quand la route n’existe pas.

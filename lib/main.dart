@@ -11,6 +11,8 @@ import 'app/routes/app_pages.dart';
 import 'app/routes/app_routes.dart';
 import 'app/data/local/app_database.dart';
 import 'app/services/api_client.dart';
+import 'app/services/api_config.dart';
+import 'app/widgets/web_api_banner.dart';
 import 'app/services/auth_service.dart';
 import 'app/services/locale_service.dart';
 import 'app/services/local_producer_auth.dart';
@@ -162,6 +164,14 @@ class MbayDiaayApp extends StatelessWidget {
       ),
       defaultTransition: Transition.cupertino,
       transitionDuration: Motion.page,
+      builder: (context, child) {
+        final page = child ?? const SizedBox.shrink();
+        if (!ApiConfig.webApiMissing) return page;
+        return Column(children: [
+          const SafeArea(bottom: false, child: WebApiMissingBanner()),
+          Expanded(child: page),
+        ]);
+      },
     );
   }
 }
