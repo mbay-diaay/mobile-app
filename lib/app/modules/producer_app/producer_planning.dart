@@ -50,29 +50,44 @@ class _ProducerCampaignsPageState extends State<ProducerCampaignsPage> {
     _load();
   }
 
+  Future<ProducerSpace> _space() async {
+    final space = Get.isRegistered<ProducerSpace>()
+        ? Get.find<ProducerSpace>()
+        : Get.put(ProducerSpace());
+    if (!space.loadedOnce.value) await space.load();
+    return space;
+  }
+
+  Future<bool> _applyLocalCampaigns() async {
+    final space = await _space();
+    if (space.campaigns.isEmpty) return false;
+    items.assignAll([
+      for (final c in space.campaigns)
+        {
+          'id': c.id,
+          'name': c.name,
+          'startDate': c.startDate,
+          'endDate': c.endDate,
+          'status': c.status,
+          'kind': c.personal ? 'personnelle' : '',
+        },
+    ]);
+    error.value = null;
+    return true;
+  }
+
   Future<void> _load() async {
     error.value = null;
+    if (appOffline) {
+      if (!await _applyLocalCampaigns()) {
+        error.value = 'offline.neverLoaded'.tr;
+      }
+      return;
+    }
     try {
       items.assignAll(await _me.campaigns());
     } on ApiException catch (e) {
-      final space =
-          Get.isRegistered<ProducerSpace>() ? Get.find<ProducerSpace>() : null;
-      if (space != null && space.campaigns.isNotEmpty) {
-        items.assignAll([
-          for (final c in space.campaigns)
-            {
-              'id': c.id,
-              'name': c.name,
-              'startDate': c.startDate,
-              'endDate': c.endDate,
-              'status': c.status,
-              'kind': c.personal ? 'personnelle' : '',
-            },
-        ]);
-        error.value = null;
-      } else {
-        error.value = e.userMessage;
-      }
+      if (!await _applyLocalCampaigns()) error.value = e.userMessage;
     }
   }
 
@@ -248,27 +263,37 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
     _load();
   }
 
+  Future<bool> _applyLocalPlans() async {
+    final space = Get.isRegistered<ProducerSpace>()
+        ? Get.find<ProducerSpace>()
+        : Get.put(ProducerSpace());
+    if (!space.loadedOnce.value) await space.load();
+    if (space.plans.isEmpty) return false;
+    items.assignAll([
+      for (final p in space.plans)
+        {
+          'id': p.id,
+          'campaign': p.campaign,
+          'status': p.status,
+          'lines': [for (final l in p.lines) l.raw],
+        },
+    ]);
+    error.value = null;
+    return true;
+  }
+
   Future<void> _load() async {
     error.value = null;
+    if (appOffline) {
+      if (!await _applyLocalPlans()) {
+        error.value = 'offline.neverLoaded'.tr;
+      }
+      return;
+    }
     try {
       items.assignAll(await _me.plans());
     } on ApiException catch (e) {
-      final space =
-          Get.isRegistered<ProducerSpace>() ? Get.find<ProducerSpace>() : null;
-      if (space != null && space.plans.isNotEmpty) {
-        items.assignAll([
-          for (final p in space.plans)
-            {
-              'id': p.id,
-              'campaign': p.campaign,
-              'status': p.status,
-              'lines': [for (final l in p.lines) l.raw],
-            },
-        ]);
-        error.value = null;
-      } else {
-        error.value = e.userMessage;
-      }
+      if (!await _applyLocalPlans()) error.value = e.userMessage;
     }
   }
 

@@ -5,7 +5,9 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../data/crop_catalog.dart';
+import '../../services/offline.dart';
 import '../../services/producer_me_service.dart';
+import '../producer_space/space_data.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/choice_sheet.dart';
 
@@ -91,7 +93,25 @@ List<String> cropsFromPlans(List<Map<String, dynamic>> plans) {
   return out;
 }
 
+Future<List<String>> _localCropOptions() async {
+  final space = Get.isRegistered<ProducerSpace>()
+      ? Get.find<ProducerSpace>()
+      : Get.put(ProducerSpace());
+  if (!space.loadedOnce.value) await space.load();
+  return cropsFromPlans([
+    for (final p in space.plans)
+      {
+        'lines': [for (final l in p.lines) l.raw],
+      },
+  ]);
+}
+
 Future<List<String>> loadProducerCropOptions() async {
+  if (appOffline) {
+    final local = await _localCropOptions();
+    if (local.isNotEmpty) return local;
+    return [for (final c in CropCatalog.all) c.name];
+  }
   try {
     final svc = Get.isRegistered<ProducerMeService>()
         ? Get.find<ProducerMeService>()
@@ -99,7 +119,10 @@ Future<List<String>> loadProducerCropOptions() async {
     final plans = await svc.plans().timeout(const Duration(seconds: 10));
     final fromPlans = cropsFromPlans(plans);
     if (fromPlans.isNotEmpty) return fromPlans;
-  } catch (_) {}
+  } catch (_) {
+    final local = await _localCropOptions();
+    if (local.isNotEmpty) return local;
+  }
   return [for (final c in CropCatalog.all) c.name];
 }
 

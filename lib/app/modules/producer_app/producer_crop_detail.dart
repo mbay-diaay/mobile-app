@@ -9,8 +9,10 @@ import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../data/producer_catalog.dart';
 import '../../services/api_client.dart';
+import '../../services/offline.dart';
 import '../../services/producer_me_service.dart';
 import '../../services/session_service.dart';
+import '../producer_space/space_data.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
@@ -154,6 +156,17 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
     });
 
     try {
+      if (appOffline) {
+        final local = await _buildFromLocal();
+        if (!mounted) return;
+        setState(() {
+          detail = local ?? _minimalShell();
+          fromApi = local != null;
+          refreshing = false;
+          error = local == null ? 'offline.neverLoaded'.tr : null;
+        });
+        return;
+      }
       final built = await _buildFromApi().timeout(const Duration(seconds: 6));
       if (!mounted) return;
       setState(() {
@@ -162,18 +175,23 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
         refreshing = false;
       });
     } on ApiException catch (e) {
+      final local = await _buildFromLocal();
       if (!mounted) return;
       setState(() {
-        error = e.userMessage;
-        detail ??= _minimalShell();
+        error = local == null ? e.userMessage : null;
+        detail = local ?? detail ?? _minimalShell();
+        fromApi = local != null;
         refreshing = false;
       });
     } catch (_) {
+      final local = await _buildFromLocal();
       if (!mounted) return;
       setState(() {
-        error =
-            'Chargement trop long ou indisponible. Voici ce que l’on sait déjà.';
-        detail ??= _minimalShell();
+        error = local == null
+            ? 'Chargement trop long ou indisponible. Voici ce que l’on sait déjà.'
+            : null;
+        detail = local ?? detail ?? _minimalShell();
+        fromApi = local != null;
         refreshing = false;
       });
     } finally {
@@ -223,6 +241,66 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
     );
   }
 
+  Future<ProducerSpace?> _space() async {
+    final space = Get.isRegistered<ProducerSpace>()
+        ? Get.find<ProducerSpace>()
+        : Get.put(ProducerSpace());
+    if (!space.loadedOnce.value) await space.load();
+    return space;
+  }
+
+  Future<ProducerCropDetail?> _buildFromLocal() async {
+    final space = await _space();
+    if (space == null) return null;
+    if (space.expenses.isEmpty &&
+        space.sales.isEmpty &&
+        space.plans.isEmpty &&
+        args.plan == null) {
+      return null;
+    }
+    final expenses = [
+      for (final e in space.expenses)
+        {
+          'crop': e.crop,
+          'label': e.label,
+          'category': e.category,
+          'amountFcfa': e.amount,
+          'expenseDate': e.date,
+        },
+    ];
+    final sales = [
+      for (final s in space.sales)
+        {
+          'crop': s.crop,
+          'quantityKg': s.quantityKg,
+          'totalFcfa': s.total,
+          'saleDate': s.date,
+          'validationStatus': switch (s.state) {
+            SaleState.validated => 'validée',
+            SaleState.refused => 'refusée',
+            SaleState.pending => 'à valider',
+          },
+        },
+    ];
+    Map<String, dynamic>? plan = args.plan;
+    if (plan == null) {
+      for (final p in space.plans) {
+        for (final line in p.lines) {
+          if (line.crop.toLowerCase() == args.crop.trim().toLowerCase()) {
+            plan = {
+              ...line.raw,
+              'campaign': p.campaign,
+              'status': p.status,
+            };
+            break;
+          }
+        }
+        if (plan != null) break;
+      }
+    }
+    return _detailFromLists(expenses, sales, stats: null, plan: plan);
+  }
+
   Future<ProducerCropDetail> _buildFromApi() async {
     final svc = Get.isRegistered<ProducerMeService>()
         ? Get.find<ProducerMeService>()
@@ -241,7 +319,20 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
     try {
       stats = await svc.stats().timeout(perCall);
     } catch (_) {}
+    if (expenses.isEmpty && sales.isEmpty && stats == null) {
+      final local = await _buildFromLocal();
+      if (local != null) return local;
+    }
 
+    return _detailFromLists(expenses, sales, stats: stats, plan: args.plan);
+  }
+
+  ProducerCropDetail _detailFromLists(
+    List<Map<String, dynamic>> expenses,
+    List<Map<String, dynamic>> sales, {
+    required Map<String, dynamic>? stats,
+    required Map<String, dynamic>? plan,
+  }) {
     final cropKey = args.crop.trim().toLowerCase();
     final primary = cropKey.split(',').first.trim();
 
@@ -282,22 +373,21 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
     }
 
     final ha = args.ha ??
-        _num(args.plan?['areaHa'] ?? args.plan?['ha']) ??
+        _num(plan?['areaHa'] ?? plan?['ha']) ??
         _num(byCrop?['areaHa'] ?? byCrop?['ha']) ??
         0;
-    final expected = _num(
-        args.plan?['expectedKg'] ?? byCrop?['expectedKg'] ?? byCrop?['kg']);
+    final expected =
+        _num(plan?['expectedKg'] ?? byCrop?['expectedKg'] ?? byCrop?['kg']);
     final harvested = _num(byCrop?['harvestedKg']);
-    // Somme des ventes (kg) si pas de harvestedKg stats.
     final soldKg = salePoints.fold<double>(0, (n, s) => n + s.qtyKg);
     final harvestedEff = harvested ?? (soldKg > 0 ? soldKg : null);
 
     final sowing =
-        args.plan?['sowingMonth'] as num? ?? args.plan?['sowing_month'] as num?;
+        plan?['sowingMonth'] as num? ?? plan?['sowing_month'] as num?;
     final stages = _deriveSapStages(
       status: args.status ??
-          args.plan?['status']?.toString() ??
-          args.plan?['state']?.toString(),
+          plan?['status']?.toString() ??
+          plan?['state']?.toString(),
       sowingMonth: sowing,
       hasHarvest: harvestedEff != null && harvestedEff > 0,
     );
@@ -308,14 +398,13 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
 
     return ProducerCropDetail(
       crop: args.crop.isEmpty ? 'Culture' : args.crop,
-      plotCode: args.plotCode ??
-          '${args.plan?['plotCode'] ?? args.plan?['plot'] ?? '—'}',
+      plotCode: args.plotCode ?? '${plan?['plotCode'] ?? plan?['plot'] ?? '—'}',
       ha: ha,
       campaign: args.campaign ??
-          '${args.plan?['campaignName'] ?? args.plan?['campaign'] ?? '—'}',
+          '${plan?['campaignName'] ?? plan?['campaign'] ?? '—'}',
       village: '—',
-      statusLabel: args.status ??
-          '${args.plan?['status'] ?? args.plan?['state'] ?? 'en cours'}',
+      statusLabel:
+          args.status ?? '${plan?['status'] ?? plan?['state'] ?? 'en cours'}',
       sapStages: stages,
       phytoStatus: 'inconnu',
       phytoNote: phytoNoteApi!,
