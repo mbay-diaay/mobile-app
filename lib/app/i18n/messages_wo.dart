@@ -158,6 +158,13 @@ const Map<String, String> brouillonsWo = {
   'prod.logoutConfirm': 'Génn ?',
   'prod.logoutConfirmSub': 'Session bi dina far. Man nga dellu.',
   'prod.logoutConfirmCta': 'Génn',
+  'prod.logoutUnsentTitle': 'Am na ay mbind yuñu yónneewul',
+  'prod.logoutUnsentSub':
+      '@n mbind yónneewuñu leen. Mën nga leen yónnee balaa génn.',
+  'prod.logoutSendFirst': 'Yónnee balaa',
+  'prod.logoutAnyway': 'Kontine',
+  'prod.logoutConfirmUnsent':
+      '@n mbind yónneewuñu leen. Session bi ak mbind yi ci telefon bi dinañu far, boole ci yooyu.',
   'producers.title': 'Ay beykat',
   'producers.search': 'Tur, dëkk walla telefon',
   'producers.count': '@count beykat, SCOOP @scoop',
@@ -292,6 +299,7 @@ const Map<String, String> brouillonsWo = {
   'sync.offlineWait': 'Amul reseau. Lépp des na ci telefon bi.',
   'sync.empty': 'Amul dara ci xaar yónnee.',
   'sync.sentSection': 'Yónnee nañu ko',
+  'sync.refusedSection': 'Nanguwuñu',
   'sync.toFix': 'War a jubbanti',
   'crops.save': 'Buubal ngir aar',
   'auth.prod.phoneOnly': 'Dugg ak numéro telefon, amul e-mail.',
@@ -533,6 +541,9 @@ const Map<String, String> brouillonsWo = {
   'prod.money.expenseRefusedCropUnknown': 'am meññeef',
   'prod.money.expenseCorrect': 'Soppi te yónneewaat',
   'prod.money.expenseDismiss': 'Nëbb bataaxal bii',
+  'prod.money.saleRefused': 'Jaay bii nanguwuñu ko. Du bokk ci sa recettes.',
+  'prod.money.saleRefusedDetail':
+      'Jaay biñu nanguwul: @amount ngir @crop. @reason. Soppi bind bi te yónneewaat.',
 
   // Parcelles / campagnes
   'prod.plots.title': 'Samay tool',

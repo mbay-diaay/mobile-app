@@ -228,6 +228,13 @@ const Map<String, String> messagesFr = {
   'prod.logoutConfirmSub':
       'La session et les données enregistrées sur ce téléphone seront effacées. Vous pourrez vous reconnecter ensuite.',
   'prod.logoutConfirmCta': 'Se déconnecter',
+  'prod.logoutUnsentTitle': 'Des saisies ne sont pas encore envoyées',
+  'prod.logoutUnsentSub':
+      '@n saisie(s) ne sont pas encore parties. Vous pouvez les envoyer avant de vous déconnecter.',
+  'prod.logoutSendFirst': 'Envoyer avant',
+  'prod.logoutAnyway': 'Continuer',
+  'prod.logoutConfirmUnsent':
+      '@n saisie(s) ne sont pas encore envoyées. La session et les données de ce téléphone seront effacées, y compris ces saisies.',
 
   // PIN
   'pin.choose': 'Choisissez un code PIN',
@@ -338,6 +345,7 @@ const Map<String, String> messagesFr = {
   'sync.offlineWait': 'Pas de réseau. Tout reste gardé sur le téléphone.',
   'sync.empty': 'Rien en attente d’envoi.',
   'sync.sentSection': 'Déjà envoyé',
+  'sync.refusedSection': 'Refusé',
   'sync.toFix': 'À corriger',
 
   // Accueil (stats / pending) + langue + todo / carte / sync
@@ -576,6 +584,10 @@ const Map<String, String> messagesFr = {
   'prod.money.expenseRefusedCropUnknown': 'une culture',
   'prod.money.expenseCorrect': 'Corriger et renvoyer',
   'prod.money.expenseDismiss': 'Masquer ce message',
+  'prod.money.saleRefused':
+      'Cette vente a été refusée. Elle ne compte plus dans vos recettes.',
+  'prod.money.saleRefusedDetail':
+      'Vente refusée : @amount pour @crop. @reason. Corrigez la saisie puis renvoyez-la.',
 
   // Parcelles / campagnes chrome
   'prod.plots.title': 'Mes parcelles',

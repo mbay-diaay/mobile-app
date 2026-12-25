@@ -209,6 +209,28 @@ class _SaleFormViewState extends State<SaleFormView> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    final args = Get.arguments;
+    final restore = args is Map ? args['restore'] : null;
+    if (restore is! Map) return;
+    final crop = '${restore['crop'] ?? ''}'.trim();
+    if (crop.isNotEmpty) _crop = crop;
+    final campaign = '${restore['campaign'] ?? ''}'.trim();
+    if (campaign.isNotEmpty) _campaign = campaign;
+    final qty = restore['quantityKg'];
+    if (qty != null) _qty.text = '$qty';
+    final price = restore['pricePerKgFcfa'];
+    if (price != null) _price.text = '$price';
+    final buyer = '${restore['buyer'] ?? ''}'.trim();
+    if (buyer.isNotEmpty) _buyer.text = buyer;
+    final channel = '${restore['channel'] ?? ''}'.trim();
+    if (channel.isNotEmpty) _channel = channel;
+    final date = DateTime.tryParse('${restore['saleDate'] ?? ''}');
+    if (date != null) _date = date;
+  }
+
+  @override
   void dispose() {
     _qty.dispose();
     _price.dispose();

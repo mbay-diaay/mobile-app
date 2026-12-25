@@ -818,6 +818,70 @@ class _DangerButton extends StatelessWidget {
       );
 }
 
+/// Refus d'une vente à l'envoi : montant, culture, raison, correction.
+class _SaleRefusalBanner extends StatelessWidget {
+  const _SaleRefusalBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final d = Get.find<ProducerSpace>();
+    return Obx(() {
+      final notice = d.lastSaleRefusalNotice.value;
+      if (notice == null) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: SpaceCard(
+          color: AppColors.redSoft,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                  'prod.money.saleRefusedDetail'.trParams({
+                    'amount': fcfa(notice.amount),
+                    'crop': notice.crop.isEmpty
+                        ? 'prod.money.expenseRefusedCropUnknown'.tr
+                        : notice.crop,
+                    'reason': notice.reason,
+                  }),
+                  style: jakarta(13.5,
+                      weight: FontWeight.w700,
+                      color: AppColors.redInk,
+                      height: 1.4)),
+              const SizedBox(height: 10),
+              Pressable(
+                onTap: () {
+                  Get.toNamed(Routes.producerSaleNew, arguments: {
+                    'restore': notice.body,
+                  });
+                },
+                child: Container(
+                  height: 44,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: AppColors.forest,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Text('prod.money.expenseCorrect'.tr,
+                      style: jakarta(13.5,
+                          weight: FontWeight.w800, color: Colors.white)),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Pressable(
+                onTap: d.clearSaleRefusal,
+                child: Text('prod.money.expenseDismiss'.tr,
+                    textAlign: TextAlign.center,
+                    style: jakarta(13,
+                        weight: FontWeight.w700, color: AppColors.redInk)),
+              ),
+            ],
+          ),
+        ),
+      );
+    });
+  }
+}
+
 // ── Ventes ───────────────────────────────────────────────────────────────────
 
 class _SalesList extends StatefulWidget {
@@ -846,6 +910,7 @@ class _SalesListState extends State<_SalesList> {
       return _ListFrame(
         isEmpty: all.isEmpty,
         top: Column(children: [
+          const _SaleRefusalBanner(),
           _AddButton(
             label: 'prod.money.addSale'.tr,
             dark: true,

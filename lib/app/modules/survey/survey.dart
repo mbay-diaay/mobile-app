@@ -402,10 +402,10 @@ class SurveyController extends GetxController {
         entry.estimated ? AppColors.amberSoft : AppColors.blueSoft,
         entry.estimated ? AppColors.amberInk : AppColors.blueInk,
         areaHa: ha,
-        lat: lat,
-        lng: lng,
+        lat: entry.estimated ? null : lat,
+        lng: entry.estimated ? null : lng,
         clientId: plotClientId);
-    // Points générés : ce n'est pas un contour relevé, seuls la surface et le centre partiront.
+    // Points générés : ce n'est pas un contour relevé. Aucune position inventée n'est gardée.
     _showDone(plot, contour: pts, estimated: entry.estimated);
   }
 
@@ -429,18 +429,9 @@ class SurveyController extends GetxController {
         AppColors.amberInk,
         areaHa: ha,
         clientId: plotClientId);
-    // Sans GPS, on dessine une forme locale : aucune position inventée n'est gardée.
-    final fix = _origin;
-    final corners = await _testCorners(
-        ha, fix == null ? null : LatLng(fix.latitude, fix.longitude));
-    _showDone(
-        fix == null
-            ? plot
-            : plot.copyWith(
-                lat: corners.fold<double>(0, (sum, c) => sum + c.latitude) /
-                    corners.length,
-                lng: corners.fold<double>(0, (sum, c) => sum + c.longitude) /
-                    corners.length),
+    // Saisie longueur × largeur : forme locale seulement. Ni contour ni position ne partent.
+    final corners = await _testCorners(ha, null);
+    _showDone(plot,
         contour: [for (final c in corners) geo.LatLng(c.latitude, c.longitude)],
         estimated: true);
   }

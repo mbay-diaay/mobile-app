@@ -14,8 +14,10 @@ import '../../routes/app_routes.dart';
 import '../../services/tenant_service.dart';
 import '../../widgets/choice_sheet.dart';
 import '../../widgets/tenant_avatar.dart';
+import '../../data/local/app_database.dart';
 import '../../services/auth_service.dart';
 import '../../services/api_client.dart';
+import '../../services/outbox_service.dart';
 import '../../services/locale_service.dart';
 import '../account/legal.dart' show openExternal;
 import '../../services/network_service.dart';
@@ -156,10 +158,52 @@ class _ProfileTabState extends State<ProfileTab> {
     showToast(tenant.name, icon: Symbols.apartment_rounded);
   }
 
+  Future<int> _unsentCount() async {
+    if (!Get.isRegistered<AppDatabase>()) return 0;
+    try {
+      final db = Get.find<AppDatabase>();
+      final session = Get.find<SessionService>();
+      final producer = session.appRole.value == AppRole.producer;
+      final account = producer ? session.producerAccountId : '';
+      var n = 0;
+      for (final e in await db.unfinishedOutbox()) {
+        if (await db.outboxVisibleTo(
+          entry: e,
+          producerSession: producer,
+          accountId: account,
+        )) {
+          n++;
+        }
+      }
+      return n;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   Future<void> _logout() async {
+    var unsent = await _unsentCount();
+    if (unsent > 0) {
+      final sendFirst = await confirmSheet(
+        title: 'prod.logoutUnsentTitle'.tr,
+        message: 'prod.logoutUnsentSub'.trParams({'n': '$unsent'}),
+        confirmLabel: 'prod.logoutSendFirst'.tr,
+        cancelLabel: 'prod.logoutAnyway'.tr,
+        icon: Symbols.cloud_upload_rounded,
+      );
+      if (sendFirst) {
+        if (Get.isRegistered<OutboxService>() &&
+            Get.find<NetworkService>().online.value) {
+          await Get.find<OutboxService>().flush();
+        }
+        unsent = await _unsentCount();
+      }
+    }
     final ok = await confirmSheet(
       title: 'prod.logoutConfirm'.tr,
-      message: 'prod.logoutConfirmSub'.tr,
+      message: unsent > 0
+          ? 'prod.logoutConfirmUnsent'.trParams({'n': '$unsent'})
+          : 'prod.logoutConfirmSub'.tr,
       confirmLabel: 'prod.logoutConfirmCta'.tr,
       icon: Symbols.logout_rounded,
       destructive: true,

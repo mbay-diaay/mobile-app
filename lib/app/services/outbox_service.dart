@@ -386,6 +386,16 @@ class OutboxService extends GetxService {
                 : 'prod.money.expenseRefused'.tr;
             continue;
           }
+          if (await _dropRefusedSale(entry, e)) {
+            lastError.value = Get.isRegistered<ProducerSpace>()
+                ? (Get.find<ProducerSpace>()
+                        .lastSaleRefusalNotice
+                        .value
+                        ?.reason ??
+                    'prod.money.saleRefused'.tr)
+                : 'prod.money.saleRefused'.tr;
+            continue;
+          }
           final msg = _readableFlushError(entry, e);
           final missingRoute = OutboxRetry.isMissingWriteRoute(
                   entry.entity, msg) ||
@@ -497,6 +507,68 @@ class OutboxService extends GetxService {
     }
   }
 
+  /// Vente refusée (erreur métier) : visible comme refusée, hors recettes.
+  Future<bool> _dropRefusedSale(OutboxEntry entry, Object e) async {
+    if (entry.entity != 'me_sale' || entry.operation != 'create') {
+      return false;
+    }
+    if (e is! ApiException || e.isNetwork) return false;
+    if (e.code == 'NOT_FOUND' || e.status == 404) return false;
+    if (e.status == 401 || e.status == 403 || e.status == 429) return false;
+    if (e.status != null && e.status! >= 500) return false;
+    try {
+      final payload = jsonDecode(entry.payloadJson) as Map<String, dynamic>;
+      final localId = payload['localId'] as String?;
+      if (localId == null || localId.isEmpty) return false;
+      if (Get.isRegistered<ProducerSpace>()) {
+        await Get.find<ProducerSpace>()
+            .dropRejectedSale(localId, reason: e.userMessage);
+      }
+      await _markLocalRefused(localId, e.userMessage);
+      return true;
+    } catch (err) {
+      debugPrint('[ERROR][OutboxService.dropRefusedSale] $err');
+      return false;
+    }
+  }
+
+  Future<void> _markLocalRefused(String localId, String reason) async {
+    final rows = await _db.unfinishedOutbox();
+    for (final e in rows) {
+      if (e.clientMutationId == localId ||
+          e.clientMutationId.startsWith('$localId-')) {
+        await _db.markOutbox(e.id,
+            status: 'refused', error: reason, clearNextAttempt: true);
+      }
+    }
+    await _afterWrite();
+  }
+
+  /// Marque un refus métier, distinct d'un envoi réussi.
+  Future<void> markRefused(String clientMutationId, String reason) =>
+      _markLocalRefused(clientMutationId, reason);
+
+  /// Remet les envois bloqués en file, puis tente un nouvel envoi.
+  Future<int> retryBlocked() async {
+    final rows = await _db.unfinishedOutbox();
+    var n = 0;
+    for (final e in rows) {
+      if (e.status != 'dead' && e.status != 'error') continue;
+      await _db.markOutbox(e.id,
+          status: 'pending', attempts: 0, clearNextAttempt: true);
+      n++;
+    }
+    await refreshCounts();
+    if (n > 0) {
+      // Un flush lancé au retour réseau peut avoir lu la file avant ce reset.
+      while (flushing.value && !_closed) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      await flush();
+    }
+    return n;
+  }
+
   /// Charge refusée (erreur métier) : retirée des totaux, pas de second envoi.
   Future<bool> _dropRefusedExpense(OutboxEntry entry, Object e) async {
     if (entry.entity != 'me_expense' || entry.operation != 'create') {
@@ -513,10 +585,8 @@ class OutboxService extends GetxService {
       if (Get.isRegistered<ProducerSpace>()) {
         await Get.find<ProducerSpace>()
             .dropRejectedExpense(localId, reason: e.userMessage);
-      } else {
-        await _db.markOutbox(entry.id,
-            status: 'sent', error: 'charge refusée', clearNextAttempt: true);
       }
+      await _markLocalRefused(localId, e.userMessage);
       return true;
     } catch (err) {
       debugPrint('[ERROR][OutboxService.dropRefusedExpense] $err');

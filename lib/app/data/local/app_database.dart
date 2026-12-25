@@ -647,8 +647,20 @@ FROM local_crop_plans''');
     return plans.any((p) => p.ownerClientId == 'MOI' && p.accountId.isEmpty);
   }
 
-  Future<void> deleteProducerRow(String code) =>
-      (delete(localProducers)..where((t) => t.code.equals(code))).go();
+  Future<void> deleteProducerRow(String code) => (delete(localProducers)
+        ..where((t) => t.code.equals(code) | t.clientId.equals(code)))
+      .go();
+
+  /// Ancienne ligne créée avec le code serveur comme clé, après un premier enregistrement local.
+  Future<void> deleteProducerClientId(String clientId) =>
+      (delete(localProducers)..where((t) => t.clientId.equals(clientId))).go();
+
+  Future<List<OutboxEntry>> recentRefusedOutbox({int limit = 20}) =>
+      (select(outboxEntries)
+            ..where((t) => t.status.equals('refused'))
+            ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)])
+            ..limit(limit))
+          .get();
 
   /// Annule les mutations encore ouvertes dont le payload contient [needle]
   /// (ex. parcelle jamais envoyée, puis supprimée).
@@ -672,7 +684,7 @@ FROM local_crop_plans''');
               t.payloadJson.contains(localId) &
               (t.status.equals('pending') | t.status.equals('error'))))
         .write(OutboxEntriesCompanion(
-      status: const Value('sent'),
+      status: const Value('refused'),
       lastError: const Value('période refusée'),
       updatedAt: Value(DateTime.now()),
     ));

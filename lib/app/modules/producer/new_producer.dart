@@ -557,7 +557,7 @@ class NewProducerController extends GetxController {
           if (i >= 0) session.producers[i] = withDossier;
           p = withDossier;
           await session.persistLocalProducer(p,
-              first: firstName, last: lastName);
+              first: firstName, last: lastName, clientId: clientCode);
         }
         for (final (path, kind) in [
           (frontPath ?? cniFront.value, 'cni'),
@@ -611,7 +611,7 @@ class NewProducerController extends GetxController {
           if (i >= 0) session.producers[i] = linked;
           p = linked;
           await session.persistLocalProducer(p,
-              first: firstName, last: lastName);
+              first: firstName, last: lastName, clientId: clientCode);
           await markOutboxSent();
         }
       }

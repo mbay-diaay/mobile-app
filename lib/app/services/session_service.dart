@@ -111,6 +111,7 @@ class SessionService extends GetxService {
     _savedTodoCount = _prefs.getInt(_kTodoCount) ?? 0;
     todoCount.value = _savedTodoCount;
     _nextPlot = _prefs.getInt(_kPlotSeq) ?? 35;
+    _nextProducer = _prefs.getInt(_kProducerSeq) ?? 20;
     await _loadIdMap();
     await loadOfflinePolicy();
     activated.value = _prefs.getBool(_kActivated) ?? false;
@@ -530,6 +531,9 @@ class SessionService extends GetxService {
 
   /// Dernières saisies déjà reçues par le serveur, pour l’écran Sync.
   final recentSent = <PendingItem>[].obs;
+
+  /// Saisies refusées par le serveur : affichées à part, pas comme « Déjà envoyé ».
+  final recentRefused = <PendingItem>[].obs;
   final todoCount = 0.obs;
   Set<String> _lastOutboxPendingLabels = {};
 
@@ -842,6 +846,7 @@ class SessionService extends GetxService {
   int _nextProducer = 20;
   int _nextPlot = 35;
   static const _kPlotSeq = 'plot_seq';
+  static const _kProducerSeq = 'producer_seq';
 
   /// Permissions du technicien (copie de `GET /me`), pour les gardes UI.
   final permissions = <String>[].obs;
@@ -1074,6 +1079,7 @@ class SessionService extends GetxService {
       await Get.find<AppDatabase>().repairMisattributedTechnicianOutbox();
     }
     await hydrateLocalProducers();
+    await bumpProducerSeqFromStore();
     await hydrateLocalPlots();
     await hydrateLocalCropPlans();
     await hydrateCommerce();
@@ -1132,15 +1138,37 @@ class SessionService extends GetxService {
       for (final row in rows) {
         final idx = producers.indexWhere((p) =>
             p.code == row.code ||
+            p.code == row.clientId ||
             (row.remoteId != null &&
                 row.remoteId!.isNotEmpty &&
-                p.remoteId == row.remoteId));
+                p.remoteId == row.remoteId) ||
+            (row.isNew &&
+                _sameProducerIdentity(
+                    p,
+                    Producer(
+                      initials: '',
+                      name: '${row.firstName} ${row.lastName}'.trim(),
+                      village: row.village,
+                      age: row.age,
+                      tint: p.tint,
+                      code: row.code,
+                      phone: row.phone,
+                    ))));
+        if (idx < 0 &&
+            row.remoteId != null &&
+            row.remoteId!.isNotEmpty &&
+            producers.any((p) => p.remoteId == row.remoteId)) {
+          continue;
+        }
         if (idx >= 0) {
           final cur = producers[idx];
-          final keepLocal = row.isNew ||
-              row.archived ||
-              pendingCodes.contains(row.code) ||
-              pendingCodes.contains('producer-update:${row.code}');
+          final pendingLocal = pendingCodes.contains(row.code) ||
+              pendingCodes.contains(row.clientId) ||
+              pendingCodes.contains('producer-update:${row.code}') ||
+              pendingCodes.contains('producer-update:${row.clientId}');
+          final alreadySynced = (cur.remoteId ?? '').isNotEmpty && !cur.isNew;
+          final keepLocal =
+              pendingLocal || row.archived || (row.isNew && !alreadySynced);
           if (keepLocal) {
             final name = '${row.firstName} ${row.lastName}'.trim();
             final initials = name.isEmpty
@@ -1207,12 +1235,34 @@ class SessionService extends GetxService {
   }
 
   /// Persiste une fiche dans Drift pour survivre au cold start.
+  /// [clientId] reste le code local d'origine quand le serveur donne un autre code.
   Future<void> persistLocalProducer(Producer p,
-      {required String first, required String last, String? tenantId}) async {
+      {required String first,
+      required String last,
+      String? tenantId,
+      String? clientId}) async {
     if (!Get.isRegistered<AppDatabase>()) return;
     try {
-      await Get.find<AppDatabase>().upsertProducer(LocalProducersCompanion(
-        clientId: drift.Value(p.code),
+      final db = Get.find<AppDatabase>();
+      var id = (clientId ?? '').trim().isEmpty ? p.code : clientId!.trim();
+      final rows = await db.allProducers(tenantId: tenantId ?? _activeTenantId);
+      LocalProducer? found;
+      for (final row in rows) {
+        if (row.clientId == id) {
+          found = row;
+          break;
+        }
+      }
+      found ??= rows.cast<LocalProducer?>().firstWhere(
+            (row) =>
+                row!.code == p.code ||
+                row.clientId == p.code ||
+                ((p.remoteId ?? '').isNotEmpty && row.remoteId == p.remoteId),
+            orElse: () => null,
+          );
+      if (found != null) id = found.clientId;
+      await db.upsertProducer(LocalProducersCompanion(
+        clientId: drift.Value(id),
         remoteId: drift.Value(p.remoteId),
         code: drift.Value(p.code),
         firstName: drift.Value(first),
@@ -1227,6 +1277,9 @@ class SessionService extends GetxService {
         updatedAt: drift.Value(DateTime.now()),
         tenantId: drift.Value(tenantId ?? _activeTenantId ?? ''),
       ));
+      if (id != p.code) {
+        await db.deleteProducerClientId(p.code);
+      }
     } catch (e) {
       debugPrint('[ERROR][SessionService.persistLocalProducer] $e');
     }
@@ -1245,6 +1298,10 @@ class SessionService extends GetxService {
     final match = producers.firstWhereOrNull((p) {
       if (p.remoteId == remoteId) return true;
       if (code != null && code.isNotEmpty && p.code == code) return true;
+      final localCode = payload['clientCode']?.toString();
+      if (localCode != null && localCode.isNotEmpty && p.code == localCode) {
+        return true;
+      }
       final sameName = name.isNotEmpty && p.name == name;
       final samePhone = phone.isNotEmpty &&
           p.phone
@@ -1267,7 +1324,8 @@ class SessionService extends GetxService {
       isNew: false,
     );
     _replace(match, sent);
-    unawaited(persistLocalProducer(sent, first: first, last: last));
+    unawaited(persistLocalProducer(sent,
+        first: first, last: last, clientId: match.code));
     // Les parcelles locales en attente pourront résoudre ownerRemoteId au flush.
     if (Get.isRegistered<AppDatabase>()) {
       unawaited(
@@ -1303,6 +1361,7 @@ class SessionService extends GetxService {
         applyServerProducers(cached);
       }
       await hydrateLocalProducers();
+      await bumpProducerSeqFromStore();
       await hydrateLocalPlots();
       await hydrateLocalCropPlans();
       await hydrateCommerce();
@@ -1321,6 +1380,7 @@ class SessionService extends GetxService {
       if (tenant != _activeTenantId) return null;
       applyServerProducers(server);
       await hydrateLocalProducers();
+      await bumpProducerSeqFromStore();
       await hydrateLocalPlots();
       await hydrateLocalCropPlans();
       await hydrateCommerce();
@@ -1334,6 +1394,7 @@ class SessionService extends GetxService {
         applyServerProducers(cached);
       }
       await hydrateLocalProducers();
+      await bumpProducerSeqFromStore();
       await hydrateLocalPlots();
       await hydrateLocalCropPlans();
       await hydrateCommerce();
@@ -1346,7 +1407,16 @@ class SessionService extends GetxService {
   void applyServerProducers(List<Producer> server) {
     usingDemoCatalog.value = false;
     unawaited(_prefs.remove(_kDemoSeed));
-    final local = producers.where((p) => p.isNew).toList();
+    final remoteIds = {
+      for (final p in server)
+        if ((p.remoteId ?? '').isNotEmpty) p.remoteId!,
+    };
+    final local = producers.where((p) {
+      if (!p.isNew) return false;
+      final id = p.remoteId ?? '';
+      if (id.isNotEmpty && remoteIds.contains(id)) return false;
+      return !server.any((s) => _sameProducerIdentity(p, s));
+    }).toList();
     if (server.isEmpty) {
       if (local.isEmpty) {
         // Cache vide : ne pas effacer un annuaire déjà en mémoire (échec clé).
@@ -1371,6 +1441,18 @@ class SessionService extends GetxService {
     ]);
     recent.assignAll(producers.where((p) => !p.archived).take(3));
     refreshTodoCount();
+  }
+
+  bool _sameProducerIdentity(Producer a, Producer b) {
+    final phoneA = a.phone.replaceAll(RegExp(r'\D'), '');
+    final phoneB = b.phone.replaceAll(RegExp(r'\D'), '');
+    final samePhone = phoneA.length >= 8 &&
+        phoneB.length >= 8 &&
+        (phoneA.endsWith(phoneB) || phoneB.endsWith(phoneA));
+    final sameName =
+        a.name.trim().toLowerCase() == b.name.trim().toLowerCase() &&
+            a.name.trim().isNotEmpty;
+    return sameName && (samePhone || phoneA.isEmpty || phoneB.isEmpty);
   }
 
   /// L'édition locale est réappliquée ensuite par [hydrateLocalProducers]
@@ -1470,7 +1552,7 @@ class SessionService extends GetxService {
       village: village,
       age: age ?? 0,
       tint: MockData.tints[producers.length % MockData.tints.length],
-      code: code ?? 'PR-${(_nextProducer++).toString().padLeft(5, '0')}',
+      code: code ?? nextProducerCode(),
       phone: phone == null || phone.isEmpty ? '—' : '+221 $phone',
       sex: sex,
       org: org,
@@ -1902,6 +1984,54 @@ class SessionService extends GetxService {
   List<Crop> cropsOf(String plotCode, int season) => [
         for (final c in cropPlans[plotCode]?[season] ?? const <Crop>[]) c.copy()
       ];
+
+  /// Code local de fiche qui ne recule jamais, même après un redémarrage.
+  String nextProducerCode() {
+    _bumpProducerSeqFromKnownCodes();
+    final code = 'PR-${(_nextProducer++).toString().padLeft(5, '0')}';
+    unawaited(_prefs.setInt(_kProducerSeq, _nextProducer));
+    return code;
+  }
+
+  void _bumpProducerSeqFromKnownCodes() {
+    var max = _nextProducer - 1;
+    void consider(String code) {
+      final m = RegExp(r'^PR-(\d+)$').firstMatch(code.trim());
+      if (m == null) return;
+      final n = int.tryParse(m[1]!) ?? 0;
+      if (n > max) max = n;
+    }
+
+    for (final p in producers) {
+      consider(p.code);
+    }
+    if (max + 1 > _nextProducer) _nextProducer = max + 1;
+  }
+
+  Future<void> bumpProducerSeqFromStore() async {
+    _bumpProducerSeqFromKnownCodes();
+    if (!Get.isRegistered<AppDatabase>()) {
+      await _prefs.setInt(_kProducerSeq, _nextProducer);
+      return;
+    }
+    try {
+      final rows =
+          await Get.find<AppDatabase>().allProducers(tenantId: _activeTenantId);
+      var max = _nextProducer - 1;
+      for (final r in rows) {
+        for (final code in [r.code, r.clientId]) {
+          final m = RegExp(r'^PR-(\d+)$').firstMatch(code.trim());
+          if (m == null) continue;
+          final n = int.tryParse(m[1]!) ?? 0;
+          if (n > max) max = n;
+        }
+      }
+      if (max + 1 > _nextProducer) _nextProducer = max + 1;
+      await _prefs.setInt(_kProducerSeq, _nextProducer);
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.bumpProducerSeqFromStore] $e');
+    }
+  }
 
   /// Code d'affichage qui ne recule jamais (base locale, mémoire, serveur).
   String nextPlotCode() {
@@ -2376,6 +2506,24 @@ class SessionService extends GetxService {
         ));
       }
       recentSent.assignAll(sentItems);
+      final refusedRows = await db.recentRefusedOutbox();
+      final refusedItems = <PendingItem>[];
+      for (final e in refusedRows) {
+        if (!await db.outboxVisibleTo(
+          entry: e,
+          producerSession: producerSession,
+          accountId: account,
+        )) {
+          continue;
+        }
+        final label = await _readableOutboxLabel(db, e);
+        final why = (e.lastError ?? '').trim();
+        refusedItems.add(PendingItem(
+          _iconForOutbox(e.entity),
+          why.isEmpty ? label : '$label · $why',
+        ));
+      }
+      recentRefused.assignAll(refusedItems);
     } catch (e) {
       debugPrint('[ERROR][SessionService.refreshPendingFromOutbox] $e');
     }
@@ -2731,9 +2879,9 @@ class SessionService extends GetxService {
             'name': 'Parcelle ${stored.code}',
             'areaHa': double.parse(stored.areaHa.toStringAsFixed(4)),
             if (owner.village.isNotEmpty) 'village': owner.village,
-            if (stored.lat != null) 'lat': stored.lat,
-            if (stored.lng != null) 'lng': stored.lng,
-            if (contour != null && contour.length >= 3) 'contour': contour,
+            if (realFix) 'lat': stored.lat,
+            if (realFix) 'lng': stored.lng,
+            if (gps) 'contour': contour,
           };
     final path = isOwn
         ? '/me/plots'
@@ -3342,19 +3490,21 @@ class SessionService extends GetxService {
           detail = detail.isEmpty ? reason : '$detail, $reason';
         }
       case 'plot':
-        detail =
-            '${body['name'] ?? payload['plotCode'] ?? payload['plotClientId'] ?? payload['clientId'] ?? ''}'
-                .trim();
+        final id =
+            '${payload['clientId'] ?? payload['plotClientId'] ?? ''}'.trim();
+        final plot = id.isEmpty
+            ? null
+            : await db.plotByClientIdForAccount(id,
+                accountId:
+                    e.accountId.isEmpty ? producerAccountId : e.accountId);
+        detail = (plot?.code ?? payload['plotCode'] ?? '').toString().trim();
         if (detail.isEmpty) {
-          final id =
-              '${payload['plotClientId'] ?? payload['clientId'] ?? ''}'.trim();
-          final plot = id.isEmpty
-              ? null
-              : await db.plotByClientIdForAccount(id,
-                  accountId:
-                      e.accountId.isEmpty ? producerAccountId : e.accountId);
-          detail = (plot?.label ?? plot?.code ?? id).trim();
+          final name = '${body['name'] ?? ''}'.trim();
+          detail = name.startsWith('Parcelle ')
+              ? name.substring('Parcelle '.length)
+              : name;
         }
+        if (detail.isEmpty) detail = (plot?.label ?? '').trim();
       case 'crops':
         final crops = payload['crops'];
         if (crops is List && crops.isNotEmpty) {

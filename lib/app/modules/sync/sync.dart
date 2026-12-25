@@ -271,6 +271,7 @@ class SyncView extends GetView<SyncController> {
               final issues = s.toFix.toList();
               final pending = s.pending.toList();
               final sentItems = s.recentSent.toList();
+              final refusedItems = s.recentRefused.toList();
               final online = controller.net.online.value;
               final outbox = Get.isRegistered<OutboxService>()
                   ? Get.find<OutboxService>()
@@ -306,24 +307,51 @@ class SyncView extends GetView<SyncController> {
                         decoration: BoxDecoration(
                             color: AppColors.redSoft,
                             borderRadius: BorderRadius.circular(20)),
-                        child: Row(children: [
-                          const IconTile(Symbols.error_rounded,
-                              size: 36,
-                              radius: 12,
-                              bg: AppColors.coral,
-                              fg: AppColors.maroon,
-                              iconSize: 18),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                                (outbox?.deadCount.value ?? 0) > 0
-                                    ? 'sync.deadHint'.tr
-                                    : 'sync.retryHint'.tr,
-                                style: jakarta(12.5,
-                                    weight: FontWeight.w700,
-                                    color: AppColors.maroon)),
-                          ),
-                        ]),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(children: [
+                              const IconTile(Symbols.error_rounded,
+                                  size: 36,
+                                  radius: 12,
+                                  bg: AppColors.coral,
+                                  fg: AppColors.maroon,
+                                  iconSize: 18),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                    (outbox?.deadCount.value ?? 0) > 0
+                                        ? 'sync.deadHint'.tr
+                                        : 'sync.retryHint'.tr,
+                                    style: jakarta(12.5,
+                                        weight: FontWeight.w700,
+                                        color: AppColors.maroon)),
+                              ),
+                            ]),
+                            if ((outbox?.deadCount.value ?? 0) > 0 ||
+                                (outbox?.errorCount.value ?? 0) > 0) ...[
+                              const SizedBox(height: 10),
+                              Pressable(
+                                onTap: () async {
+                                  if (outbox == null) return;
+                                  await outbox.retryBlocked();
+                                  await s.refreshPendingFromOutbox();
+                                },
+                                child: Container(
+                                  height: 40,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                      color: AppColors.forest,
+                                      borderRadius: BorderRadius.circular(12)),
+                                  child: Text('common.retry'.tr,
+                                      style: jakarta(13,
+                                          weight: FontWeight.w800,
+                                          color: Colors.white)),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
                     ),
                   ],
@@ -416,6 +444,31 @@ class SyncView extends GetView<SyncController> {
                         loading: pendPage.loadingMore.value,
                         onLoadMore: () => pendPage.loadMore(pending.length),
                       ),
+                  ],
+                  if (refusedItems.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    _SectionTitle(
+                        count: refusedItems.length,
+                        label: 'sync.refusedSection'.tr,
+                        bg: AppColors.coral,
+                        fg: AppColors.maroon),
+                    const SizedBox(height: 8),
+                    FadeSlideIn(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 2),
+                        decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20)),
+                        child: Column(children: [
+                          for (final (i, it) in refusedItems.indexed)
+                            _PendingRow(
+                                item: it,
+                                last: i == refusedItems.length - 1,
+                                state: 3),
+                        ]),
+                      ),
+                    ),
                   ],
                   if (sentItems.isNotEmpty) ...[
                     const SizedBox(height: 12),
@@ -550,6 +603,8 @@ class _PendingRow extends StatelessWidget {
                 scale: CurvedAnimation(parent: a, curve: Curves.elasticOut),
                 child: w),
             child: switch (state) {
+              3 => const Icon(Symbols.cancel_rounded,
+                  key: ValueKey(3), size: 18, color: AppColors.coral, fill: 1),
               2 => const Icon(Symbols.check_circle_rounded,
                   key: ValueKey(2), size: 18, color: AppColors.green, fill: 1),
               1 => const Spin(
