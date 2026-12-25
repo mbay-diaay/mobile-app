@@ -1053,6 +1053,18 @@ class NewCampaignSheetState extends State<NewCampaignSheet> {
               icon: Symbols.check_circle_rounded, result: true);
           return;
         }
+        final i = d.campaigns.indexWhere((c) => c.id == edit.id);
+        if (i >= 0) {
+          d.campaigns[i] = Campaign.fromJson({
+            'id': edit.id,
+            'name': n,
+            'startDate': isoDay(start),
+            'endDate': isoDay(end),
+            'status': edit.status,
+            'kind': edit.personal ? 'personnelle' : '',
+          });
+        }
+        await d.persistCampaigns();
         if (Get.isRegistered<OutboxService>()) {
           await Get.find<OutboxService>().enqueueOrReplace(
             clientMutationId: 'me-campaign-update:${edit.id}',
@@ -1074,26 +1086,20 @@ class NewCampaignSheetState extends State<NewCampaignSheet> {
             return;
           }
         }
-        await Get.find<ProducerMeService>().updateCampaign(edit.id,
-            name: n, startDate: isoDay(start), endDate: isoDay(end));
-        final i = d.campaigns.indexWhere((c) => c.id == edit.id);
-        if (i >= 0) {
-          d.campaigns[i] = Campaign.fromJson({
-            'id': edit.id,
-            'name': n,
-            'startDate': isoDay(start),
-            'endDate': isoDay(end),
-            'status': edit.status,
-            'kind': edit.personal ? 'personnelle' : '',
-          });
+        try {
+          await Get.find<ProducerMeService>().updateCampaign(edit.id,
+              name: n, startDate: isoDay(start), endDate: isoDay(end));
+          if (Get.isRegistered<OutboxService>()) {
+            await Get.find<OutboxService>()
+                .markSent('me-campaign-update:${edit.id}');
+          }
+          closeThenToast('Période modifiée',
+              icon: Symbols.check_circle_rounded, result: true);
+        } on ApiException catch (e) {
+          if (!e.isNetwork) rethrow;
+          closeThenToast('offline.kept'.tr,
+              icon: Symbols.cloud_off_rounded, result: true);
         }
-        await d.persistCampaigns();
-        if (Get.isRegistered<OutboxService>()) {
-          await Get.find<OutboxService>()
-              .markSent('me-campaign-update:${edit.id}');
-        }
-        closeThenToast('Période modifiée',
-            icon: Symbols.check_circle_rounded, result: true);
       } on ApiException catch (e) {
         if (mounted) setState(() => _busy = false);
         showToast(e.userMessage, icon: Symbols.error_rounded);

@@ -535,14 +535,59 @@ class _ProducerStatsPageState extends State<ProducerStatsPage> {
       error = null;
     });
     try {
-      stats = await _me.stats().timeout(const Duration(seconds: 12));
+      if (appOffline) {
+        stats = await _localStats();
+        if (stats == null) error = 'offline.neverLoaded'.tr;
+      } else {
+        stats = await _me.stats().timeout(const Duration(seconds: 12));
+      }
     } on ApiException catch (e) {
-      error = e.userMessage;
+      stats = await _localStats();
+      if (stats == null) error = e.userMessage;
     } catch (_) {
-      error = 'Impossible de charger les statistiques.';
+      stats = await _localStats();
+      if (stats == null) {
+        error = 'Impossible de charger les statistiques.';
+      }
     } finally {
       if (mounted) setState(() => loading = false);
     }
+  }
+
+  Future<Map<String, dynamic>?> _localStats() async {
+    final space = Get.isRegistered<ProducerSpace>()
+        ? Get.find<ProducerSpace>()
+        : Get.put(ProducerSpace());
+    if (!space.loadedOnce.value) await space.load();
+    if (space.plans.isEmpty && space.campaigns.isEmpty) return null;
+    final byCrop = <String, List<double>>{};
+    var area = 0.0;
+    var kg = 0.0;
+    for (final plan in space.plans) {
+      for (final line in plan.lines) {
+        area += line.areaHa;
+        kg += line.expectedKg;
+        final row = byCrop.putIfAbsent(line.crop, () => [0, 0]);
+        row[0] += line.areaHa;
+        row[1] += line.expectedKg;
+      }
+    }
+    return {
+      'personnelle': {
+        'areaHa': area,
+        'expectedKg': kg.round(),
+        'plans': space.plans.length,
+        'campaigns': space.campaigns.length,
+        'byCrop': [
+          for (final e in byCrop.entries)
+            {
+              'crop': e.key,
+              'areaHa': e.value[0],
+              'expectedKg': e.value[1].round(),
+            },
+        ],
+      },
+    };
   }
 
   @override

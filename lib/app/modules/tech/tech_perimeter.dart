@@ -23,9 +23,30 @@ class _TechPerimeterPageState extends State<TechPerimeterPage> {
     _load();
   }
 
+  Future<void> _applyPerimeterCache() async {
+    final cached = await ReadCache.load('tech_perimeter');
+    if (cached is Map) {
+      _stats = cached['stats'] is Map
+          ? Map<String, dynamic>.from(cached['stats'] as Map)
+          : {};
+      _scoops = _mapsOf(cached['scoops']);
+      _orgs = _mapsOf(cached['orgs']);
+      _error = null;
+    } else {
+      _stats = {};
+      _scoops = [];
+      _orgs = [];
+      _error = 'offline.neverLoaded'.tr;
+    }
+  }
+
   Future<void> _load() async {
     setState(() => _error = null);
     try {
+      if (appOffline) {
+        await _applyPerimeterCache();
+        return;
+      }
       final r = await Future.wait([
         _tech.producersStats(),
         _tech.scoops(),
@@ -34,8 +55,14 @@ class _TechPerimeterPageState extends State<TechPerimeterPage> {
       _stats = r[0] as Map<String, dynamic>;
       _scoops = r[1] as List<Map<String, dynamic>>;
       _orgs = r[2] as List<Map<String, dynamic>>;
+      await ReadCache.save('tech_perimeter', {
+        'stats': _stats,
+        'scoops': _scoops,
+        'orgs': _orgs,
+      });
     } on ApiException catch (e) {
-      _error = e.userMessage;
+      await _applyPerimeterCache();
+      if (_error != null && !e.isNetwork) _error = e.userMessage;
     } finally {
       if (mounted) setState(() => _loading = false);
     }
