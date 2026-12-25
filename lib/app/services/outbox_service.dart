@@ -1169,6 +1169,10 @@ class OutboxService extends GetxService {
       final body = payload['body'] as Map<String, dynamic>? ?? const {};
       await _client.patch('/me/campaigns/$id/status', body: body);
       await _applyCampaignStatus(id, '${body['status'] ?? ''}');
+      return;
+    }
+    if (operation == 'delete') {
+      await _client.request('DELETE', '/me/campaigns/$id');
     }
   }
 

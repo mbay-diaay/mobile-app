@@ -13,6 +13,7 @@ class _FakeApi extends ApiClient {
   _FakeApi() : super(baseUrl: 'http://offline.test');
 
   final files = <String>[];
+  final calls = <String>[];
 
   @override
   bool get hasRemoteJwt => true;
@@ -99,5 +100,39 @@ void main() {
     ]);
     expect((await db.outboxByMutationId('op-photo:op-1:a'))!.status, 'sent');
     expect((await db.outboxByMutationId('tech-doc:dos-1:b'))!.status, 'sent');
+  });
+
+  test('suppression de période et profil restent en file hors ligne', () async {
+    Get.reset();
+    SharedPreferences.setMockInitialValues({});
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final api = _FakeApi();
+    Get.put(NetworkService(), permanent: true);
+    Get.find<NetworkService>().online.value = false;
+    final outbox = OutboxService(db: db, client: api);
+    Get.put(outbox, permanent: true);
+
+    await outbox.enqueueOrReplace(
+      clientMutationId: 'me-campaign-del:camp-1',
+      entity: 'me_campaign',
+      operation: 'delete',
+      payload: {'id': 'camp-1'},
+    );
+    await outbox.enqueueOrReplace(
+      clientMutationId: 'profile-patch',
+      entity: 'http',
+      operation: 'patch',
+      payload: {
+        'method': 'PATCH',
+        'path': '/me',
+        'body': {'name': 'Awa Ndiaye'},
+      },
+    );
+
+    expect(await outbox.flush(), 0);
+    expect((await db.outboxByMutationId('me-campaign-del:camp-1'))!.status,
+        'pending');
+    expect((await db.outboxByMutationId('profile-patch'))!.status, 'pending');
   });
 }

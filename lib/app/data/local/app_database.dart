@@ -442,6 +442,13 @@ FROM local_crop_plans''');
     return null;
   }
 
+  /// Profil du compte connecté (`PATCH /me`), technicien ou producteur.
+  bool _isOwnProfilePatch(OutboxEntry e) {
+    if (e.entity != 'http') return false;
+    final m = _payloadMap(e.payloadJson);
+    return '${m?['path'] ?? ''}' == '/me';
+  }
+
   /// Mutation producteur : `/me/*`, dossier d'adhésion, parcelle ou cultures MOI.
   /// Les cultures technicien et les pièces d'une création de fiche restent technicien.
   Future<bool> isProducerScopedOutbox(OutboxEntry e) async {
@@ -507,6 +514,7 @@ FROM local_crop_plans''');
     required bool producerSession,
     required String accountId,
   }) async {
+    if (_isOwnProfilePatch(entry)) return true;
     final producerScoped = await isProducerScopedOutbox(entry);
     if (!producerSession) return !producerScoped;
     if (!producerScoped) return false;
@@ -520,6 +528,11 @@ FROM local_crop_plans''');
     required bool producerSession,
     required String accountId,
   }) async {
+    if (_isOwnProfilePatch(entry)) {
+      if (!producerSession) return entry.accountId.isEmpty;
+      return accountId.isNotEmpty &&
+          (entry.accountId.isEmpty || entry.accountId == accountId);
+    }
     final producerScoped = await isProducerScopedOutbox(entry);
     if (!producerSession) {
       return !producerScoped && entry.accountId.isEmpty;

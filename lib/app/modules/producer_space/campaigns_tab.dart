@@ -715,9 +715,11 @@ class _CampaignSheet extends StatelessWidget {
             );
             if (!ok) return;
             try {
-              await Get.find<ProducerMeService>().deleteCampaign(c.id);
-              closeThenToast('Période supprimée',
-                  icon: Symbols.check_circle_rounded, result: true);
+              await Get.find<ProducerSpace>().deleteCampaign(c);
+              closeThenToast(
+                  appOffline ? 'offline.kept'.tr : 'Période supprimée',
+                  icon: Symbols.check_circle_rounded,
+                  result: true);
             } on ApiException catch (e) {
               showToast(
                   e.code == 'CAMPAIGN_NOT_EMPTY'
