@@ -923,6 +923,13 @@ class OutboxService extends GetxService {
           body: payload['body'] as Map<String, dynamic>? ?? payload);
       return;
     }
+    if (entry.entity == 'me_correction' && entry.operation == 'create') {
+      await _client.post('/me/corrections', body: {
+        'changes': payload['changes'],
+        'motif': payload['motif'],
+      });
+      return;
+    }
     if (entry.entity == 'me_piece' && entry.operation == 'upload') {
       final path = payload['filePath'] as String?;
       if (path == null) throw StateError('Pièce fiche incomplete');

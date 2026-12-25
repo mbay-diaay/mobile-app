@@ -5,8 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Value;
 import 'package:mbay_diaay/app/data/local/app_database.dart';
 import 'package:mbay_diaay/app/services/api_client.dart';
+import 'package:mbay_diaay/app/services/auth_service.dart';
 import 'package:mbay_diaay/app/services/network_service.dart';
 import 'package:mbay_diaay/app/services/outbox_service.dart';
+import 'package:mbay_diaay/app/services/session_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeApi extends ApiClient {
@@ -35,6 +37,18 @@ class _FakeApi extends ApiClient {
   Future<dynamic> postFile(String path, String filePath,
       {String field = 'file', Map<String, String> fields = const {}}) async {
     files.add('POST $path $filePath ${fields['kind']}');
+    return {'ok': true};
+  }
+
+  @override
+  Future<dynamic> request(
+    String method,
+    String path, {
+    Object? body,
+    Map<String, dynamic>? query,
+    bool auth = true,
+  }) async {
+    calls.add('$method $path');
     return {'ok': true};
   }
 }
@@ -109,6 +123,7 @@ void main() {
     addTearDown(db.close);
     final api = _FakeApi();
     Get.put(NetworkService(), permanent: true);
+    Get.find<NetworkService>().simulatedOffline.value = true;
     Get.find<NetworkService>().online.value = false;
     final outbox = OutboxService(db: db, client: api);
     Get.put(outbox, permanent: true);
@@ -134,5 +149,69 @@ void main() {
     expect((await db.outboxByMutationId('me-campaign-del:camp-1'))!.status,
         'pending');
     expect((await db.outboxByMutationId('profile-patch'))!.status, 'pending');
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect((await db.outboxByMutationId('profile-patch'))!.status, 'pending');
+  });
+
+  test('correction de fiche et préférences restent en file puis partent',
+      () async {
+    Get.reset();
+    SharedPreferences.setMockInitialValues({});
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final api = _FakeApi();
+    Get.put(NetworkService(), permanent: true);
+    Get.find<NetworkService>().simulatedOffline.value = true;
+    Get.find<NetworkService>().online.value = false;
+    final session = SessionService();
+    await session.init();
+    session.appRole.value = AppRole.producer;
+    await session.saveProducerUser(const AuthUser(
+      id: 'prod-A',
+      email: 'a@test',
+      name: 'Awa',
+      role: AuthUser.producerRole,
+    ));
+    Get.put<SessionService>(session, permanent: true);
+    final outbox = OutboxService(db: db, client: api);
+    Get.put(outbox, permanent: true);
+
+    await outbox.enqueueGeneric(
+      entity: 'me_correction',
+      operation: 'create',
+      payload: {
+        'changes': [
+          {'field': 'Village', 'from': 'Mboro', 'to': 'Thiès'},
+        ],
+        'motif': 'Village mal saisi lors de la visite',
+      },
+      clientMutationId: 'me-correction:1',
+    );
+    await outbox.enqueueOrReplace(
+      clientMutationId: 'profile-prefs',
+      entity: 'http',
+      operation: 'put',
+      payload: {
+        'method': 'PUT',
+        'path': '/users/me/preferences',
+        'body': {'locale': 'fr'},
+      },
+    );
+
+    expect(await outbox.flush(), 0);
+    expect((await db.outboxByMutationId('me-correction:1'))!.status, 'pending');
+    expect((await db.outboxByMutationId('profile-prefs'))!.status, 'pending');
+
+    Get.find<NetworkService>().simulatedOffline.value = false;
+    Get.find<NetworkService>().online.value = true;
+    await outbox.flush();
+    if (api.calls.length < 2) {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await outbox.flush();
+    }
+    expect(api.calls, contains('POST /me/corrections'));
+    expect(api.calls, contains('PUT /users/me/preferences'));
+    expect((await db.outboxByMutationId('me-correction:1'))!.status, 'sent');
+    expect((await db.outboxByMutationId('profile-prefs'))!.status, 'sent');
   });
 }

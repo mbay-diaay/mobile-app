@@ -40,7 +40,7 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 
 ### Drift
 
-- Fichier : `lib/app/data/local/app_database.dart` · tables : `tables.dart` · schéma **v6**.
+- Fichier : `lib/app/data/local/app_database.dart` · tables : `tables.dart` · schéma **v7**.
 - Migration v5 → v6 : colonnes `accountId`, nouvelles clés primaires parcelles / cultures. Ouverture v3 ou v4 → v6 : les tables absentes sont créées au schéma actuel (déjà avec `accountId`) ; `addColumn` n’est appliqué que si la table existait déjà, pour éviter un double ajout.
 - Génération : `dart run build_runner build`.
 - `SessionService.revoke()` **attend** `clearCache()` et `clearAll()` avant de continuer, purge aussi `ReadCache` et les snapshots producteur (clés isolées comprises).
@@ -139,7 +139,9 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 | Compléter ma fiche | `patchFicheLocal` + outbox `me_producer` ; `loadFiche` garde le pending ; photo CNI persistée + outbox `me_piece` |
 | Dossier d’adhésion | Cache prefs isolé + brouillon local fusionné avec le GET + outbox create/update/submit/pièces ; `sent` après succès direct |
 | `loadFiche` / statut dossier | Snapshot si hors ligne ou GET en échec ; pending `me_producer` non écrasé |
-| Corrections | Même écran que le technicien ; file locale |
+| Corrections | `POST /me/corrections` en file `me_correction` ; `sent` si l’envoi direct réussit |
+| Profil et préférences | `PATCH /me` et `PUT /users/me/preferences` en file `http` ; hors ligne, le profil déjà chargé reste affiché |
+| Anciennes pages périodes / plans | Création, statut et plan passent par `ProducerSpace` ; hors ligne la liste relit le snapshot local |
 
 ### Encore fragile ou dépendant de l’API
 
@@ -205,7 +207,7 @@ Simulation : Profil › « Réseau (simulation) », ou le chip de l’écran Syn
 3. Tuer l’app → rouvrir → fiche + parcelle + cultures encore là (Drift).
 4. Rétablir le réseau → flush auto ordonné → `remoteId` rattaché. Un succès déjà obtenu en ligne n’est pas renvoyé.
 5. Création de fiche : si `POST /dossiers` a réussi et `submit` a échoué, le retour réseau reprend submit, sans second dossier. Les photos déjà envoyées ne sont pas renvoyées.
-6. Producteur : charge / vente / plan / dossier hors ligne restent visibles après kill, file Sync non vide, libellé « Gardé sur le téléphone… ». Le total finance hors ligne égale la somme des charges locales. Un second glisser sur la même campagne ne crée pas de doublon.
+6. Producteur : charge / vente / plan / dossier / correction de fiche / profil hors ligne restent visibles après kill, file Sync non vide, libellé « Gardé sur le téléphone… ». Le total finance hors ligne égale la somme des charges locales. Un second glisser sur la même campagne ne crée pas de doublon.
 7. Changement de compte producteur : les mutations du compte précédent ne partent pas sous le nouveau JWT.
 8. Producteur : `GET /me/plots` en ligne, puis hors ligne, les parcelles serveur restent visibles.
 

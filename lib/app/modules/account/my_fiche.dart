@@ -7,6 +7,8 @@ import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../services/api_client.dart';
+import '../../services/offline.dart';
+import '../../services/outbox_service.dart';
 import '../../services/producer_me_service.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
@@ -134,18 +136,49 @@ class _MyFicheViewState extends State<MyFicheView> {
       _error = null;
     });
     try {
-      await Get.find<ProducerMeService>().submitMyCorrection(
-        changes: [
-          (
-            field: _field!,
-            from: _current(_field!),
-            to: _field == 'Date de naissance'
-                ? _toIso(_value.text)
-                : _value.text.trim(),
-          ),
-        ],
-        motif: _motif.text.trim(),
-      );
+      final changes = [
+        {
+          'field': _field!,
+          'from': _current(_field!),
+          'to': _field == 'Date de naissance'
+              ? _toIso(_value.text)
+              : _value.text.trim(),
+        },
+      ];
+      final motif = _motif.text.trim();
+      final mutationId =
+          'me-correction:${DateTime.now().millisecondsSinceEpoch}';
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().enqueueGeneric(
+          entity: 'me_correction',
+          operation: 'create',
+          payload: {'changes': changes, 'motif': motif},
+          clientMutationId: mutationId,
+        );
+      }
+      var kept = appOffline;
+      if (!kept) {
+        try {
+          await Get.find<ProducerMeService>().submitMyCorrection(
+            changes: [
+              (
+                field: _field!,
+                from: _current(_field!),
+                to: _field == 'Date de naissance'
+                    ? _toIso(_value.text)
+                    : _value.text.trim(),
+              ),
+            ],
+            motif: motif,
+          );
+          if (Get.isRegistered<OutboxService>()) {
+            await Get.find<OutboxService>().markSent(mutationId);
+          }
+        } on ApiException catch (e) {
+          if (!e.isNetwork) rethrow;
+          kept = true;
+        }
+      }
       HapticFeedback.mediumImpact();
       if (!mounted) return;
       setState(() {
@@ -154,7 +187,8 @@ class _MyFicheViewState extends State<MyFicheView> {
         _value.clear();
         _motif.clear();
       });
-      showToast('Demande envoyée à votre coopérative',
+      showToast(
+          kept ? 'offline.kept'.tr : 'Demande envoyée à votre coopérative',
           icon: Symbols.check_circle_rounded);
       _load();
       if (mounted) setState(() => _busy = false);

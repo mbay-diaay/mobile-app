@@ -8,6 +8,7 @@ import '../../core/app_text.dart';
 import '../../core/phone_sn.dart';
 import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
+import '../../services/offline.dart';
 import '../producer_space/space_data.dart';
 import '../../services/producer_me_service.dart';
 import '../../widgets/animations.dart';
@@ -54,7 +55,24 @@ class _ProducerCampaignsPageState extends State<ProducerCampaignsPage> {
     try {
       items.assignAll(await _me.campaigns());
     } on ApiException catch (e) {
-      error.value = e.userMessage;
+      final space =
+          Get.isRegistered<ProducerSpace>() ? Get.find<ProducerSpace>() : null;
+      if (space != null && space.campaigns.isNotEmpty) {
+        items.assignAll([
+          for (final c in space.campaigns)
+            {
+              'id': c.id,
+              'name': c.name,
+              'startDate': c.startDate,
+              'endDate': c.endDate,
+              'status': c.status,
+              'kind': c.personal ? 'personnelle' : '',
+            },
+        ]);
+        error.value = null;
+      } else {
+        error.value = e.userMessage;
+      }
     }
   }
 
@@ -74,18 +92,34 @@ class _ProducerCampaignsPageState extends State<ProducerCampaignsPage> {
         startNow: true,
       );
       await _load();
-      showToast('Période créée', icon: Symbols.check_circle_rounded);
+      showToast(appOffline ? 'offline.kept'.tr : 'Période créée',
+          icon: Symbols.check_circle_rounded);
     } on ApiException catch (e) {
       showToast(e.userMessage, icon: Symbols.error_rounded);
     }
   }
 
-  Future<void> _status(String id, String status) async {
+  Future<void> _status(Map<String, dynamic> e, String status) async {
     try {
-      await _me.patchCampaignStatus(id, status);
+      final space = Get.isRegistered<ProducerSpace>()
+          ? Get.find<ProducerSpace>()
+          : Get.put(ProducerSpace());
+      final kept = await space.setCampaignStatus(
+        Campaign.fromJson({
+          'id': e['id'],
+          'name': e['name'],
+          'startDate': e['startDate'],
+          'endDate': e['endDate'],
+          'status': e['status'],
+          'kind': e['kind'],
+        }),
+        status,
+      );
       await _load();
-    } on ApiException catch (e) {
-      showToast(e.userMessage, icon: Symbols.error_rounded);
+      showToast(kept ? 'offline.kept'.tr : 'Statut mis à jour',
+          icon: Symbols.check_circle_rounded);
+    } on ApiException catch (err) {
+      showToast(err.userMessage, icon: Symbols.error_rounded);
     }
   }
 
@@ -166,16 +200,14 @@ class _ProducerCampaignsPageState extends State<ProducerCampaignsPage> {
                                     e['kind'] == 'personal'))
                               Row(children: [
                                 TextButton(
-                                  onPressed: () =>
-                                      _status(e['id'].toString(), 'active'),
+                                  onPressed: () => _status(e, 'en cours'),
                                   child: Text('Démarrer',
                                       style: jakarta(12,
                                           weight: FontWeight.w700,
                                           color: AppColors.forest)),
                                 ),
                                 TextButton(
-                                  onPressed: () =>
-                                      _status(e['id'].toString(), 'closed'),
+                                  onPressed: () => _status(e, 'clôturée'),
                                   child: Text('Clôturer',
                                       style: jakarta(12,
                                           weight: FontWeight.w700,
@@ -221,7 +253,22 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
     try {
       items.assignAll(await _me.plans());
     } on ApiException catch (e) {
-      error.value = e.userMessage;
+      final space =
+          Get.isRegistered<ProducerSpace>() ? Get.find<ProducerSpace>() : null;
+      if (space != null && space.plans.isNotEmpty) {
+        items.assignAll([
+          for (final p in space.plans)
+            {
+              'id': p.id,
+              'campaign': p.campaign,
+              'status': p.status,
+              'lines': [for (final l in p.lines) l.raw],
+            },
+        ]);
+        error.value = null;
+      } else {
+        error.value = e.userMessage;
+      }
     }
   }
 
@@ -249,9 +296,12 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
     }
     try {
       final sowingMonth = isoMonth(sowingDate);
-      await _me.createPlan({
-        'campaign': campaign.text.trim(),
-        'lines': [
+      final space = Get.isRegistered<ProducerSpace>()
+          ? Get.find<ProducerSpace>()
+          : Get.put(ProducerSpace());
+      await space.savePlanLocal(
+        campaign: campaign.text.trim(),
+        lines: [
           {
             'crop': cropName,
             'areaHa': ha,
@@ -260,14 +310,17 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
             'sowingMonth': sowingMonth,
           }
         ],
-      });
+        notes: '',
+      );
       area.clear();
       expected.clear();
       await _load();
       showToast(
-        harvestEstimate == null
-            ? 'Plan enregistré'
-            : 'Plan enregistré, récolte estimée ${formatProducerDate(harvestEstimate!)}',
+        appOffline
+            ? 'offline.kept'.tr
+            : harvestEstimate == null
+                ? 'Plan enregistré'
+                : 'Plan enregistré, récolte estimée ${formatProducerDate(harvestEstimate!)}',
         icon: Symbols.check_circle_rounded,
       );
     } on ApiException catch (e) {
