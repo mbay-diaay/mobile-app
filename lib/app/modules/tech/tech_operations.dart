@@ -66,6 +66,12 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
     }
   }
 
+  Future<void> _saveOpsCache() => ReadCache.save('tech_operations', {
+        'upcoming': _upcoming,
+        'ops': _ops,
+        'plans': _plans.values.toList(),
+      });
+
   Future<void> _load() async {
     setState(() => _error = null);
     try {
@@ -252,116 +258,174 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
       for (final ph in (op['photos'] as List? ?? const []))
         ph is Map ? _s(ph['name']) : _s(ph)
     ];
-    final photos = photoNames.length;
     final changed = await _sheet<bool>(
       title: _cap(_s(op['kind'])),
       sub:
           '${_planLabel(_s(op['planId']), _n(op['lineIndex']).toInt())} · ${_date(op['doneAt'])}',
-      builder: (context, setState) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (op['harvestKg'] != null)
-            _Card(
-              child: _Row(
-                icon: Symbols.shopping_basket_rounded,
-                title: '${_int(_n(op['harvestKg']))} kg récoltés',
-              ),
-            ),
-          _Card(
-            onTap: photos >= 4
-                ? null
-                : () async {
-                    final file = await ImagePicker().pickImage(
-                        source: ImageSource.camera, imageQuality: 70);
-                    if (file == null) return;
-                    try {
-                      await _tech.uploadOperationPhoto(_s(op['id']), file.path);
-                      Get.back(result: true);
-                    } on ApiException catch (e) {
-                      _toastError(e);
-                    }
-                  },
-            child: _Row(
-              icon: Symbols.photo_camera_rounded,
-              title: '$photos / 4 photos',
-              sub: photos >= 4
-                  ? 'Le maximum est atteint.'
-                  : 'Touchez pour prendre une photo',
-              trailing: photos >= 4
-                  ? null
-                  : const Sym(Symbols.add_rounded,
-                      size: 24, color: AppColors.forest),
-            ),
-          ),
-          if (photos > 0)
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (var i = 0; i < photos; i++)
-                Pressable(
-                  onTap: () async {
-                    final ok = await confirmSheet(
-                      title: 'Retirer la photo ${i + 1} ?',
-                      message: 'La photo sera supprimée de cette opération.',
-                      confirmLabel: 'Retirer',
-                      destructive: true,
-                      icon: Symbols.delete_rounded,
-                    );
-                    if (!ok) return;
-                    try {
-                      await _tech.deleteOperationPhoto(
-                          _s(op['id']), photoNames[i]);
-                      Get.back(result: true);
-                    } on ApiException catch (e) {
-                      _toastError(e);
-                    }
-                  },
-                  child: _Pill('Photo ${i + 1}  ✕',
-                      bg: Colors.white, fg: AppColors.inkSoft),
+      builder: (context, setState) {
+        final photos = photoNames.length;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (op['harvestKg'] != null)
+              _Card(
+                child: _Row(
+                  icon: Symbols.shopping_basket_rounded,
+                  title: '${_int(_n(op['harvestKg']))} kg récoltés',
                 ),
-            ]),
-          const SizedBox(height: 12),
-          _Field(label: 'Note', controller: note, maxLines: 3),
-          SwipeCta.dark(
-            label: 'Glissez pour enregistrer la note',
-            busyLabel: 'Enregistrement…',
-            onConfirm: () async {
-              try {
-                await _tech
-                    .patchOperation(_s(op['id']), {'note': note.text.trim()});
-                Get.back(result: true);
-              } on ApiException catch (e) {
-                _toastError(e);
-              }
-            },
-          ),
-          const SizedBox(height: 10),
-          Center(
-            child: Pressable(
-              onTap: () async {
-                final ok = await confirmSheet(
-                  title: 'Supprimer cette opération ?',
-                  message: 'Elle disparaît du suivi de la culture.',
-                  confirmLabel: 'Supprimer',
-                  destructive: true,
-                  icon: Symbols.delete_rounded,
-                );
-                if (!ok) return;
-                final sent = await _queueHttp(
-                  mutationId: 'op-del:${_s(op['id'])}',
-                  method: 'DELETE',
-                  path: '/agronomy/operations/${_s(op['id'])}',
-                );
-                if (sent) Get.back(result: true);
-              },
-              child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Text('Supprimer l\'opération',
-                    style: jakarta(15,
-                        weight: FontWeight.w800, color: AppColors.redInk)),
+              ),
+            _Card(
+              onTap: photos >= 4
+                  ? null
+                  : () async {
+                      final file = await ImagePicker().pickImage(
+                          source: ImageSource.camera, imageQuality: 70);
+                      if (file == null) return;
+                      final opId = _s(op['id']);
+                      if (opId.isEmpty) {
+                        _toastError(const ApiException(
+                            'VALIDATION', 'Opération introuvable'));
+                        return;
+                      }
+                      final mutationId = 'op-photo:$opId:${const Uuid().v4()}';
+                      final stored = await _queueHttpFile(
+                        mutationId: mutationId,
+                        method: 'PUT',
+                        path: '/agronomy/operations/$opId/photos',
+                        filePath: file.path,
+                        side: 'operation',
+                      );
+                      if (stored == null) return;
+                      if (await _stillQueued(mutationId)) {
+                        final photosNow = [
+                          ...(op['photos'] as List? ?? const []),
+                          {
+                            'name': 'local:$mutationId',
+                            'localPath': stored,
+                          },
+                        ];
+                        op['photos'] = photosNow;
+                        photoNames.add('local:$mutationId');
+                        await _saveOpsCache();
+                        setState(() {});
+                        return;
+                      }
+                      Get.back(result: true);
+                    },
+              child: _Row(
+                icon: Symbols.photo_camera_rounded,
+                title: '$photos / 4 photos',
+                sub: photos >= 4
+                    ? 'Le maximum est atteint.'
+                    : 'Touchez pour prendre une photo',
+                trailing: photos >= 4
+                    ? null
+                    : const Sym(Symbols.add_rounded,
+                        size: 24, color: AppColors.forest),
               ),
             ),
-          ),
-        ],
-      ),
+            if (photos > 0)
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (var i = 0; i < photos; i++)
+                  Pressable(
+                    onTap: () async {
+                      final ok = await confirmSheet(
+                        title: 'Retirer la photo ${i + 1} ?',
+                        message: 'La photo sera supprimée de cette opération.',
+                        confirmLabel: 'Retirer',
+                        destructive: true,
+                        icon: Symbols.delete_rounded,
+                      );
+                      if (!ok) return;
+                      final slot = photoNames[i];
+                      if (slot.startsWith('local:')) {
+                        final mutationId = slot.substring('local:'.length);
+                        if (Get.isRegistered<OutboxService>()) {
+                          await Get.find<OutboxService>().markSent(mutationId);
+                        }
+                        photoNames.removeAt(i);
+                        op['photos'] = [
+                          for (final ph in (op['photos'] as List? ?? const []))
+                            if ((ph is Map ? _s(ph['name']) : _s(ph)) != slot)
+                              ph,
+                        ];
+                        await _saveOpsCache();
+                        setState(() {});
+                        return;
+                      }
+                      final sent = await _queueHttp(
+                        mutationId: 'op-photo-del:${_s(op['id'])}:$slot',
+                        method: 'DELETE',
+                        path:
+                            '/agronomy/operations/${_s(op['id'])}/photos/${Uri.encodeComponent(slot)}',
+                      );
+                      if (!sent) return;
+                      if (await _stillQueued(
+                          'op-photo-del:${_s(op['id'])}:$slot')) {
+                        photoNames.removeAt(i);
+                        op['photos'] = [
+                          for (final ph in (op['photos'] as List? ?? const []))
+                            if ((ph is Map ? _s(ph['name']) : _s(ph)) != slot)
+                              ph,
+                        ];
+                        await _saveOpsCache();
+                        setState(() {});
+                        return;
+                      }
+                      Get.back(result: true);
+                    },
+                    child: _Pill('Photo ${i + 1}  ✕',
+                        bg: Colors.white, fg: AppColors.inkSoft),
+                  ),
+              ]),
+            const SizedBox(height: 12),
+            _Field(label: 'Note', controller: note, maxLines: 3),
+            SwipeCta.dark(
+              label: 'Glissez pour enregistrer la note',
+              busyLabel: 'Enregistrement…',
+              onConfirm: () async {
+                final sent = await _queueHttp(
+                  mutationId: 'op-note:${_s(op['id'])}',
+                  method: 'PATCH',
+                  path: '/agronomy/operations/${_s(op['id'])}',
+                  body: {'note': note.text.trim()},
+                );
+                if (!sent) return;
+                op['note'] = note.text.trim();
+                await _saveOpsCache();
+                Get.back(result: true);
+              },
+            ),
+            const SizedBox(height: 10),
+            Center(
+              child: Pressable(
+                onTap: () async {
+                  final ok = await confirmSheet(
+                    title: 'Supprimer cette opération ?',
+                    message: 'Elle disparaît du suivi de la culture.',
+                    confirmLabel: 'Supprimer',
+                    destructive: true,
+                    icon: Symbols.delete_rounded,
+                  );
+                  if (!ok) return;
+                  final sent = await _queueHttp(
+                    mutationId: 'op-del:${_s(op['id'])}',
+                    method: 'DELETE',
+                    path: '/agronomy/operations/${_s(op['id'])}',
+                  );
+                  if (sent) Get.back(result: true);
+                },
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Text('Supprimer l\'opération',
+                      style: jakarta(15,
+                          weight: FontWeight.w800, color: AppColors.redInk)),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
     _disposeLater([note]);
     if (changed == true) {

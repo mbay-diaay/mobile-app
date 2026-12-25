@@ -633,18 +633,28 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
           label: 'Glissez pour enregistrer',
           busyLabel: 'Enregistrement…',
           onConfirm: () async {
-            try {
-              await _tech.updateDossier(widget.id, {
-                ...draft,
-                for (final e in fields.entries)
-                  e.key: e.key == 'age'
-                      ? int.tryParse(e.value.$2.text.trim())
-                      : e.value.$2.text.trim(),
+            final next = {
+              ...draft,
+              for (final e in fields.entries)
+                e.key: e.key == 'age'
+                    ? int.tryParse(e.value.$2.text.trim())
+                    : e.value.$2.text.trim(),
+            };
+            final sent = await _queueHttp(
+              mutationId: 'dossier-edit:${widget.id}',
+              method: 'PUT',
+              path: '/dossiers/${widget.id}',
+              body: {'draft': next},
+            );
+            if (!sent) return;
+            if (appOffline && _d != null) {
+              _d = {..._d!, 'draft': next};
+              await ReadCache.save('tech_dossier_${widget.id}', {
+                'dossier': _d,
+                'pieces': _pieces,
               });
-              Get.back(result: true);
-            } on ApiException catch (e) {
-              _toastError(e);
             }
+            Get.back(result: true);
           },
         ),
       ]),
@@ -674,13 +684,42 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
       imageQuality: 80,
     );
     if (file == null) return;
-    try {
-      await _tech.uploadDossierDocument(widget.id, file.path, kind: kind.id);
-      _toastOk('Pièce jointe');
-      await _load();
-    } on ApiException catch (e) {
-      _toastError(e);
+    final mutationId = 'tech-doc:${widget.id}:${const Uuid().v4()}';
+    final stored = await _queueHttpFile(
+      mutationId: mutationId,
+      method: 'POST',
+      path: '/dossiers/${widget.id}/files',
+      filePath: file.path,
+      side: kind.id,
+      fields: {'kind': kind.id},
+    );
+    if (stored == null) return;
+    if (await _stillQueued(mutationId) || _fromCache) {
+      final localId = 'local:$mutationId';
+      _pieces = [
+        ..._pieces,
+        {
+          'id': localId,
+          'kind': kind.id,
+          'name': 'Gardée sur le téléphone',
+          'localPath': stored,
+        },
+      ];
+      final ids = [
+        for (final e in (_d?['documentIds'] as List? ?? const [])) _s(e),
+        localId,
+      ];
+      if (_d != null) _d = {..._d!, 'documentIds': ids};
+      _links = {..._links, localId: stored};
+      await ReadCache.save('tech_dossier_${widget.id}', {
+        'dossier': _d,
+        'pieces': _pieces,
+      });
+      if (mounted) setState(() {});
+      return;
     }
+    _toastOk('Pièce jointe');
+    await _load();
   }
 
   Future<void> _removeDocument(String docId, int n) async {
@@ -692,17 +731,59 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
       icon: Symbols.delete_rounded,
     );
     if (!ok) return;
-    try {
-      await _tech.deleteDossierDocument(widget.id, docId);
-      await _load();
-    } on ApiException catch (e) {
-      _toastError(e);
+    if (docId.startsWith('local:')) {
+      final mutationId = docId.substring('local:'.length);
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().markSent(mutationId);
+      }
+      _dropLocalPiece(docId);
+      return;
     }
+    final sent = await _queueHttp(
+      mutationId: 'tech-doc-del:${widget.id}:$docId',
+      method: 'DELETE',
+      path: '/dossiers/${widget.id}/documents/$docId',
+    );
+    if (!sent) return;
+    if (appOffline || _fromCache) {
+      _dropLocalPiece(docId);
+      return;
+    }
+    await _load();
+  }
+
+  void _dropLocalPiece(String docId) {
+    _pieces = [
+      for (final p in _pieces)
+        if (_s(p['id']) != docId) p
+    ];
+    if (_d != null) {
+      _d = {
+        ..._d!,
+        'documentIds': [
+          for (final e in (_d!['documentIds'] as List? ?? const []))
+            if (_s(e) != docId) e,
+        ],
+      };
+    }
+    _links = {..._links}..remove(docId);
+    unawaited(ReadCache.save('tech_dossier_${widget.id}', {
+      'dossier': _d,
+      'pieces': _pieces,
+    }));
+    if (mounted) setState(() {});
   }
 
   Future<Map<String, String>> _loadLinks(List<String> documentIds) async {
     final links = <String, String>{};
     Future<void> one(String documentId) async {
+      if (documentId.startsWith('local:')) {
+        final local =
+            _pieces.firstWhereOrNull((p) => _s(p['id']) == documentId);
+        final path = _s(local?['localPath']);
+        if (path.isNotEmpty) links[documentId] = path;
+        return;
+      }
       try {
         links[documentId] = await _tech.dossierPieceLink(widget.id, documentId);
       } on ApiException catch (e) {
@@ -716,17 +797,23 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
 
   Future<void> _openPiece(String documentId) async {
     try {
-      final url = _links[documentId] ??
-          await _tech.dossierPieceLink(widget.id, documentId);
+      final local = _pieces.firstWhereOrNull((p) => _s(p['id']) == documentId);
+      final localPath = _s(local?['localPath']);
+      final url = localPath.isNotEmpty
+          ? localPath
+          : (_links[documentId] ??
+              await _tech.dossierPieceLink(widget.id, documentId));
       await Get.dialog(
         GestureDetector(
           onTap: Get.back,
           child: InteractiveViewer(
-            child: Image.network(url,
-                fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => Center(
-                    child: Text('Aperçu indisponible (document non image).',
-                        style: jakarta(13, color: Colors.white)))),
+            child: url.startsWith('http')
+                ? Image.network(url,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, __, ___) => Center(
+                        child: Text('Aperçu indisponible (document non image).',
+                            style: jakarta(13, color: Colors.white))))
+                : localPathImage(url, fit: BoxFit.contain),
           ),
         ),
         barrierColor: const Color(0xE60A140F),
@@ -737,15 +824,16 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
   }
 
   Future<void> _submit() async {
-    try {
-      final sent = await _tech.submitDossier(widget.id);
-      _toastOk(sent['status'] == 'approuvé'
-          ? 'Fiche validée : le producteur est enregistré'
-          : 'Dossier envoyé à la coopérative');
-      await _load();
-    } on ApiException catch (e) {
-      _toastError(e);
-    }
+    final sent = await _queueHttp(
+      mutationId: 'dossier-submit:${widget.id}',
+      method: 'POST',
+      path: '/dossiers/${widget.id}/submit',
+      body: {},
+    );
+    if (!sent) return;
+    if (await _stillQueued('dossier-submit:${widget.id}')) return;
+    _toastOk('Dossier envoyé à la coopérative');
+    await _load();
   }
 
   @override
@@ -1045,6 +1133,8 @@ class _PhotoTile extends StatelessWidget {
           child: Stack(fit: StackFit.expand, children: [
             if (url == null)
               _fallback()
+            else if (!url!.startsWith('http'))
+              localPathImage(url!, fit: BoxFit.cover)
             else
               Image.network(url!,
                   fit: BoxFit.cover,
