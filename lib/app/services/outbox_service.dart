@@ -390,7 +390,10 @@ class OutboxService extends GetxService {
             continue;
           }
           if (await _dropRefusedExpense(entry, e)) {
-            lastError.value = 'prod.money.expenseRefused'.tr;
+            lastError.value = Get.isRegistered<ProducerSpace>()
+                ? (Get.find<ProducerSpace>().lastExpenseRefusal.value ??
+                    'prod.money.expenseRefused'.tr)
+                : 'prod.money.expenseRefused'.tr;
             continue;
           }
           final msg = _readableFlushError(entry, e);
@@ -402,7 +405,7 @@ class OutboxService extends GetxService {
           final transient = missingRoute ||
               OutboxRetry.isTransient(msg) ||
               (e is ApiException && e.isNetwork);
-          final nextAttempts = transient ? attempts : attempts + 1;
+          final nextAttempts = attempts + 1;
           if (!transient && nextAttempts >= maxAttempts) {
             await _db.markOutbox(entry.id,
                 status: 'dead',
@@ -410,8 +413,7 @@ class OutboxService extends GetxService {
                 attempts: nextAttempts,
                 clearNextAttempt: true);
           } else {
-            final wait =
-                OutboxRetry.delayFor(transient ? attempts + 1 : nextAttempts);
+            final wait = OutboxRetry.delayFor(nextAttempts);
             final nextAt = DateTime.now().add(wait);
             await _db.markOutbox(
               entry.id,

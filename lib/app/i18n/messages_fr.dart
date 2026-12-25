@@ -569,6 +569,11 @@ const Map<String, String> messagesFr = {
       'Les intérêts ne sont pas fournis par le serveur.',
   'prod.money.expenseRefused':
       'Cette charge a été refusée. Elle ne compte plus dans vos totaux.',
+  'prod.money.expenseRefusedDetail':
+      'Charge refusée : @amount pour @crop. @reason Corrigez la saisie puis renvoyez-la.',
+  'prod.money.expenseRefusedCropUnknown': 'une culture',
+  'prod.money.expenseCorrect': 'Corriger et renvoyer',
+  'prod.money.expenseDismiss': 'Masquer ce message',
 
   // Parcelles / campagnes chrome
   'prod.plots.title': 'Mes parcelles',
@@ -610,6 +615,14 @@ const Map<String, String> messagesFr = {
       'La période a été refusée. Votre plan est gardé sur le téléphone. Vous pouvez le rattacher à une autre période ou choisir un autre nom.',
   'prod.campaigns.reattachPlan': 'Rattacher le plan',
   'prod.campaigns.renamePeriod': 'Choisir un autre nom',
+  'prod.campaigns.pickPeriod': 'Choisissez la période',
+  'prod.campaigns.periodMine': 'Ma période',
+  'prod.campaigns.periodCoop': 'Période de la coopérative',
+  'prod.campaigns.planReattached': 'Plan rattaché à la période choisie.',
+  'prod.campaigns.planExists':
+      'Cette période a déjà un plan. Choisissez une autre période.',
+  'prod.campaigns.reattachFailed':
+      'Le plan n\'a pas pu être rattaché. Réessayez.',
   'prod.survey.planCrop': 'Planifier la culture',
   'prod.harvest.unknownDuration':
       'Durée de production inconnue pour cette culture : aucune date de récolte n\'est proposée.',

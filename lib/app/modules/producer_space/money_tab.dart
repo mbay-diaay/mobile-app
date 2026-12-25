@@ -279,6 +279,78 @@ class _AddButton extends StatelessWidget {
 
 // ── Charges ──────────────────────────────────────────────────────────────────
 
+/// Refus d'une charge au retour du réseau : montant, culture, raison, correction.
+class _ExpenseRefusalBanner extends StatelessWidget {
+  const _ExpenseRefusalBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final d = Get.find<ProducerSpace>();
+    return Obx(() {
+      final notice = d.lastExpenseRefusalNotice.value;
+      if (notice == null) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: SpaceCard(
+          color: AppColors.redSoft,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                  'prod.money.expenseRefusedDetail'.trParams({
+                    'amount': fcfa(notice.amount),
+                    'crop': notice.crop.isEmpty
+                        ? 'prod.money.expenseRefusedCropUnknown'.tr
+                        : notice.crop,
+                    'reason': notice.reason,
+                  }),
+                  style: jakarta(13.5,
+                      weight: FontWeight.w700,
+                      color: AppColors.redInk,
+                      height: 1.4)),
+              const SizedBox(height: 10),
+              Pressable(
+                onTap: () {
+                  Get.toNamed(Routes.producerExpenseNew, arguments: {
+                    'restore': notice.body,
+                    if ('${notice.body['plotCode'] ?? ''}'.trim().isNotEmpty)
+                      'plotCode': notice.body['plotCode'],
+                    if ('${notice.body['plotClientId'] ?? ''}'
+                        .trim()
+                        .isNotEmpty)
+                      'plotClientId': notice.body['plotClientId'],
+                    if ('${notice.body['plotId'] ?? ''}'.trim().isNotEmpty)
+                      'plotId': notice.body['plotId'],
+                  });
+                },
+                child: Container(
+                  height: 44,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: AppColors.forest,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Text('prod.money.expenseCorrect'.tr,
+                      style: jakarta(13.5,
+                          weight: FontWeight.w800, color: Colors.white)),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Pressable(
+                onTap: d.clearExpenseRefusal,
+                child: Text('prod.money.expenseDismiss'.tr,
+                    textAlign: TextAlign.center,
+                    style: jakarta(13,
+                        weight: FontWeight.w700, color: AppColors.redInk)),
+              ),
+            ],
+          ),
+        ),
+      );
+    });
+  }
+}
+
 class _ExpensesList extends StatelessWidget {
   const _ExpensesList();
 
@@ -293,9 +365,15 @@ class _ExpensesList extends StatelessWidget {
       final total = expensesTotalOf(list);
       return _ListFrame(
         isEmpty: all.isEmpty,
-        top: _AddButton(
-          label: 'prod.home.tileExpense'.tr,
-          onTap: () => Get.toNamed(Routes.producerExpenseNew),
+        top: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const _ExpenseRefusalBanner(),
+            _AddButton(
+              label: 'prod.home.tileExpense'.tr,
+              onTap: () => Get.toNamed(Routes.producerExpenseNew),
+            ),
+          ],
         ),
         empty: SpaceEmpty(
           icon: Symbols.receipt_long_rounded,

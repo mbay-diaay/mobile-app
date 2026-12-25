@@ -526,6 +526,11 @@ const Map<String, String> brouillonsWo = {
       'Intérêts yuñu xayma ci taux bi: @amount. Du montant bu serveur joxe.',
   'prod.money.creditInterestMissing': 'Serveur bi joxewul intérêts yi.',
   'prod.money.expenseRefused': 'Njég bii nanguwuñu ko. Du bokk ci sa total yi.',
+  'prod.money.expenseRefusedDetail':
+      'Njég biñu nanguwul: @amount ngir @crop. @reason Soppi bind bi te yónneewaat.',
+  'prod.money.expenseRefusedCropUnknown': 'am meññeef',
+  'prod.money.expenseCorrect': 'Soppi te yónneewaat',
+  'prod.money.expenseDismiss': 'Nëbb bataaxal bii',
 
   // Parcelles / campagnes
   'prod.plots.title': 'Samay tool',
@@ -567,6 +572,13 @@ const Map<String, String> brouillonsWo = {
       'Jamono bi nanguwuñu ko. Plan bi des na ci telefon bi. Man nga ko boole ci beneen jamono walla tànn beneen tur.',
   'prod.campaigns.reattachPlan': 'Boole plan bi',
   'prod.campaigns.renamePeriod': 'Tànn beneen tur',
+  'prod.campaigns.pickPeriod': 'Tànnal jamono bi',
+  'prod.campaigns.periodMine': 'Sama jamono',
+  'prod.campaigns.periodCoop': 'Jamonoy cooperative',
+  'prod.campaigns.planReattached':
+      'Plan bi boole nañu ko ci jamono bi nga tànn.',
+  'prod.campaigns.planExists': 'Jamono bii am na plan. Tànnal beneen jamono.',
+  'prod.campaigns.reattachFailed': 'Plan bi mëneesu ko boole. Jéemaatal.',
   'prod.survey.planCrop': 'Tëral meññeef mi',
   'prod.harvest.unknownDuration':
       'Xamunu nanu ñaata weer la meññeef mii di am : bésu góob duñu ko jox.',

@@ -61,6 +61,25 @@ class _ExpenseFormViewState extends State<ExpenseFormView> {
   late final String _plotClientId = '${_args['plotClientId'] ?? ''}'.trim();
 
   @override
+  void initState() {
+    super.initState();
+    final restore = _args['restore'];
+    if (restore is Map) {
+      final crop = '${restore['crop'] ?? ''}'.trim();
+      if (crop.isNotEmpty) _crop = crop;
+      final category = '${restore['category'] ?? ''}'.trim();
+      if (category.isNotEmpty) _category = category;
+      final campaign = '${restore['campaign'] ?? ''}'.trim();
+      if (campaign.isNotEmpty) _campaign = campaign;
+      final amount = restore['amountFcfa'];
+      if (amount != null) _amount.text = '$amount';
+      _label.text = '${restore['label'] ?? ''}';
+      final date = DateTime.tryParse('${restore['expenseDate'] ?? ''}');
+      if (date != null) _date = date;
+    }
+  }
+
+  @override
   void dispose() {
     _amount.dispose();
     _label.dispose();

@@ -187,6 +187,7 @@ class PlanFormViewState extends State<PlanFormView> {
   bool _plotsNeverLoaded = false;
   Worker? _plotsWatch;
   String? _selectedSurveyPlotKey;
+  bool _applyingSurveyPlot = false;
 
   /// Mes parcelles : celles de la coopérative (API, ou citées dans mes plans)
   /// puis celles relevées sur ce téléphone.
@@ -328,14 +329,13 @@ class PlanFormViewState extends State<PlanFormView> {
         : (open.isEmpty ? null : open.first.name));
     MyPlots.init().then((_) {
       if (mounted) setState(() {});
+      _tryApplyPendingPlot();
     });
     // Une parcelle relevée pendant le plan apparaît tout de suite.
     _plotsWatch = ever(Get.find<SessionService>().plots, (_) {
       if (mounted) setState(() {});
-      final pending = PlanFormHold.pendingPlot;
-      if (pending != null) applySurveyedPlot(pending);
+      _tryApplyPendingPlot();
     });
-    _loadServerPlots();
     final args = Get.arguments;
     if (args is Map &&
         ('${args['plotClientId'] ?? ''}'.trim().isNotEmpty ||
@@ -343,6 +343,15 @@ class PlanFormViewState extends State<PlanFormView> {
             '${args['plotCode'] ?? ''}'.trim().isNotEmpty)) {
       PlanFormHold.pendingPlot = Map<String, dynamic>.from(args);
     }
+    _loadServerPlots().then((_) => _tryApplyPendingPlot());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _tryApplyPendingPlot();
+    });
+  }
+
+  void _tryApplyPendingPlot() {
+    final pending = PlanFormHold.pendingPlot;
+    if (pending != null) applySurveyedPlot(pending);
   }
 
   @override
@@ -360,27 +369,40 @@ class PlanFormViewState extends State<PlanFormView> {
     final clientId = '${plot['plotClientId'] ?? ''}'.trim();
     final remoteId = '${plot['plotId'] ?? ''}'.trim();
     final code = '${plot['plotCode'] ?? ''}'.trim();
+    final hasId = remoteId.isNotEmpty || clientId.isNotEmpty;
     final match = _plots.where((p) {
       if (remoteId.isNotEmpty &&
           (p.serverId == remoteId || p.key == remoteId)) {
         return true;
       }
       if (clientId.isNotEmpty &&
-          (p.key == 'local:$clientId' || p.key == clientId)) {
+          (p.key == 'local:$clientId' ||
+              p.key == clientId ||
+              p.serverId == clientId)) {
         return true;
       }
-      if (code.isNotEmpty && p.title.contains(code)) return true;
+      if (!hasId && code.isNotEmpty && p.title.contains(code)) return true;
       return false;
     }).firstOrNull;
     if (match == null) {
       setState(() {});
       return;
     }
+    if (_applyingSurveyPlot) return;
+    _applyingSurveyPlot = true;
     PlanFormHold.pendingPlot = null;
     _selectedSurveyPlotKey = match.key;
     setState(() {});
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _editLine(null, match.key);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) {
+        _applyingSurveyPlot = false;
+        return;
+      }
+      try {
+        await _editLine(null, match.key);
+      } finally {
+        _applyingSurveyPlot = false;
+      }
     });
   }
 
@@ -423,12 +445,10 @@ class PlanFormViewState extends State<PlanFormView> {
   }
 
   Future<void> _editLine([int? index, String? plotKey]) async {
-    final seed = index == null && plotKey != null
-        ? _Line(crop: '', areaHa: 0, plotKey: plotKey)
-        : (index == null ? null : lines[index]);
     final res = await Get.bottomSheet<_Line?>(
       _LineSheet(
-        line: seed,
+        line: index == null ? null : lines[index],
+        initialPlotKey: index == null ? plotKey : null,
         plots: _plots,
         used: _usedExcept(index),
         onSurvey: () {
@@ -1697,10 +1717,12 @@ class _PlotChoice extends StatelessWidget {
 class _LineSheet extends StatefulWidget {
   const _LineSheet(
       {this.line,
+      this.initialPlotKey,
       required this.plots,
       required this.used,
       required this.onSurvey});
   final _Line? line;
+  final String? initialPlotKey;
   final List<_PlotOpt> plots;
 
   /// Surface déjà prise sur chaque parcelle par les autres cultures du plan.
@@ -1719,7 +1741,9 @@ class _LineSheetState extends State<_LineSheet> {
       text: widget.line == null ? '' : _ha(widget.line!.areaHa));
   late String plotKey = widget.line?.plotKey.isNotEmpty == true
       ? widget.line!.plotKey
-      : (widget.plots.length == 1 ? widget.plots.first.key : '');
+      : ((widget.initialPlotKey ?? '').isNotEmpty
+          ? widget.initialPlotKey!
+          : (widget.plots.length == 1 ? widget.plots.first.key : ''));
 
   /// Toute la surface libre de la parcelle (sinon « une partie »).
   late bool whole = widget.line == null ||

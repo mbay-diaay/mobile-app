@@ -23,6 +23,7 @@ import 'money_forms.dart'
         SlashDateFormatter,
         SpaceFormScaffold;
 import 'plan_form.dart';
+import '../../widgets/choice_sheet.dart';
 import 'producer_shell.dart' show ProducerShellController;
 import '../../data/crop_cycle.dart';
 import 'money_filter.dart';
@@ -254,6 +255,7 @@ class _CampaignListState extends State<_CampaignList> {
   Widget build(BuildContext context) {
     final d = Get.find<ProducerSpace>();
     return Obx(() {
+      d.plans.length;
       final all = d.campaigns.toList();
       final counts = [
         for (var f = 0; f < _filters.length; f++)
@@ -281,7 +283,8 @@ class _CampaignListState extends State<_CampaignList> {
               ],
             ]),
           ),
-          if (d.planNeedsPeriodNotice.value != null) ...[
+          if (d.heldPlans.isNotEmpty ||
+              d.planNeedsPeriodNotice.value != null) ...[
             const _PlanKeptBanner(),
             const SizedBox(height: 12),
           ],
@@ -1677,39 +1680,84 @@ class _PlanKeptBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final d = Get.find<ProducerSpace>();
     return Obx(() {
-      final id = d.planNeedsPeriodNotice.value;
-      final plan = d.plans.firstWhereOrNull((p) => p.id == id);
-      if (plan == null) return const SizedBox.shrink();
-      return SpaceCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('prod.campaigns.planKeptAfterRefuse'.tr,
-                style: jakarta(13.5, color: AppColors.ink, height: 1.4)),
-            const SizedBox(height: 10),
-            _RowButton(
-              icon: Symbols.link_rounded,
-              label: 'prod.campaigns.reattachPlan'.tr,
-              dark: true,
-              onTap: () async {
-                final other =
-                    d.campaigns.firstWhereOrNull((c) => c.status != 'clôturée');
-                if (other == null) {
-                  await showNewCampaignSheet(startNow: false);
-                  return;
-                }
-                await d.reattachPlan(plan, other);
-              },
-            ),
-            const SizedBox(height: 8),
-            _RowButton(
-              icon: Symbols.edit_rounded,
-              label: 'prod.campaigns.renamePeriod'.tr,
-              onTap: () => showNewCampaignSheet(startNow: false),
+      final held = d.heldPlans;
+      if (held.isEmpty) return const SizedBox.shrink();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (i, plan) in held.indexed) ...[
+            if (i > 0) const SizedBox(height: 10),
+            SpaceCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('prod.campaigns.planKeptAfterRefuse'.tr,
+                      style: jakarta(13.5, color: AppColors.ink, height: 1.4)),
+                  if (plan.lines.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(plan.lines.map((l) => l.crop).join(', '),
+                        style: jakarta(13,
+                            weight: FontWeight.w700, color: AppColors.forest)),
+                  ],
+                  const SizedBox(height: 10),
+                  _RowButton(
+                    icon: Symbols.link_rounded,
+                    label: 'prod.campaigns.reattachPlan'.tr,
+                    dark: true,
+                    onTap: () => _reattachHeldPlan(d, plan),
+                  ),
+                  const SizedBox(height: 8),
+                  _RowButton(
+                    icon: Symbols.edit_rounded,
+                    label: 'prod.campaigns.renamePeriod'.tr,
+                    onTap: () => showNewCampaignSheet(startNow: false),
+                  ),
+                ],
+              ),
             ),
           ],
-        ),
+        ],
       );
     });
+  }
+}
+
+Future<void> _reattachHeldPlan(ProducerSpace d, Plan plan) async {
+  final open = [
+    for (final c in d.campaigns)
+      if (c.status != 'clôturée') c
+  ];
+  if (open.isEmpty) {
+    await showNewCampaignSheet(startNow: false);
+    return;
+  }
+  final picked = await showChoiceSheet(
+    title: 'prod.campaigns.pickPeriod'.tr,
+    items: [
+      for (final c in open)
+        ChoiceItem(
+          id: c.id,
+          label: c.name,
+          subtitle: c.personal
+              ? 'prod.campaigns.periodMine'.tr
+              : 'prod.campaigns.periodCoop'.tr,
+        ),
+    ],
+  );
+  if (picked == null) return;
+  final period = open.firstWhereOrNull((c) => c.id == picked);
+  if (period == null) return;
+  try {
+    await d.reattachPlan(plan, period);
+    showToast('prod.campaigns.planReattached'.tr,
+        icon: Symbols.check_circle_rounded);
+  } on ApiException catch (e) {
+    showToast(
+        e.code == 'PLAN_EXISTS'
+            ? 'prod.campaigns.planExists'.tr
+            : e.userMessage,
+        icon: Symbols.error_rounded);
+  } catch (_) {
+    showToast('prod.campaigns.reattachFailed'.tr, icon: Symbols.error_rounded);
   }
 }
