@@ -197,7 +197,8 @@ class ProducerMeService extends GetxService {
     final data = await _client.post('/me/plots', body: {
       'mode': gps ? 'gps' : 'declaree',
       'areaHa': double.parse(areaHa.clamp(0.01, 1000).toStringAsFixed(4)),
-      if (lat != null && lng != null) 'centroid': {'lat': lat, 'lng': lng},
+      if (gps && lat != null && lng != null)
+        'centroid': {'lat': lat, 'lng': lng},
       if (gps) 'contour': contour,
       if (landmark.trim().isNotEmpty) 'landmark': landmark.trim(),
     });

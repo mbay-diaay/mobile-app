@@ -27,9 +27,13 @@ bool expenseNeedsPlotId(Map body, [Map? payload]) {
 }
 
 /// `OwnPlotDto` / `SurveyPlotDto` : pas de `clientId` ni `clientMutationId`.
+/// En saisie déclarée, pas de centroid : la surface suffit, sans position inventée.
 Map<String, dynamic> plotBodyForApi(Map body) {
   final out = Map<String, dynamic>.from(body);
   out.remove('clientId');
   out.remove('clientMutationId');
+  if ('${out['mode'] ?? ''}' == 'declaree') {
+    out.remove('centroid');
+  }
   return out;
 }

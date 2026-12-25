@@ -436,7 +436,10 @@ class OutboxService extends GetxService {
       if (!_closed && Get.isRegistered<ProducerSpace>()) {
         await Get.find<ProducerSpace>().absorbReconciledIds();
       }
-      if (!_closed) _scheduleRetry(soonestRetry);
+      if (!_closed) {
+        soonestRetry ??= await _soonestDueRetry();
+        _scheduleRetry(soonestRetry);
+      }
     }
     return ok;
   }
@@ -784,6 +787,36 @@ class OutboxService extends GetxService {
     });
   }
 
+  /// Premier délai de file (2 s) : un essai manqué n'attend pas le redémarrage.
+  void scheduleRetrySoon() {
+    if (_closed) return;
+    _scheduleRetry(DateTime.now().add(OutboxRetry.delayFor(1)));
+  }
+
+  /// Entrées encore dues (ex. démarrage de période mis en file pendant le flush).
+  Future<DateTime?> _soonestDueRetry() async {
+    if (Get.isRegistered<NetworkService>() &&
+        !Get.find<NetworkService>().online.value) {
+      return null;
+    }
+    try {
+      DateTime? soonest;
+      final now = DateTime.now();
+      for (final e in await _db.pendingOutbox()) {
+        if (e.nextAttemptAt != null && e.nextAttemptAt!.isAfter(now)) {
+          soonest = _earlier(soonest, e.nextAttemptAt);
+          continue;
+        }
+        soonest = _earlier(soonest,
+            now.add(OutboxRetry.delayFor(e.attempts <= 0 ? 1 : e.attempts)));
+      }
+      return soonest;
+    } catch (e) {
+      debugPrint('[ERROR][OutboxService._soonestDueRetry] $e');
+      return null;
+    }
+  }
+
   int _attemptsOf(OutboxEntry entry) {
     if (entry.attempts > 0) return entry.attempts;
     final err = entry.lastError ?? '';
@@ -1102,6 +1135,7 @@ class OutboxService extends GetxService {
         try {
           await _client
               .patch('/me/campaigns/$id/status', body: {'status': 'en cours'});
+          await _applyCampaignStatus(id, 'en cours');
         } catch (e) {
           await enqueueOrReplace(
             clientMutationId: 'me-campaign-status:$id',
@@ -1132,9 +1166,27 @@ class OutboxService extends GetxService {
       return;
     }
     if (operation == 'status') {
-      await _client.patch('/me/campaigns/$id/status',
-          body: payload['body'] as Map<String, dynamic>? ?? const {});
+      final body = payload['body'] as Map<String, dynamic>? ?? const {};
+      await _client.patch('/me/campaigns/$id/status', body: body);
+      await _applyCampaignStatus(id, '${body['status'] ?? ''}');
     }
+  }
+
+  Future<void> _applyCampaignStatus(String id, String status) async {
+    if (status.isEmpty || !Get.isRegistered<ProducerSpace>()) return;
+    final space = Get.find<ProducerSpace>();
+    final i = space.campaigns.indexWhere((c) => c.id == id);
+    if (i < 0) return;
+    final c = space.campaigns[i];
+    space.campaigns[i] = Campaign.fromJson({
+      'id': c.id,
+      'name': c.name,
+      'startDate': c.startDate,
+      'endDate': c.endDate,
+      'status': status,
+      'kind': c.personal ? 'personnelle' : '',
+    });
+    await space.persistCampaigns();
   }
 
   Future<void> _sendMePlan(

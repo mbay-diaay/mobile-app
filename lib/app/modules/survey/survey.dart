@@ -426,16 +426,18 @@ class SurveyController extends GetxController {
         AppColors.amberInk,
         areaHa: ha,
         clientId: plotClientId);
-    // La parcelle doit avoir une position pour figurer sur la carte.
+    // Sans GPS, on dessine une forme locale : aucune position inventée n'est gardée.
     final fix = _origin;
     final corners = await _testCorners(
         ha, fix == null ? null : LatLng(fix.latitude, fix.longitude));
     _showDone(
-        plot.copyWith(
-            lat: corners.fold<double>(0, (sum, c) => sum + c.latitude) /
-                corners.length,
-            lng: corners.fold<double>(0, (sum, c) => sum + c.longitude) /
-                corners.length),
+        fix == null
+            ? plot
+            : plot.copyWith(
+                lat: corners.fold<double>(0, (sum, c) => sum + c.latitude) /
+                    corners.length,
+                lng: corners.fold<double>(0, (sum, c) => sum + c.longitude) /
+                    corners.length),
         contour: [for (final c in corners) geo.LatLng(c.latitude, c.longitude)],
         estimated: true);
   }

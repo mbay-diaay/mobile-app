@@ -8,6 +8,7 @@ import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
+import '../../services/network_service.dart';
 import '../../services/outbox_service.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
@@ -163,7 +164,7 @@ class _MyPlotsPanelState extends State<MyPlotsPanel> {
                       size: 15, color: AppColors.faint),
                   const SizedBox(width: 6),
                   Expanded(
-                    child: Text('prod.plots.localKept'.tr,
+                    child: Text(_localSendHint(plots),
                         style: jakarta(11.5, color: AppColors.muted)),
                   ),
                 ]),
@@ -174,6 +175,15 @@ class _MyPlotsPanelState extends State<MyPlotsPanel> {
       );
     });
   }
+}
+
+String _localSendHint(List<Plot> plots) {
+  final pending = plots.where((p) => p.remoteId == null).length;
+  if (pending == 0) return 'prod.plots.localSent'.tr;
+  if (pending < plots.length) return 'prod.plots.localPartial'.tr;
+  final offline = Get.isRegistered<NetworkService>() &&
+      !Get.find<NetworkService>().online.value;
+  return offline ? 'prod.plots.localKept'.tr : 'prod.plots.localSending'.tr;
 }
 
 class _PlotRow extends StatelessWidget {

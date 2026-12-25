@@ -177,7 +177,7 @@ class PlanFormViewState extends State<PlanFormView> {
   String? error;
   bool _saving = false;
 
-  /// Étape affichée : 0 saison, 1 cultures, 2 vérifier.
+  /// Étape affichée : 0 période, 1 cultures, 2 vérifier.
   int step = 0;
   bool forward = true;
 
@@ -189,45 +189,73 @@ class PlanFormViewState extends State<PlanFormView> {
   String? _selectedSurveyPlotKey;
   bool _applyingSurveyPlot = false;
 
-  /// Mes parcelles : celles de la coopérative (API, ou citées dans mes plans)
-  /// puis celles relevées sur ce téléphone.
+  /// Mes parcelles : d'abord celles relevées ici, puis celles de la coopérative.
   List<_PlotOpt> get _plots {
-    final out = <_PlotOpt>[..._serverPlots];
-    final seen = {for (final p in out) p.key};
-    for (final p in d.plans) {
-      for (final l in p.lines) {
-        final id = _Line._serverPlotId(l);
-        if (id == null || !seen.add(id)) continue;
-        out.add(_PlotOpt(
-            key: id,
-            serverId: id,
-            title: l.plotCode.isEmpty ? 'Parcelle' : 'Parcelle ${l.plotCode}',
-            ha: 0,
-            phone: false));
-      }
+    final local = MyPlots.list();
+    final localIds = <String>{
+      for (final p in local) ...[
+        p.localId,
+        'local:${p.localId}',
+        if (p.remoteId != null) p.remoteId!,
+        p.code,
+      ]
+    };
+    bool mine(String? id) =>
+        id != null && id.isNotEmpty && localIds.contains(id);
+
+    final out = <_PlotOpt>[];
+    final seen = <String>{};
+    void add(_PlotOpt p) {
+      if (p.key.isEmpty || !seen.add(p.key)) return;
+      if (p.serverId != null && p.serverId!.isNotEmpty) seen.add(p.serverId!);
+      out.add(p);
     }
-    for (final p in MyPlots.registered()) {
-      final key = p.remoteId ?? p.localId;
-      if (!seen.add(key)) continue;
-      out.add(_PlotOpt(
-          key: key,
-          serverId: p.remoteId,
-          title: p.title,
-          ha: p.areaHa,
-          phone: false));
-    }
-    for (final p in MyPlots.list()) {
-      final key = p.remoteId ?? 'local:${p.localId}';
-      if (!seen.add(key)) continue;
-      out.add(_PlotOpt(
-          key: key,
+
+    for (final p in local) {
+      add(_PlotOpt(
+          key: p.remoteId ?? 'local:${p.localId}',
           serverId: p.remoteId,
           title: p.title,
           ha: p.areaHa,
           phone: true));
     }
+    for (final p in _serverPlots) {
+      if (mine(p.key) || mine(p.serverId)) continue;
+      add(p);
+    }
+    for (final p in MyPlots.registered()) {
+      if (mine(p.remoteId) || mine(p.localId)) continue;
+      add(_PlotOpt(
+          key: p.remoteId ?? p.localId,
+          serverId: p.remoteId,
+          title: p.title,
+          ha: p.areaHa,
+          phone: false));
+    }
+    for (final plan in d.plans) {
+      for (final l in plan.lines) {
+        final id = _Line._serverPlotId(l);
+        if (id == null || seen.contains(id) || mine(id)) continue;
+        final known = [
+          ...MyPlots.registered(),
+          ...local,
+        ].firstWhereOrNull(
+            (p) => p.remoteId == id || p.localId == id || p.code == l.plotCode);
+        add(_PlotOpt(
+            key: id,
+            serverId: id,
+            title: known?.title ??
+                (l.plotCode.isEmpty ? 'Parcelle' : 'Parcelle ${l.plotCode}'),
+            ha: known?.areaHa ?? 0,
+            phone: known?.surveyedHere ?? false));
+      }
+    }
     return out;
   }
+
+  /// Visible pour les tests : classement des parcelles du formulaire.
+  List<({String title, double ha, bool phone})> get debugPlotChoices =>
+      [for (final p in _plots) (title: p.title, ha: p.ha, phone: p.phone)];
 
   /// Surface déjà prise sur chaque parcelle par les autres lignes du plan.
   Map<String, double> _usedExcept(int? index) {
@@ -249,13 +277,15 @@ class PlanFormViewState extends State<PlanFormView> {
           _plotsNeverLoaded = cached.isEmpty && MyPlots.list().isEmpty;
           _serverPlots = [
             for (final p in cached)
-              _PlotOpt(
-                key: p.remoteId ?? p.localId,
-                serverId: p.remoteId,
-                title: p.title,
-                ha: p.areaHa,
-                phone: false,
-              ),
+              if (MyPlots.list().every(
+                  (m) => m.remoteId != p.remoteId && m.localId != p.localId))
+                _PlotOpt(
+                  key: p.remoteId ?? p.localId,
+                  serverId: p.remoteId,
+                  title: p.title,
+                  ha: p.areaHa,
+                  phone: false,
+                ),
           ];
         });
         return;
@@ -268,9 +298,14 @@ class PlanFormViewState extends State<PlanFormView> {
       setState(() {
         _plotsFromCache = false;
         _plotsNeverLoaded = false;
+        final localRemote = {
+          for (final p in MyPlots.list())
+            if (p.remoteId != null) p.remoteId!
+        };
         _serverPlots = [
           for (final m in items)
-            if ('${m['id'] ?? ''}'.isNotEmpty)
+            if ('${m['id'] ?? ''}'.isNotEmpty &&
+                !localRemote.contains('${m['id']}'))
               _PlotOpt(
                 key: '${m['id']}',
                 serverId: '${m['id']}',
@@ -290,13 +325,15 @@ class PlanFormViewState extends State<PlanFormView> {
         _plotsNeverLoaded = cached.isEmpty && MyPlots.list().isEmpty;
         _serverPlots = [
           for (final p in cached)
-            _PlotOpt(
-              key: p.remoteId ?? p.localId,
-              serverId: p.remoteId,
-              title: p.title,
-              ha: p.areaHa,
-              phone: false,
-            ),
+            if (MyPlots.list().every(
+                (m) => m.remoteId != p.remoteId && m.localId != p.localId))
+              _PlotOpt(
+                key: p.remoteId ?? p.localId,
+                serverId: p.remoteId,
+                title: p.title,
+                ha: p.areaHa,
+                phone: false,
+              ),
         ];
       });
     }
@@ -429,6 +466,12 @@ class PlanFormViewState extends State<PlanFormView> {
   /// Visible pour les tests : parcelle choisie après le relevé.
   String? get debugSelectedPlotKey => _selectedSurveyPlotKey;
 
+  /// Visible pour les tests : aller à une étape du formulaire.
+  void debugGo(int to) => _go(to);
+
+  /// Visible pour les tests : enregistrer le plan comme le ferait le glisser.
+  Future<void> debugSave() => _save();
+
   /// Change de période : reprend le plan existant s'il y en a un.
   void _select(String? name, {bool force = false}) {
     if (!force && name != null && name == campaign && lines.isNotEmpty) return;
@@ -495,9 +538,8 @@ class PlanFormViewState extends State<PlanFormView> {
         lines: [for (final l in lines) l.toJson()],
         notes: notes.text.trim(),
       );
-      showToast(appOffline ? 'offline.kept'.tr : 'Plan enregistré',
-          icon: Symbols.check_circle_rounded);
-      Get.back(result: true);
+      closeThenToast(appOffline ? 'offline.kept'.tr : 'Plan enregistré',
+          icon: Symbols.check_circle_rounded, result: true);
     } on ApiException catch (e) {
       if (e.code == 'PLAN_EXISTS') {
         // L'API renvoie l'id du plan existant : on le recharge pour le compléter.
@@ -561,7 +603,7 @@ class PlanFormViewState extends State<PlanFormView> {
   void _back() => step == 0 ? Get.back<void>() : _go(step - 1);
 
   static const _titles = [
-    'Pour quelle saison ?',
+    'Pour quelle période ?',
     'Qu\'allez-vous semer ?',
     'Vérifiez votre plan',
   ];
@@ -761,7 +803,7 @@ class PlanFormViewState extends State<PlanFormView> {
     );
   }
 
-  // ── Étape 1 : la saison
+  // ── Étape 1 : la période
   Widget _seasonStep(List<Campaign> open, Campaign? selected) {
     final w = MediaQuery.sizeOf(context).width;
     return ListView(
@@ -1472,8 +1514,6 @@ class _LineRow extends StatelessWidget {
                       if (l.plotTitle.isNotEmpty) _cap(l.plotTitle),
                       '${_ha(l.areaHa)} ha',
                       l.sowingLabel,
-                      if (l.expectedKg != null)
-                        '${fcfa(l.expectedKg!, unit: false)} kg prévus',
                     ].join(uiSep),
                     style: jakarta(12.5, color: AppColors.inkSoft)),
                 if (l.plotKey.isEmpty)

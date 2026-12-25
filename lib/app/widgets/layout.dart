@@ -282,6 +282,25 @@ class SegmentedPill extends StatelessWidget {
   }
 }
 
+/// Ferme la page ou la feuille, puis affiche le message.
+/// `Get.back` seul retire d'abord le bandeau s'il est déjà ouvert.
+void closeThenToast(String message,
+    {IconData? icon,
+    Color bg = AppColors.ink,
+    Color fg = Colors.white,
+    dynamic result}) {
+  final nav = Get.key.currentState;
+  if (nav != null && nav.canPop()) {
+    nav.pop(result);
+  } else {
+    Get.back(result: result);
+  }
+  // Après la frame de fermeture : le message s'affiche sur l'écran précédent.
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    showToast(message, icon: icon, bg: bg, fg: fg);
+  });
+}
+
 /// Bandeau éphémère en haut d'écran, au style de la maquette.
 void showToast(String message,
     {IconData? icon, Color bg = AppColors.ink, Color fg = Colors.white}) {
