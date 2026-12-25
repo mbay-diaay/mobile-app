@@ -415,6 +415,20 @@ FROM local_crop_plans''');
         updatedAt: Value(DateTime.now()),
       ));
 
+  /// Après validation du dossier : les parcelles suivent le code officiel.
+  Future<void> reassignPlotOwner({
+    required String fromOwner,
+    required String toOwner,
+    String? ownerRemoteId,
+  }) =>
+      (update(localPlots)..where((t) => t.ownerClientId.equals(fromOwner)))
+          .write(LocalPlotsCompanion(
+        ownerClientId: Value(toOwner),
+        ownerRemoteId:
+            ownerRemoteId == null ? const Value.absent() : Value(ownerRemoteId),
+        updatedAt: Value(DateTime.now()),
+      ));
+
   Future<void> deletePlot(String clientId, {String? accountId}) {
     final q = delete(localPlots)..where((t) => t.clientId.equals(clientId));
     if (accountId != null) q.where((t) => t.accountId.equals(accountId));

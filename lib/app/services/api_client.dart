@@ -24,6 +24,17 @@ class ApiException implements Exception {
 
   bool get isNetwork => code == 'NETWORK';
 
+  /// Panne, délai ou trop de requêtes : garder la saisie et réessayer.
+  /// Un 4xx métier reste un refus.
+  bool get isRetryable {
+    if (isNetwork || code == 'NETWORK' || code == 'RATE_LIMITED') {
+      return true;
+    }
+    final s = status;
+    if (s == null) return false;
+    return s == 408 || s == 429 || s >= 500;
+  }
+
   /// Réponse brute de l'API pour le débogage (« HTTP 401 · UNAUTHORIZED · … »).
   /// À n'afficher qu'en build debug.
   String get debugLine =>

@@ -207,6 +207,7 @@ class _SaleFormViewState extends State<SaleFormView> {
   bool _paidAll = true;
   bool _busy = false;
   String? _error;
+  String _replaceSaleId = '';
 
   @override
   void initState() {
@@ -228,6 +229,22 @@ class _SaleFormViewState extends State<SaleFormView> {
     if (channel.isNotEmpty) _channel = channel;
     final date = DateTime.tryParse('${restore['saleDate'] ?? ''}');
     if (date != null) _date = date;
+    _replaceSaleId = '${restore['saleId'] ?? ''}'.trim();
+    // Reprendre « Pas tout » et le montant déjà reçu, sans le recalculer.
+    if (restore.containsKey('paidFcfa')) {
+      final paid = int.tryParse(
+              '${restore['paidFcfa']}'.replaceAll(RegExp(r'\D'), '')) ??
+          0;
+      final kg =
+          double.tryParse(_qty.text.replaceAll(' ', '').replaceAll(',', '.')) ??
+              0;
+      final unit = int.tryParse(_price.text.replaceAll(RegExp(r'\D'), '')) ?? 0;
+      final total = (kg * unit).round();
+      if (paid < total) {
+        _paidAll = false;
+        _paid.text = '$paid';
+      }
+    }
   }
 
   @override
@@ -273,6 +290,7 @@ class _SaleFormViewState extends State<SaleFormView> {
         if (_buyer.text.trim().isNotEmpty) 'buyer': _buyer.text.trim(),
         'channel': _channel,
         'saleDate': isoDay(_date),
+        if (_replaceSaleId.isNotEmpty) 'replaceSaleId': _replaceSaleId,
       });
       HapticFeedback.mediumImpact();
       Get.back();

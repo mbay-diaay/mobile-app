@@ -1096,7 +1096,7 @@ class NewCampaignSheetState extends State<NewCampaignSheet> {
           closeThenToast('Période modifiée',
               icon: Symbols.check_circle_rounded, result: true);
         } on ApiException catch (e) {
-          if (!e.isNetwork) rethrow;
+          if (!e.isRetryable) rethrow;
           closeThenToast('offline.kept'.tr,
               icon: Symbols.cloud_off_rounded, result: true);
         }

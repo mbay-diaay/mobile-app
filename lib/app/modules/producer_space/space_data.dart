@@ -1022,7 +1022,7 @@ class ProducerSpace extends GetxController {
       await _persistSnapshotNow();
       clearExpenseRefusal();
     } on ApiException catch (e) {
-      if (e.isNetwork || e.code == 'NOT_FOUND') return;
+      if (e.isRetryable || e.code == 'NOT_FOUND') return;
       await dropRejectedExpense(localId, reason: e.userMessage);
       rethrow;
     }
@@ -1142,29 +1142,39 @@ class ProducerSpace extends GetxController {
       await _reloadSummary();
       _recomputeMoneyFromLocal();
     } on ApiException catch (err) {
-      if (!err.isNetwork) rethrow;
+      if (!err.isRetryable) rethrow;
     }
   }
 
   Future<void> addSale(Map<String, dynamic> body) async {
     final localId = 'local:${const Uuid().v4()}';
-    final qty = _dbl(body['quantityKg']);
-    final price = _int(body['pricePerKgFcfa']);
+    final replaceId = '${body['replaceSaleId'] ?? ''}'.trim();
+    final payload = Map<String, dynamic>.from(body)..remove('replaceSaleId');
+    final qty = _dbl(payload['quantityKg']);
+    final price = _int(payload['pricePerKgFcfa']);
     final local = {
       'id': localId,
-      ...body,
+      ...payload,
       'totalFcfa': (qty * price).round(),
       'enteredByProducer': true,
       'validationStatus': 'à valider',
     };
     sales.insert(0, Sale.fromJson(local));
+    // Correction : l'ancienne vente refusée est remplacée tout de suite.
+    if (replaceId.isNotEmpty) {
+      sales.removeWhere((s) => s.id == replaceId);
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().markSent(replaceId);
+      }
+      clearSaleRefusal();
+    }
     _recomputeMoneyFromLocal();
     await _persistSnapshotNow();
     if (Get.isRegistered<OutboxService>()) {
       await Get.find<OutboxService>().enqueueGeneric(
         entity: 'me_sale',
         operation: 'create',
-        payload: {'body': body, 'localId': localId},
+        payload: {'body': payload, 'localId': localId},
         clientMutationId: localId,
       );
     }
@@ -1174,7 +1184,7 @@ class ProducerSpace extends GetxController {
       return;
     }
     try {
-      final created = await _api.createSale(body);
+      final created = await _api.createSale(payload);
       final i = sales.indexWhere((s) => s.id == localId);
       if (i >= 0) sales[i] = Sale.fromJson(created);
       if (Get.isRegistered<OutboxService>()) {
@@ -1182,12 +1192,12 @@ class ProducerSpace extends GetxController {
       }
       await _reloadSummary();
       _recomputeMoneyFromLocal();
+      clearSaleRefusal();
       await _persistSnapshotNow();
     } on ApiException catch (e) {
-      if (!e.isNetwork && e.code != 'NOT_FOUND') {
-        await dropRejectedSale(localId, reason: e.userMessage);
-        rethrow;
-      }
+      if (e.isRetryable || e.code == 'NOT_FOUND') return;
+      await dropRejectedSale(localId, reason: e.userMessage);
+      rethrow;
     }
   }
 
@@ -1233,6 +1243,9 @@ class ProducerSpace extends GetxController {
           'saleDate': dropped.date,
           'buyer': dropped.buyer,
           'channel': dropped.channel,
+          'paidFcfa': dropped.paid,
+          'paymentStatus': dropped.payment,
+          'saleId': dropped.id,
         },
       },
     );
@@ -1270,7 +1283,7 @@ class ProducerSpace extends GetxController {
       }
       await _reloadSummary();
     } on ApiException catch (err) {
-      if (!err.isNetwork) rethrow;
+      if (!err.isRetryable) rethrow;
     }
   }
 
@@ -1397,7 +1410,7 @@ class ProducerSpace extends GetxController {
       final ready = campaigns.firstWhere((x) => x.id == id || x.id == localId);
       return ready;
     } on ApiException catch (e) {
-      if (e.isNetwork) return c;
+      if (e.isRetryable) return c;
       if (e.code == 'CAMPAIGN_EXISTS' || e.status == 409) {
         try {
           await load();
@@ -1609,7 +1622,7 @@ class ProducerSpace extends GetxController {
       await load();
     } on ApiException catch (e) {
       if (e.code == 'PLAN_EXISTS') rethrow;
-      if (!e.isNetwork) rethrow;
+      if (!e.isRetryable) rethrow;
     }
   }
 
@@ -1640,7 +1653,7 @@ class ProducerSpace extends GetxController {
       await _api.deleteCampaign(c.id);
       await outbox.markSent(mutationId);
     } on ApiException catch (e) {
-      if (!e.isNetwork) {
+      if (!e.isRetryable) {
         campaigns.add(c);
         await _persistSnapshotNow();
         rethrow;
@@ -1744,7 +1757,7 @@ class ProducerSpace extends GetxController {
       }
       return false;
     } on ApiException catch (e) {
-      if (!e.isNetwork) rethrow;
+      if (!e.isRetryable) rethrow;
       _retryOutboxSoon();
       return true;
     }

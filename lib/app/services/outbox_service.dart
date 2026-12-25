@@ -404,7 +404,7 @@ class OutboxService extends GetxService {
                   OutboxRetry.isMissingWriteRoute(entry.entity, e.toString()));
           final transient = missingRoute ||
               OutboxRetry.isTransient(msg) ||
-              (e is ApiException && e.isNetwork);
+              (e is ApiException && e.isRetryable);
           final nextAttempts = attempts + 1;
           if (!transient && nextAttempts >= maxAttempts) {
             await _db.markOutbox(entry.id,
@@ -482,7 +482,7 @@ class OutboxService extends GetxService {
     if (entry.entity != 'me_campaign' || entry.operation != 'create') {
       return false;
     }
-    if (e is! ApiException || e.isNetwork) return false;
+    if (e is! ApiException || e.isRetryable) return false;
     final refused = e.status == 400 ||
         e.status == 409 ||
         e.status == 422 ||
@@ -512,10 +512,9 @@ class OutboxService extends GetxService {
     if (entry.entity != 'me_sale' || entry.operation != 'create') {
       return false;
     }
-    if (e is! ApiException || e.isNetwork) return false;
+    if (e is! ApiException || e.isRetryable) return false;
     if (e.code == 'NOT_FOUND' || e.status == 404) return false;
-    if (e.status == 401 || e.status == 403 || e.status == 429) return false;
-    if (e.status != null && e.status! >= 500) return false;
+    if (e.status == 401 || e.status == 403) return false;
     try {
       final payload = jsonDecode(entry.payloadJson) as Map<String, dynamic>;
       final localId = payload['localId'] as String?;
@@ -574,10 +573,9 @@ class OutboxService extends GetxService {
     if (entry.entity != 'me_expense' || entry.operation != 'create') {
       return false;
     }
-    if (e is! ApiException || e.isNetwork) return false;
+    if (e is! ApiException || e.isRetryable) return false;
     if (e.code == 'NOT_FOUND' || e.status == 404) return false;
-    if (e.status == 401 || e.status == 403 || e.status == 429) return false;
-    if (e.status != null && e.status! >= 500) return false;
+    if (e.status == 401 || e.status == 403) return false;
     try {
       final payload = jsonDecode(entry.payloadJson) as Map<String, dynamic>;
       final localId = payload['localId'] as String?;

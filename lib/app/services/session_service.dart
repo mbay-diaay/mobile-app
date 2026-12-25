@@ -1136,7 +1136,7 @@ class SessionService extends GetxService {
           await Get.find<AppDatabase>().allProducers(tenantId: _activeTenantId);
       final pendingCodes = await _pendingProducerCodes();
       for (final row in rows) {
-        final idx = producers.indexWhere((p) =>
+        var idx = producers.indexWhere((p) =>
             p.code == row.code ||
             p.code == row.clientId ||
             (row.remoteId != null &&
@@ -1154,6 +1154,24 @@ class SessionService extends GetxService {
                       code: row.code,
                       phone: row.phone,
                     ))));
+        // Après validation, le code et l'id changent : le nom + téléphone
+        // (même masqué) suffisent à reconnaître la fiche officielle.
+        if (idx < 0) {
+          final probe = Producer(
+            initials: '',
+            name: '${row.firstName} ${row.lastName}'.trim(),
+            village: row.village,
+            age: row.age,
+            tint: AppColors.forest,
+            code: row.code,
+            phone: row.phone,
+          );
+          final hits = [
+            for (var i = 0; i < producers.length; i++)
+              if (_sameProducerIdentity(producers[i], probe)) i
+          ];
+          if (hits.length == 1) idx = hits.single;
+        }
         if (idx < 0 &&
             row.remoteId != null &&
             row.remoteId!.isNotEmpty &&
@@ -1193,10 +1211,23 @@ class SessionService extends GetxService {
                     : cur.remoteId,
               ),
             );
-          } else if (row.remoteId != null &&
-              row.remoteId!.isNotEmpty &&
-              cur.remoteId != row.remoteId) {
+          } else if ((cur.remoteId ?? '').isEmpty &&
+              row.remoteId != null &&
+              row.remoteId!.isNotEmpty) {
             _replace(cur, cur.copyWith(remoteId: row.remoteId, isNew: false));
+          }
+          final kept = producers.firstWhere(
+              (p) =>
+                  p.code == cur.code ||
+                  ((cur.remoteId ?? '').isNotEmpty &&
+                      p.remoteId == cur.remoteId),
+              orElse: () => cur);
+          if (kept.code != row.code || kept.code != row.clientId) {
+            await _adoptOfficialProducer(
+              fromCode: row.code,
+              fromClientId: row.clientId,
+              official: kept,
+            );
           }
           continue;
         }
@@ -1411,11 +1442,19 @@ class SessionService extends GetxService {
       for (final p in server)
         if ((p.remoteId ?? '').isNotEmpty) p.remoteId!,
     };
+    final before = [...producers];
     final local = producers.where((p) {
-      if (!p.isNew) return false;
       final id = p.remoteId ?? '';
       if (id.isNotEmpty && remoteIds.contains(id)) return false;
-      return !server.any((s) => _sameProducerIdentity(p, s));
+      if (server.any((s) =>
+          s.code == p.code ||
+          ((s.remoteId ?? '').isNotEmpty && s.remoteId == id) ||
+          _sameProducerIdentity(p, s))) {
+        return false;
+      }
+      // Fiche déjà envoyée (dossier) : la garder tant que l'annuaire
+      // officiel ne l'a pas encore reconnue.
+      return p.isNew || id.isNotEmpty;
     }).toList();
     if (server.isEmpty) {
       if (local.isEmpty) {
@@ -1434,25 +1473,166 @@ class SessionService extends GetxService {
       refreshTodoCount();
       return;
     }
-    final previous = {for (final p in producers) p.code: p};
+    final previous = {for (final p in before) p.code: p};
     producers.assignAll([
       ...local,
-      for (final p in server) _keepLocalProducer(previous[p.code], p),
+      for (final p in server)
+        _keepLocalProducer(
+            previous[p.code] ??
+                before.cast<Producer?>().firstWhere(
+                      (x) =>
+                          x != null &&
+                          x.code != p.code &&
+                          _sameProducerIdentity(x, p),
+                      orElse: () => null,
+                    ),
+            p),
     ]);
+    for (final old in before) {
+      Producer? official;
+      for (final s in producers) {
+        if (s.code == old.code) continue;
+        if (_sameProducerIdentity(old, s) ||
+            ((old.remoteId ?? '').isNotEmpty && old.remoteId == s.remoteId)) {
+          official = s;
+          break;
+        }
+      }
+      if (official != null) {
+        _movePlotsMemory(old.code, official.code);
+        unawaited(_adoptOfficialProducer(
+          fromCode: old.code,
+          fromClientId: old.code,
+          official: official,
+        ));
+      }
+    }
     recent.assignAll(producers.where((p) => !p.archived).take(3));
     refreshTodoCount();
   }
 
-  bool _sameProducerIdentity(Producer a, Producer b) {
-    final phoneA = a.phone.replaceAll(RegExp(r'\D'), '');
-    final phoneB = b.phone.replaceAll(RegExp(r'\D'), '');
-    final samePhone = phoneA.length >= 8 &&
+  bool _phoneMasked(String phone) =>
+      phone.contains('•') || phone.contains('*') || phone.contains('·');
+
+  /// Téléphone complet, ou masqué (`77 •• •• 33`) : préfixe et suffixe visibles.
+  bool _phonesCompatible(String a, String b) {
+    if (a == '—' || b == '—' || a.trim().isEmpty || b.trim().isEmpty) {
+      return true;
+    }
+    final phoneA = a.replaceAll(RegExp(r'\D'), '');
+    final phoneB = b.replaceAll(RegExp(r'\D'), '');
+    if (phoneA.isEmpty || phoneB.isEmpty) return true;
+    if (phoneA.length >= 8 &&
         phoneB.length >= 8 &&
-        (phoneA.endsWith(phoneB) || phoneB.endsWith(phoneA));
+        (phoneA.endsWith(phoneB) || phoneB.endsWith(phoneA))) {
+      return true;
+    }
+    if (!_phoneMasked(a) && !_phoneMasked(b)) return false;
+    final masked = _phoneMasked(a) ? a : b;
+    final fullDigits = _phoneMasked(a) ? phoneB : phoneA;
+    final vis = masked.replaceAll(RegExp(r'\D'), '');
+    if (vis.length < 2 || fullDigits.length < 8) return false;
+    final local = fullDigits.length >= 9
+        ? fullDigits.substring(fullDigits.length - 9)
+        : fullDigits;
+    if (vis.length >= 4) {
+      return local.startsWith(vis.substring(0, 2)) &&
+          local.endsWith(vis.substring(vis.length - 2));
+    }
+    return local.endsWith(vis);
+  }
+
+  bool _sameProducerIdentity(Producer a, Producer b) {
     final sameName =
         a.name.trim().toLowerCase() == b.name.trim().toLowerCase() &&
             a.name.trim().isNotEmpty;
-    return sameName && (samePhone || phoneA.isEmpty || phoneB.isEmpty);
+    return sameName && _phonesCompatible(a.phone, b.phone);
+  }
+
+  void _movePlotsMemory(String from, String to) {
+    if (from == to) return;
+    final moved = plots.remove(from);
+    if (moved == null || moved.isEmpty) return;
+    final existing = plots[to] ?? const <Plot>[];
+    plots[to] = [
+      ...moved,
+      for (final p in existing)
+        if (!moved.any((m) => samePlot(m, p))) p
+    ];
+    plots.refresh();
+  }
+
+  /// La fiche locale (souvent `DO-…`) devient la fiche officielle, parcelles comprises.
+  Future<void> _adoptOfficialProducer({
+    required String fromCode,
+    required String fromClientId,
+    required Producer official,
+  }) async {
+    _movePlotsMemory(fromCode, official.code);
+    if (fromClientId != fromCode) {
+      _movePlotsMemory(fromClientId, official.code);
+    }
+    if (!Get.isRegistered<AppDatabase>()) return;
+    try {
+      final db = Get.find<AppDatabase>();
+      await db.reassignPlotOwner(
+        fromOwner: fromCode,
+        toOwner: official.code,
+        ownerRemoteId: official.remoteId,
+      );
+      if (fromClientId != fromCode) {
+        await db.reassignPlotOwner(
+          fromOwner: fromClientId,
+          toOwner: official.code,
+          ownerRemoteId: official.remoteId,
+        );
+      }
+      final parts = official.name.trim().split(RegExp(r'\s+'));
+      final first = parts.isEmpty ? official.name : parts.first;
+      final last = parts.length > 1 ? parts.sublist(1).join(' ') : '';
+      await persistLocalProducer(official,
+          first: first, last: last, clientId: fromClientId);
+      if (fromCode != official.code && fromCode != fromClientId) {
+        await db.deleteProducerRow(fromCode);
+      }
+      await _retargetOwnerOutbox(fromCode: fromCode, official: official);
+      if (fromClientId != fromCode) {
+        await _retargetOwnerOutbox(fromCode: fromClientId, official: official);
+      }
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.adoptOfficialProducer] $e');
+    }
+  }
+
+  Future<void> _retargetOwnerOutbox({
+    required String fromCode,
+    required Producer official,
+  }) async {
+    if (!Get.isRegistered<AppDatabase>()) return;
+    try {
+      final db = Get.find<AppDatabase>();
+      for (final e in await db.unfinishedOutbox()) {
+        if (e.entity != 'plot' && e.entity != 'crops') continue;
+        final payload = _payloadOf(e);
+        if ('${payload['ownerClientId'] ?? ''}' != fromCode) continue;
+        payload['ownerClientId'] = official.code;
+        final remote = official.remoteId ?? '';
+        if (remote.isNotEmpty) {
+          payload['ownerRemoteId'] = remote;
+          final path = '${payload['path'] ?? ''}';
+          if (path.contains('/producers/')) {
+            payload['path'] = path.replaceFirst(
+                RegExp(r'/producers/[^/]+'), '/producers/$remote');
+          }
+        }
+        if (Get.isRegistered<OutboxService>()) {
+          await Get.find<OutboxService>()
+              .updatePayload(e.clientMutationId, payload);
+        }
+      }
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.retargetOwnerOutbox] $e');
+    }
   }
 
   /// L'édition locale est réappliquée ensuite par [hydrateLocalProducers]
@@ -1475,7 +1655,8 @@ class SessionService extends GetxService {
     }
     return server.copyWith(
       archived: local.archived,
-      remoteId: local.remoteId ?? server.remoteId,
+      remoteId:
+          (server.remoteId ?? '').isNotEmpty ? server.remoteId : local.remoteId,
     );
   }
 
@@ -1872,7 +2053,7 @@ class SessionService extends GetxService {
         await _markOutboxSent('plot-update:${plot.localId}');
       } on ApiException catch (e) {
         lastSyncError.value = e.userMessage;
-        if (!e.isNetwork) rethrow;
+        if (!e.isRetryable) rethrow;
       }
     } else {
       lastSyncError.value = appOffline
@@ -2940,15 +3121,15 @@ class SessionService extends GetxService {
       debugPrint('[ERROR][SessionService.sendPlot] $e');
       if (Get.isRegistered<AppDatabase>()) {
         await Get.find<AppDatabase>().setPlotSyncStatus(
-            stored.localId, e.isNetwork ? 'pending' : 'error',
+            stored.localId, e.isRetryable ? 'pending' : 'error',
             accountId: isOwn ? producerAccountId : '');
       }
       lastSyncError.value = e.code == 'NOT_FOUND'
           ? 'Envoi parcelle pas encore disponible sur le serveur. Gardée en local.'
-          : e.isNetwork
+          : e.isRetryable
               ? 'Pas de réseau : la parcelle est gardée sur le téléphone.'
               : e.userMessage;
-      if (!e.isNetwork && e.code != 'NOT_FOUND' && e.code != 'NETWORK') {
+      if (!e.isRetryable && e.code != 'NOT_FOUND' && e.code != 'NETWORK') {
         rethrow;
       }
       return null;
@@ -3302,10 +3483,10 @@ class SessionService extends GetxService {
       debugPrint('[ERROR][SessionService._pushCrops] $e');
       lastSyncError.value = e.code == 'NOT_FOUND'
           ? 'offline.cropsWait'.tr
-          : e.isNetwork
+          : e.isRetryable
               ? 'offline.kept'.tr
               : e.userMessage;
-      if (e.code != 'NOT_FOUND' && e.code != 'NETWORK' && !e.isNetwork) {
+      if (e.code != 'NOT_FOUND' && e.code != 'NETWORK' && !e.isRetryable) {
         rethrow;
       }
     }
