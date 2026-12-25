@@ -69,7 +69,7 @@ const Map<String, String> brouillonsWo = {
   'shell.profile': 'Profil',
   'shell.finance': 'Xalis',
   'shell.plots': 'Ay tool',
-  'shell.campaigns': 'Campagne yi',
+  'shell.campaigns': 'Meññeef',
   'home.statProducers': 'Aar ay beykat',
   'home.statPlots': 'Tool yu ñu nattal',
   'home.statCrops': 'Cultures yu ñu joxe',
@@ -511,6 +511,16 @@ const Map<String, String> brouillonsWo = {
   'prod.money.allSales': 'Samay jaay yépp',
   'prod.money.saleCount': '@n jaay, @total',
   'prod.money.saleCountPl': '@n jaay, @total',
+  'prod.money.filterTotal': 'Lépp',
+  'prod.money.filterEmptyTitle': 'Amul dara ci gën gi',
+  'prod.money.filterEmptyText':
+      'Tànnal Lépp ngir dellu gis njëg yi ak jaay yi.',
+  'prod.money.noCreditTitle': 'Amul crédit',
+  'prod.money.noCreditText':
+      'Bu sa cooperative joxee crédit, montant, li fay, li des ak échéance yi dinañu feeñ fii.',
+  'prod.money.creditGranted': 'Jox',
+  'prod.money.creditRepaid': 'Fay na',
+  'prod.money.creditLeft': 'Li des',
 
   // Parcelles / campagnes
   'prod.plots.title': 'Samay tool',
@@ -521,12 +531,23 @@ const Map<String, String> brouillonsWo = {
       'Amagul tool bu ñu nattal. Bësal « Nattal ab tool » ci kaw.',
   'prod.plots.localKept':
       'Des nañu ci telefon bi, dinañu yónnee bu reseau dellu.',
-  'prod.campaigns.title': 'Samay campagnes',
-  'prod.campaigns.lead': 'Campagnes ak plans culture',
-  'prod.campaigns.runningLead': '@running ci biir, @plans plan(s) culture',
-  'prod.campaigns.empty': 'Amul campagne',
+  'prod.campaigns.title': 'Tëral samay meññeef',
+  'prod.campaigns.lead': 'Lan ngay ji, njég, jaay ak marge',
+  'prod.campaigns.runningLead': '@running jamono ci biir, @plans plan',
+  'prod.campaigns.empty': 'Amagul jamono',
   'prod.campaigns.emptyHint':
-      'Sa kooperatif ubbi na campagnes yu officiel. Man nga sos sa bopp.',
+      'Man nga tëral say meññeef su jamono ubbeekoo, yaw walla cooperative.',
+  'prod.campaigns.period': 'Jamonoy meññeef',
+  'prod.campaigns.addPeriod': 'Jamono bu bees',
+  'prod.campaigns.addPeriodSub': 'Tur ak ay bés',
+  'prod.campaigns.newPeriod': 'Jamono bu bees',
+  'prod.campaigns.editPeriod': 'Soppi jamono bi',
+  'prod.campaigns.newPeriodSub':
+      'Jamono bi dafay dajale li ngay ji, jaay ak njëg. Man nga am yu bari.',
+  'prod.campaigns.account': 'Kontu exploitation',
+  'prod.campaigns.accountSub': 'Njég, jaay ak marge',
+  'prod.campaigns.revenue': 'Jaay',
+  'prod.campaigns.margin': 'Marge',
 };
 
 /// WO = FR (fallback lisible) + relues + brouillons. Aucun tiret / pseudo.

@@ -5,7 +5,6 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
-import '../../routes/app_routes.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
@@ -18,7 +17,7 @@ import 'space_widgets.dart';
 /// l'avancement, les cultures prévues et l'argent de chaque campagne.
 class CampaignCarousel extends StatelessWidget {
   const CampaignCarousel(
-      {super.key, this.title = 'Mes campagnes', this.onCardTap});
+      {super.key, this.title = 'Planifier mes cultures', this.onCardTap});
 
   final String title;
 
@@ -56,14 +55,12 @@ class CampaignCarousel extends StatelessWidget {
                         const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   ),
                 const Spacer(),
-                PillLink(label: 'prod.home.seeAll'.tr, onTap: () => shell.go(3)),
+                PillLink(
+                    label: 'prod.home.seeAll'.tr, onTap: () => shell.go(3)),
               ]),
             ),
             if (shown.isEmpty)
-              _NoCampaign(onTap: () async {
-                await Get.toNamed(Routes.producerCampaigns);
-                await d.load();
-              })
+              _NoCampaign(onTap: () => shell.go(3))
             else
               SizedBox(
                 height: 262,
@@ -228,7 +225,7 @@ class CampaignCard extends StatelessWidget {
                       Expanded(
                         child: Text(
                             c.personal
-                                ? 'Campagne personnelle'
+                                ? 'Période personnelle'
                                 : (coop.isEmpty ? 'Coopérative' : coop),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -370,10 +367,10 @@ class _NoCampaign extends StatelessWidget {
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Aucune campagne en cours',
+                    Text('Planifier mes cultures',
                         style: jakarta(15, weight: FontWeight.w800)),
                     Text(
-                        'Votre coopérative ouvre les campagnes officielles. Vous pouvez aussi créer la vôtre.',
+                        'Indiquez quoi semer et quand. Une période de culture peut être créée ensuite.',
                         style: jakarta(12.5,
                             color: AppColors.muted, height: 1.35)),
                   ]),

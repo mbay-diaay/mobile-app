@@ -70,8 +70,23 @@ class ProducerMeService extends GetxService {
       'startDate': startDate,
       'endDate': endDate,
     });
-    return Map<String, dynamic>.from(data as Map);
+    return _asMap(data);
   }
+
+  Map<String, dynamic> _asMap(dynamic data) {
+    if (data is Map) {
+      final m = Map<String, dynamic>.from(data);
+      if (_strId(m['id']).isEmpty) {
+        for (final k in ['campaign', 'item', 'data']) {
+          if (m[k] is Map) return Map<String, dynamic>.from(m[k] as Map);
+        }
+      }
+      return m;
+    }
+    return {};
+  }
+
+  String _strId(dynamic v) => v == null ? '' : '$v'.trim();
 
   Future<void> patchCampaignStatus(String id, String status) async {
     await _client.patch('/me/campaigns/$id/status', body: {'status': status});
@@ -292,14 +307,28 @@ class ProducerMeService extends GetxService {
   List<Map<String, dynamic>> _items(dynamic data) {
     if (data is List) {
       return [
-        for (final e in data) Map<String, dynamic>.from(e as Map),
+        for (final e in data)
+          if (e is Map) Map<String, dynamic>.from(e),
       ];
     }
-    if (data is Map && data['items'] is List) {
-      return [
-        for (final e in data['items'] as List)
-          Map<String, dynamic>.from(e as Map),
-      ];
+    if (data is Map) {
+      for (final k in [
+        'items',
+        'data',
+        'campaigns',
+        'plots',
+        'credits',
+        'plans',
+        'expenses',
+        'sales',
+      ]) {
+        if (data[k] is List) {
+          return [
+            for (final e in data[k] as List)
+              if (e is Map) Map<String, dynamic>.from(e),
+          ];
+        }
+      }
     }
     return const [];
   }

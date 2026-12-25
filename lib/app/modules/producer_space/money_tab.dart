@@ -11,6 +11,7 @@ import '../../services/api_client.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
+import 'money_filter.dart';
 import 'producer_shell.dart';
 import 'space_data.dart';
 import 'space_widgets.dart';
@@ -29,16 +30,23 @@ class MoneyTab extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('prod.money.title'.tr, style: display(30, color: Colors.white)),
+            Text('prod.money.title'.tr,
+                style: display(30, color: Colors.white)),
             const SizedBox(height: 4),
-            Obx(() => Text(
-                  'prod.money.summary'.trParams({
-                    'paid': fcfa(d.salesPaid.value),
-                    'spent': fcfa(d.expensesTotal.value),
-                  }),
-                  style: jakarta(14,
-                      weight: FontWeight.w600, color: AppColors.white(.75)),
-                )),
+            Obx(() {
+              final crop =
+                  shell.moneyCrop.value.isEmpty ? null : shell.moneyCrop.value;
+              final spent = expensesTotalOf(expensesForCrop(d.expenses, crop));
+              final paid = salesPaidOf(salesForCrop(d.sales, crop));
+              return Text(
+                'prod.money.summary'.trParams({
+                  'paid': fcfa(paid),
+                  'spent': fcfa(spent),
+                }),
+                style: jakarta(14,
+                    weight: FontWeight.w600, color: AppColors.white(.75)),
+              );
+            }),
             const SizedBox(height: 16),
             Obx(() => _Segments(
                   index: shell.moneyTab.value,
@@ -52,6 +60,19 @@ class MoneyTab extends StatelessWidget {
                     shell.moneyTab.value = i;
                   },
                 )),
+            Obx(() {
+              if (shell.moneyTab.value == 2) return const SizedBox.shrink();
+              final crops = cropsInMoney(d.expenses, d.sales);
+              if (crops.isEmpty) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: _CropFilterRow(
+                  crops: crops,
+                  selected: shell.moneyCrop.value,
+                  onChanged: (v) => shell.moneyCrop.value = v,
+                ),
+              );
+            }),
           ],
         ),
       ),
@@ -73,6 +94,42 @@ class MoneyTab extends StatelessWidget {
         }),
       ),
     ]);
+  }
+}
+
+/// Pastilles Total + cultures, pour filtrer charges et ventes.
+class _CropFilterRow extends StatelessWidget {
+  const _CropFilterRow({
+    required this.crops,
+    required this.selected,
+    required this.onChanged,
+  });
+
+  final List<String> crops;
+  final String selected;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 40,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        children: [
+          _FilterChip(
+            label: 'prod.money.filterTotal'.tr,
+            on: selected.isEmpty,
+            onTap: () => onChanged(''),
+          ),
+          for (final c in crops)
+            _FilterChip(
+              label: cropLabel(c),
+              on: selected.toLowerCase() == c.toLowerCase(),
+              onTap: () => onChanged(c),
+            ),
+        ],
+      ),
+    );
   }
 }
 
@@ -228,10 +285,14 @@ class _ExpensesList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final d = Get.find<ProducerSpace>();
+    final shell = Get.find<ProducerShellController>();
     return Obx(() {
-      final list = d.expenses.toList();
+      final crop = shell.moneyCrop.value.isEmpty ? null : shell.moneyCrop.value;
+      final all = d.expenses.toList();
+      final list = expensesForCrop(all, crop);
+      final total = expensesTotalOf(list);
       return _ListFrame(
-        isEmpty: list.isEmpty,
+        isEmpty: all.isEmpty,
         top: _AddButton(
           label: 'prod.home.tileExpense'.tr,
           onTap: () => Get.toNamed(Routes.producerExpenseNew),
@@ -242,24 +303,32 @@ class _ExpensesList extends StatelessWidget {
           text: 'prod.money.noExpenseText'.tr,
         ),
         children: [
-          FadeSlideIn(child: _Breakdown(list, total: d.expensesTotal.value)),
-          const SizedBox(height: 14),
-          FadeSlideIn(
-            delay: Motion.stagger(1),
-            child: LedgerCard(
-              icon: Symbols.receipt_long_rounded,
-              title: 'prod.money.allExpenses'.tr,
-              sub: (list.length > 1
-                      ? 'prod.money.expenseCountPl'
-                      : 'prod.money.expenseCount')
-                  .trParams({
-                'n': '${list.length}',
-                'total': fcfa(d.expensesTotal.value),
-              }),
-              rows: [for (final e in list) LedgerRow(expense: e)],
-              dates: [for (final e in list) e.date],
+          if (list.isEmpty)
+            SpaceEmpty(
+              icon: Symbols.eco_rounded,
+              title: 'prod.money.filterEmptyTitle'.tr,
+              text: 'prod.money.filterEmptyText'.tr,
+            )
+          else ...[
+            FadeSlideIn(child: _Breakdown(list, total: total)),
+            const SizedBox(height: 14),
+            FadeSlideIn(
+              delay: Motion.stagger(1),
+              child: LedgerCard(
+                icon: Symbols.receipt_long_rounded,
+                title: 'prod.money.allExpenses'.tr,
+                sub: (list.length > 1
+                        ? 'prod.money.expenseCountPl'
+                        : 'prod.money.expenseCount')
+                    .trParams({
+                  'n': '${list.length}',
+                  'total': fcfa(total),
+                }),
+                rows: [for (final e in list) LedgerRow(expense: e)],
+                dates: [for (final e in list) e.date],
+              ),
             ),
-          ),
+          ],
         ],
       );
     });
@@ -527,8 +596,7 @@ class LedgerRow extends StatelessWidget {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                    'prod.money.motif'
-                        .trParams({'reason': s.refusalReason}),
+                    'prod.money.motif'.trParams({'reason': s.refusalReason}),
                     style: jakarta(12,
                         weight: FontWeight.w700, color: AppColors.redInk)),
               ),
@@ -608,8 +676,7 @@ Future<void> showExpenseDetail(Expense e) => Get.bottomSheet<void>(
               DetailLine('prod.money.campaign'.tr, e.campaign),
             if (e.plotCode.isNotEmpty)
               DetailLine('prod.money.plot'.tr, e.plotCode),
-            DetailLine(
-                'prod.money.enteredBy'.tr,
+            DetailLine('prod.money.enteredBy'.tr,
                 e.mine ? 'prod.money.byMe'.tr : 'prod.money.byCoop'.tr),
           ]),
         ),
@@ -689,11 +756,15 @@ class _SalesListState extends State<_SalesList> {
   @override
   Widget build(BuildContext context) {
     final d = Get.find<ProducerSpace>();
+    final shell = Get.find<ProducerShellController>();
     return Obx(() {
+      final crop = shell.moneyCrop.value.isEmpty ? null : shell.moneyCrop.value;
+      final byCrop = salesForCrop(d.sales, crop);
       final all = d.sales.toList();
-      final list =
-          _filter == null ? all : all.where((s) => s.state == _filter).toList();
-      int n(SaleState s) => all.where((x) => x.state == s).length;
+      final list = _filter == null
+          ? byCrop
+          : byCrop.where((s) => s.state == _filter).toList();
+      int n(SaleState s) => byCrop.where((x) => x.state == s).length;
       return _ListFrame(
         isEmpty: all.isEmpty,
         top: Column(children: [
@@ -740,27 +811,35 @@ class _SalesListState extends State<_SalesList> {
           text: 'prod.money.noSaleText'.tr,
         ),
         children: [
-          FadeSlideIn(
-            child: LedgerCard(
-              icon: Symbols.storefront_rounded,
-              title: switch (_filter) {
-                SaleState.pending => 'prod.money.salesPendingTitle'.tr,
-                SaleState.validated => 'prod.money.salesValidatedTitle'.tr,
-                SaleState.refused => 'prod.money.salesRefusedTitle'.tr,
-                null => 'prod.money.allSales'.tr,
-              },
-              sub: (list.length > 1
-                      ? 'prod.money.saleCountPl'
-                      : 'prod.money.saleCount')
-                  .trParams({
-                'n': '${list.length}',
-                'total':
-                    fcfa(list.fold<int>(0, (t, x) => t + x.total)),
-              }),
-              rows: [for (final x in list) LedgerRow(sale: x)],
-              dates: [for (final x in list) x.date],
+          if (list.isEmpty)
+            SpaceEmpty(
+              icon: Symbols.eco_rounded,
+              title: 'prod.money.filterEmptyTitle'.tr,
+              text: 'prod.money.filterEmptyText'.tr,
+            )
+          else
+            FadeSlideIn(
+              child: LedgerCard(
+                icon: Symbols.storefront_rounded,
+                title: switch (_filter) {
+                  SaleState.pending => 'prod.money.salesPendingTitle'.tr,
+                  SaleState.validated => 'prod.money.salesValidatedTitle'.tr,
+                  SaleState.refused => 'prod.money.salesRefusedTitle'.tr,
+                  null => 'prod.money.allSales'.tr,
+                },
+                sub: (list.length > 1
+                        ? 'prod.money.saleCountPl'
+                        : 'prod.money.saleCount')
+                    .trParams({
+                  'n': '${list.length}',
+                  'total': fcfa(salesRevenueOf(list) > 0
+                      ? salesRevenueOf(list)
+                      : list.fold<int>(0, (t, x) => t + x.total)),
+                }),
+                rows: [for (final x in list) LedgerRow(sale: x)],
+                dates: [for (final x in list) x.date],
+              ),
             ),
-          ),
         ],
       );
     });
@@ -850,7 +929,7 @@ Future<void> showSaleDetail(Sale s) => Get.bottomSheet<void>(
             if (s.unpaid > 0) DetailLine('Reste à payer', fcfa(s.unpaid)),
             if (s.buyer.isNotEmpty) DetailLine('Acheteur', s.buyer),
             DetailLine('Circuit', saleChannelLabel(s.channel)),
-            if (s.campaign.isNotEmpty) DetailLine('Campagne', s.campaign),
+            if (s.campaign.isNotEmpty) DetailLine('Période', s.campaign),
           ]),
         ),
         const SizedBox(height: 16),
@@ -918,11 +997,10 @@ class _CreditsList extends StatelessWidget {
                   ]),
                 ),
               ),
-        empty: const SpaceEmpty(
+        empty: SpaceEmpty(
           icon: Symbols.account_balance_wallet_rounded,
-          title: 'Aucun crédit',
-          text:
-              'Les crédits accordés par votre coopérative (intrants, matériel…) apparaîtront ici avec leur échéancier.',
+          title: 'prod.money.noCreditTitle'.tr,
+          text: 'prod.money.noCreditText'.tr,
         ),
         children: [
           const SpaceSection('Mes crédits'),
@@ -942,6 +1020,26 @@ class _CreditsList extends StatelessWidget {
       );
     });
   }
+}
+
+class _CreditFig extends StatelessWidget {
+  const _CreditFig(
+      {required this.label, required this.value, this.alert = false});
+  final String label, value;
+  final bool alert;
+
+  @override
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label,
+              style:
+                  jakarta(12, weight: FontWeight.w700, color: AppColors.muted)),
+          Text(value,
+              style:
+                  display(18, color: alert ? AppColors.redInk : AppColors.ink)),
+        ],
+      );
 }
 
 class _CreditCard extends StatelessWidget {
@@ -981,27 +1079,33 @@ class _CreditCard extends StatelessWidget {
             ]),
             const SizedBox(height: 4),
             Text(
-                'Accordé le ${dayLabel(c.grantedAt)}, ${fcfa(c.amount)}${c.ratePct > 0 ? ' à ${c.ratePct.toStringAsFixed(c.ratePct % 1 == 0 ? 0 : 1)} %' : ''}',
+                'Accordé le ${dayLabel(c.grantedAt)}${c.ratePct > 0 ? ', ${c.ratePct.toStringAsFixed(c.ratePct % 1 == 0 ? 0 : 1)} %' : ''}',
                 style: jakarta(13, color: AppColors.muted)),
             const SizedBox(height: 14),
-            Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Row(children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Reste',
-                        style: jakarta(12.5,
-                            weight: FontWeight.w700, color: AppColors.muted)),
-                    Text(fcfa(c.remaining),
-                        style: display(26,
-                            color: late ? AppColors.redInk : AppColors.ink)),
-                  ],
-                ),
+                child: _CreditFig(
+                    label: 'prod.money.creditGranted'.tr,
+                    value: fcfa(c.amount)),
               ),
-              Text('${(c.progress * 100).round()} % remboursé',
+              Expanded(
+                child: _CreditFig(
+                    label: 'prod.money.creditRepaid'.tr, value: fcfa(c.repaid)),
+              ),
+              Expanded(
+                child: _CreditFig(
+                    label: 'prod.money.creditLeft'.tr,
+                    value: fcfa(c.remaining),
+                    alert: late),
+              ),
+            ]),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Text('${(c.progress * 100).round()} % remboursé',
                   style: jakarta(13,
                       weight: FontWeight.w800, color: AppColors.forest)),
-            ]),
+            ),
             const SizedBox(height: 8),
             ClipRRect(
               borderRadius: BorderRadius.circular(99),

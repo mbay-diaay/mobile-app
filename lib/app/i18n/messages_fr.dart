@@ -91,7 +91,7 @@ const Map<String, String> messagesFr = {
   'shell.profile': 'Profil',
   'shell.finance': 'Finance',
   'shell.plots': 'Parcelles',
-  'shell.campaigns': 'Campagnes',
+  'shell.campaigns': 'Cultures',
   // shell.map conservé pour compat ; l’onglet 2 = Production
 
   // Producteurs (liste)
@@ -552,6 +552,16 @@ const Map<String, String> messagesFr = {
   'prod.money.allSales': 'Toutes mes ventes',
   'prod.money.saleCount': '@n vente, @total',
   'prod.money.saleCountPl': '@n ventes, @total',
+  'prod.money.filterTotal': 'Total',
+  'prod.money.filterEmptyTitle': 'Rien pour cette culture',
+  'prod.money.filterEmptyText':
+      'Choisissez Total pour revoir toutes les charges et les ventes.',
+  'prod.money.noCreditTitle': 'Aucun crédit',
+  'prod.money.noCreditText':
+      'Quand votre coopérative vous accorde un crédit, le montant accordé, le déjà remboursé, le reste à payer et les échéances apparaissent ici. Rien n\'est inventé : la liste vient de votre coopérative.',
+  'prod.money.creditGranted': 'Accordé',
+  'prod.money.creditRepaid': 'Remboursé',
+  'prod.money.creditLeft': 'Reste à payer',
 
   // Parcelles / campagnes chrome
   'prod.plots.title': 'Mes parcelles',
@@ -562,10 +572,21 @@ const Map<String, String> messagesFr = {
       'Aucune parcelle relevée pour l\'instant. Touchez « Relever une parcelle » en haut.',
   'prod.plots.localKept':
       'Gardées sur ce téléphone, envoi dès le retour du réseau.',
-  'prod.campaigns.title': 'Mes campagnes',
-  'prod.campaigns.lead': 'Campagnes et plans de culture',
-  'prod.campaigns.runningLead': '@running en cours, @plans plan(s) de culture',
-  'prod.campaigns.empty': 'Aucune campagne',
+  'prod.campaigns.title': 'Planifier mes cultures',
+  'prod.campaigns.lead': 'Quoi semer, charges, recettes et marge',
+  'prod.campaigns.runningLead': '@running période(s) en cours, @plans plan(s)',
+  'prod.campaigns.empty': 'Pas encore de période',
   'prod.campaigns.emptyHint':
-      'Votre coopérative ouvre les campagnes officielles. Vous pouvez aussi créer la vôtre.',
+      'Vous pouvez planifier vos cultures dès qu\'une période est ouverte, par vous ou par la coopérative.',
+  'prod.campaigns.period': 'Périodes de culture',
+  'prod.campaigns.addPeriod': 'Nouvelle période',
+  'prod.campaigns.addPeriodSub': 'Un nom et des dates',
+  'prod.campaigns.newPeriod': 'Nouvelle période',
+  'prod.campaigns.editPeriod': 'Modifier la période',
+  'prod.campaigns.newPeriodSub':
+      'Une période sert à regrouper ce que vous semez, vendez et dépensez. Vous pouvez en avoir plusieurs.',
+  'prod.campaigns.account': 'Compte d\'exploitation',
+  'prod.campaigns.accountSub': 'Charges, recettes et marge',
+  'prod.campaigns.revenue': 'Recettes',
+  'prod.campaigns.margin': 'Marge',
 };

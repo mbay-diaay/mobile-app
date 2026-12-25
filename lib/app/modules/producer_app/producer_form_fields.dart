@@ -9,6 +9,9 @@ import '../../services/producer_me_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/choice_sheet.dart';
 
+export '../../data/crop_cycle.dart'
+    show harvestMonthsForCrop, estimateHarvestDate, addCalendarMonths;
+
 /// Décoration de champ producteur — pas de label flottant moche sur fond rempli.
 InputDecoration producerFieldDecoration(
   String hint, {
@@ -36,43 +39,6 @@ InputDecoration producerFieldDecoration(
       ),
       suffixIcon: suffixIcon,
     );
-
-/// Durées type semis → récolte (mois) pour estimation locale.
-int harvestMonthsForCrop(String crop) {
-  final n = crop.trim().toLowerCase();
-  const table = <String, int>{
-    'oignon': 4,
-    'tomate': 3,
-    'carotte': 3,
-    'chou': 3,
-    'chou pommé': 3,
-    'aubergine': 4,
-    'laitue': 2,
-    'pomme de terre': 3,
-    'piment': 3,
-    'poivron': 3,
-    'haricot vert': 2,
-    'concombre': 2,
-    'courgette': 2,
-    'gombo': 3,
-    'melon': 3,
-    'pastèque': 3,
-    'manioc': 10,
-    'patate douce': 4,
-    'navet': 2,
-    'betterave': 3,
-    'jaxatu': 3,
-  };
-  for (final e in table.entries) {
-    if (n == e.key || n.contains(e.key) || e.key.contains(n)) return e.value;
-  }
-  return 3;
-}
-
-DateTime estimateHarvestDate(DateTime sowing, String crop) {
-  final months = harvestMonthsForCrop(crop);
-  return DateTime(sowing.year, sowing.month + months, sowing.day);
-}
 
 String formatProducerDate(DateTime d) {
   const months = [

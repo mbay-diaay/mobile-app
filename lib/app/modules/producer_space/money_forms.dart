@@ -138,7 +138,7 @@ class _ExpenseFormViewState extends State<ExpenseFormView> {
           FormDatePicker(
               value: _date, onChanged: (d) => setState(() => _date = d)),
           if (_space.campaigns.isNotEmpty) ...[
-            const FormCaption('Campagne'),
+            const FormCaption('Période'),
             _CampaignPicker(
                 value: _campaign,
                 onChanged: (c) => setState(() => _campaign = c)),
@@ -348,7 +348,7 @@ class _SaleFormViewState extends State<SaleFormView> {
           FormDatePicker(
               value: _date, onChanged: (d) => setState(() => _date = d)),
           if (_space.campaigns.isNotEmpty) ...[
-            const FormCaption('Campagne'),
+            const FormCaption('Période'),
             _CampaignPicker(
                 value: _campaign,
                 onChanged: (c) => setState(() => _campaign = c)),

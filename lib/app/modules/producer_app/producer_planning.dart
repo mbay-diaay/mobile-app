@@ -8,6 +8,7 @@ import '../../core/app_text.dart';
 import '../../core/phone_sn.dart';
 import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
+import '../producer_space/space_data.dart';
 import '../../services/producer_me_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
@@ -63,13 +64,17 @@ class _ProducerCampaignsPageState extends State<ProducerCampaignsPage> {
       return;
     }
     try {
-      await _me.createCampaign(
+      final space = Get.isRegistered<ProducerSpace>()
+          ? Get.find<ProducerSpace>()
+          : Get.put(ProducerSpace());
+      await space.addCampaign(
         name: name.text.trim(),
         startDate: start.text.trim(),
         endDate: end.text.trim(),
+        startNow: true,
       );
       await _load();
-      showToast('Campagne créée', icon: Symbols.check_circle_rounded);
+      showToast('Période créée', icon: Symbols.check_circle_rounded);
     } on ApiException catch (e) {
       showToast(e.userMessage, icon: Symbols.error_rounded);
     }
@@ -99,7 +104,7 @@ class _ProducerCampaignsPageState extends State<ProducerCampaignsPage> {
       child: Scaffold(
         backgroundColor: AppColors.cream,
         appBar: AppBar(
-          title: Text('Mes campagnes', style: display(20)),
+          title: Text('Planifier mes cultures', style: display(20)),
           backgroundColor: AppColors.cream,
           foregroundColor: AppColors.ink,
           elevation: 0,
@@ -111,7 +116,7 @@ class _ProducerCampaignsPageState extends State<ProducerCampaignsPage> {
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text('Nouvelle campagne personnelle',
+                        Text('Nouvelle période',
                             style: jakarta(15, weight: FontWeight.w800)),
                         const SizedBox(height: 8),
                         TextField(

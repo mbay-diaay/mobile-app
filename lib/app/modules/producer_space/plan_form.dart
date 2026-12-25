@@ -8,6 +8,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
+import '../../data/crop_cycle.dart';
 import '../../services/api_client.dart';
 import '../../services/offline.dart';
 import '../../services/producer_me_service.dart';
@@ -22,7 +23,7 @@ import 'my_plots.dart';
 import 'space_data.dart';
 import 'space_widgets.dart';
 
-/// Ouvre « Planifier mes cultures » (option : campagne déjà choisie).
+/// Ouvre « Planifier mes cultures » (option : période déjà choisie).
 /// Recharge l'espace au retour si un plan a été enregistré.
 Future<void> openPlanForm({String? campaign}) async {
   final saved = await Get.to<bool>(
@@ -143,7 +144,7 @@ String _ha(double v) => v % 1 == 0
 // ───────────────────────────── page
 
 /// « Planifier mes cultures » : `POST /me/plans`, ou `PATCH /me/plans/:id`
-/// quand j'ai déjà un plan pour la campagne (l'API n'en accepte qu'un).
+/// quand j'ai déjà un plan pour la période (l'API n'en accepte qu'un).
 class PlanFormView extends StatefulWidget {
   const PlanFormView({super.key, this.campaign});
   final String? campaign;
@@ -279,7 +280,7 @@ class _PlanFormViewState extends State<PlanFormView> {
     if (mounted) setState(() {});
   }
 
-  /// Campagnes où l'on peut encore planifier (pas clôturées), en cours d'abord.
+  /// Périodes où l'on peut encore planifier (pas clôturées), en cours d'abord.
   List<Campaign> get _open => [
         ...d.campaigns.where((c) => c.running),
         ...d.campaigns.where((c) => c.status == 'planifiée'),
@@ -315,7 +316,7 @@ class _PlanFormViewState extends State<PlanFormView> {
     super.dispose();
   }
 
-  /// Change de campagne : reprend le plan existant s'il y en a un.
+  /// Change de période : reprend le plan existant s'il y en a un.
   void _select(String? name, {bool force = false}) {
     if (!force && name != null && name == campaign && lines.isNotEmpty) return;
     campaign = name;
@@ -358,7 +359,7 @@ class _PlanFormViewState extends State<PlanFormView> {
   Future<void> _save() async {
     if (_saving) return;
     if (campaign == null) {
-      setState(() => error = 'Choisissez d\'abord une campagne.');
+      setState(() => error = 'Choisissez d\'abord une période.');
       return;
     }
     if (lines.isEmpty) {
@@ -395,7 +396,7 @@ class _PlanFormViewState extends State<PlanFormView> {
         setState(() {
           _saving = false;
           error =
-              'Vous aviez déjà un plan pour cette campagne : il est chargé avec vos ajouts. Vérifiez puis glissez à nouveau.';
+              'Vous aviez déjà un plan pour cette période : il est chargé avec vos ajouts. Vérifiez puis glissez à nouveau.';
         });
         return;
       }
@@ -406,7 +407,7 @@ class _PlanFormViewState extends State<PlanFormView> {
           'PLOT_AREA_EXCEEDED' =>
             'Trop de surface sur une parcelle : il reste ${_ha(((det['freeAreaHa'] as num?) ?? 0).toDouble())} ha libres sur ${_ha(((det['plotAreaHa'] as num?) ?? 0).toDouble())} ha. Corrigez à l\'étape 2.',
           'CAMPAIGN_CLOSED' =>
-            'Cette campagne est clôturée : plus de nouveau plan.',
+            'Cette période est clôturée : plus de nouveau plan.',
           'PLAN_NOT_DRAFT' =>
             'Ce plan a déjà été validé par la coopérative : il n\'est plus modifiable.',
           _ => e.userMessage,
@@ -455,8 +456,8 @@ class _PlanFormViewState extends State<PlanFormView> {
     final open = _open;
     final selected = open.firstWhereOrNull((c) => c.name == campaign);
     final subs = [
-      'Choisissez la campagne où vous allez cultiver.',
-      'Ajoutez une ligne par culture : laquelle, sur combien de terre, et quand.',
+      'Choisissez la période où vous allez cultiver.',
+      'Une culture, une parcelle, une surface, une date de semis. La récolte se propose toute seule.',
       'Si tout est bon, glissez en bas pour enregistrer.',
     ];
     // Bouton du bas : ce qu'il fait, et pourquoi il est bloqué.
@@ -464,11 +465,11 @@ class _PlanFormViewState extends State<PlanFormView> {
       0 => (
           'Glissez pour continuer',
           open.isEmpty
-              ? 'Créez d\'abord une campagne'
+              ? 'Créez d\'abord une période'
               : selected == null
-                  ? 'Choisissez une campagne'
+                  ? 'Choisissez une période'
                   : _locked
-                      ? 'Ce plan est déjà validé : choisissez une autre campagne'
+                      ? 'Ce plan est déjà validé : choisissez une autre période'
                       : null
         ),
       1 => (
@@ -656,9 +657,9 @@ class _PlanFormViewState extends State<PlanFormView> {
           padding: EdgeInsets.symmetric(horizontal: 16),
           child: _Explain(
             icon: Symbols.lightbulb_rounded,
-            title: 'Une campagne, c\'est quoi ?',
+            title: 'Planifier mes cultures',
             text:
-                'Une saison de culture, avec une date de début et une date de fin. Votre plan dit ce que vous y cultivez.',
+                'Choisissez d\'abord la période de culture, puis indiquez quoi semer, sur quelle parcelle, et quand.',
           ),
         ),
         const SizedBox(height: 18),
@@ -670,14 +671,14 @@ class _PlanFormViewState extends State<PlanFormView> {
               children: [
                 const SpaceEmpty(
                   icon: Symbols.event_busy_rounded,
-                  title: 'Aucune campagne ouverte',
+                  title: 'Aucune période ouverte',
                   text:
                       'Créez la vôtre en 30 secondes : un nom et deux dates. Vous reviendrez ici ensuite.',
                 ),
                 const SizedBox(height: 12),
                 _BigButton(
                   icon: Symbols.add_rounded,
-                  label: 'Créer une campagne',
+                  label: 'Créer une période',
                   onTap: _createCampaign,
                 ),
               ],
@@ -690,8 +691,8 @@ class _PlanFormViewState extends State<PlanFormView> {
               Expanded(
                 child: Text(
                     open.length == 1
-                        ? 'Votre campagne'
-                        : 'Vos ${open.length} campagnes',
+                        ? 'Votre période'
+                        : 'Vos ${open.length} périodes',
                     style: jakarta(16, weight: FontWeight.w800)),
               ),
               if (open.length > 1) ...[
@@ -735,12 +736,12 @@ class _PlanFormViewState extends State<PlanFormView> {
               child: _Outcome(
                 warn: _locked,
                 text: _locked
-                    ? 'Votre plan pour cette campagne a déjà été validé par la coopérative : il ne peut plus être changé.'
+                    ? 'Votre plan pour cette période a déjà été validé par la coopérative : il ne peut plus être changé.'
                     : existing != null
                         ? 'Vous avez déjà un plan ici. Il est repris à l\'étape suivante : vous pourrez le compléter.'
                         : selected.personal
-                            ? 'C\'est votre campagne : votre plan sera validé tout de suite.'
-                            : 'Campagne de la coopérative : elle relira votre plan avant de le valider.',
+                            ? 'C\'est votre période : votre plan sera validé tout de suite.'
+                            : 'Période de la coopérative : elle relira votre plan avant de le valider.',
               ),
             ),
           ],
@@ -749,7 +750,7 @@ class _PlanFormViewState extends State<PlanFormView> {
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: _BigButton(
               icon: Symbols.add_rounded,
-              label: 'Créer une nouvelle campagne',
+              label: 'Créer une nouvelle période',
               light: true,
               onTap: _createCampaign,
             ),
@@ -1064,7 +1065,7 @@ class _Outcome extends StatelessWidget {
       );
 }
 
-/// Une campagne à choisir, en carte (verte quand elle est choisie).
+/// Une période à choisir, en carte (verte quand elle est choisie).
 class _SeasonCard extends StatelessWidget {
   const _SeasonCard(
       {required this.c,
@@ -1105,7 +1106,7 @@ class _SeasonCard extends StatelessWidget {
                   AppColors.forest),
               const SizedBox(width: 6),
               _Tag(
-                  c.personal ? 'Ma campagne' : 'Coopérative',
+                  c.personal ? 'Ma période' : 'Coopérative',
                   on ? AppColors.white(.14) : AppColors.sage,
                   on ? Colors.white : AppColors.forest),
               const Spacer(),
@@ -1705,6 +1706,8 @@ class _LineSheetState extends State<_LineSheet> {
       e = 'Il ne reste que ${_ha(_free!)} ha libres sur cette parcelle.';
     } else if (ha > 10000) {
       e = 'Surface trop grande (10 000 ha au plus).';
+    } else if (month.isEmpty) {
+      e = 'Question 4 : indiquez le mois de semis.';
     } else if (kg.text.trim().isNotEmpty && target == null) {
       e = 'Récolte visée : un nombre de kilos, sans virgule.';
     } else if (inputs
@@ -1741,8 +1744,9 @@ class _LineSheetState extends State<_LineSheet> {
       Text(widget.line == null ? 'Ajouter une culture' : 'Corriger la culture',
           style: display(24)),
       const SizedBox(height: 4),
-      Text('Les questions 1 à 3 sont obligatoires, les autres facultatives.',
-          style: jakarta(13, color: AppColors.muted)),
+      Text(
+          'Renseignez la culture, la parcelle, la surface et la date de semis. La durée et la date de récolte se calculent à partir de la culture.',
+          style: jakarta(13, color: AppColors.muted, height: 1.35)),
       const _Question(1, 'Quelle culture ?'),
       Wrap(spacing: 8, runSpacing: 8, children: [
         for (final c in commonCrops)
@@ -1862,9 +1866,8 @@ class _LineSheetState extends State<_LineSheet> {
         ],
       ],
       const _Question(4, 'Quand allez-vous semer ?',
-          optional: true,
           help:
-              'Touchez le mois (touchez encore pour enlever), puis précisez le jour si vous le connaissez.'),
+              'Touchez le mois, puis le jour si vous le connaissez. La date de récolte se propose ensuite.'),
       SizedBox(
         height: 46,
         child: ListView(
@@ -1908,6 +1911,38 @@ class _LineSheetState extends State<_LineSheet> {
             ),
           ],
         ]),
+      ],
+      if (crop.trim().isNotEmpty && month.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        Builder(builder: (_) {
+          final name = (commonCrops.contains(crop) ? crop : other.text).trim();
+          final sowing = DateTime.tryParse(day) ??
+              DateTime.tryParse('$month-01') ??
+              DateTime.now();
+          final months = harvestMonthsForCrop(name);
+          final harvest = estimateHarvestDate(sowing, name);
+          return Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.sage,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Durée de production : $months mois',
+                    style: jakarta(13, weight: FontWeight.w700)),
+                const SizedBox(height: 4),
+                Text(
+                    day.isEmpty
+                        ? 'Récolte proposée vers le ${harvest.day}/${harvest.month}/${harvest.year} (à partir du mois de semis).'
+                        : 'Récolte proposée le ${harvest.day}/${harvest.month}/${harvest.year}.',
+                    style: jakarta(13, color: AppColors.inkSoft, height: 1.35)),
+              ],
+            ),
+          );
+        }),
       ],
       const _Question(5, 'Combien pensez-vous récolter ?',
           optional: true, help: 'Une estimation en kilos suffit.'),

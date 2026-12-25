@@ -154,17 +154,21 @@ class Sale {
 class Credit {
   Credit.fromJson(Map<String, dynamic> j)
       : id = _str(j['id']),
-        purpose = _str(j['purpose']),
-        amount = _int(j['amountFcfa']),
+        purpose = _str(j['purpose'] ?? j['label'] ?? j['product']),
+        amount = _int(j['amountFcfa'] ?? j['amount']),
         ratePct = _dbl(j['ratePct']),
-        totalDue = _int(j['totalDueFcfa']),
-        repaid = _int(j['repaidFcfa']),
+        totalDue = _int(j['totalDueFcfa'] ?? j['amountFcfa'] ?? j['amount']),
+        repaid = _int(j['repaidFcfa'] ?? j['repaid']),
         grantedAt = _str(j['grantedAt']),
         nextDueAt = _str(j['nextDueAt']),
         status = _str(j['status']),
         schedule = [
           for (final e in (j['schedule'] as List? ?? const []))
-            if (e is Map) (_str(e['dueDate']), _int(e['amountFcfa'])),
+            if (e is Map)
+              (
+                _str(e['dueDate'] ?? e['date']),
+                _int(e['amountFcfa'] ?? e['amount'])
+              ),
         ];
 
   final String id, purpose, grantedAt, nextDueAt, status;
@@ -223,14 +227,40 @@ class Plan {
   double get areaHa => lines.fold(0, (s, l) => s + l.areaHa);
 }
 
+String normalizeCampaignStatus(String raw) {
+  final s = raw.trim().toLowerCase();
+  if (s == 'en cours' || s == 'en_cours' || s == 'active' || s == 'running') {
+    return 'en cours';
+  }
+  if (s == 'clôturée' ||
+      s == 'cloturee' ||
+      s == 'closed' ||
+      s == 'terminée' ||
+      s == 'terminee') {
+    return 'clôturée';
+  }
+  if (s == 'planifiée' || s == 'planifiee' || s == 'planned' || s == 'draft') {
+    return 'planifiée';
+  }
+  return raw.trim();
+}
+
+bool campaignIsPersonal(Map<String, dynamic> j) {
+  final kind = _str(j['kind']).toLowerCase();
+  if (kind == 'personnelle' || kind == 'personal') return true;
+  if (_str(j['campaignScope']).toLowerCase() == 'personnelle') return true;
+  if (_str(j['producerId']).isNotEmpty) return true;
+  return false;
+}
+
 class Campaign {
   Campaign.fromJson(Map<String, dynamic> j)
       : id = _str(j['id']),
         name = _str(j['name']),
         startDate = _str(j['startDate']),
         endDate = _str(j['endDate']),
-        status = _str(j['status']),
-        personal = _str(j['kind']) == 'personnelle';
+        status = normalizeCampaignStatus(_str(j['status'])),
+        personal = campaignIsPersonal(j);
 
   final String id, name, startDate, endDate, status;
   final bool personal;
@@ -943,11 +973,11 @@ class ProducerSpace extends GetxController {
   }) async {
     if (_campaignWrite) {
       throw const ApiException(
-          'CAMPAIGN_EXISTS', 'Une campagne porte déjà ce nom.');
+          'CAMPAIGN_EXISTS', 'Une période porte déjà ce nom.');
     }
     if (campaignNameTaken(name)) {
       throw const ApiException(
-          'CAMPAIGN_EXISTS', 'Une campagne personnelle porte déjà ce nom.');
+          'CAMPAIGN_EXISTS', 'Une période porte déjà ce nom.');
     }
     _campaignWrite = true;
     try {
@@ -1006,12 +1036,22 @@ class ProducerSpace extends GetxController {
           name: name, startDate: startDate, endDate: endDate);
       final id = '${created['id'] ?? ''}';
       if (startNow && id.isNotEmpty) {
-        await _api.patchCampaignStatus(id, 'en cours');
+        try {
+          await _api.patchCampaignStatus(id, 'en cours');
+        } on ApiException catch (e) {
+          if (!e.isNetwork) {
+            debugPrint('[ProducerSpace] statut campagne : ${e.debugLine}');
+          }
+        }
       }
       final i = campaigns.indexWhere((x) => x.id == localId);
       if (i >= 0) {
         campaigns[i] = Campaign.fromJson({
+          'name': name,
+          'startDate': startDate,
+          'endDate': endDate,
           ...created,
+          'kind': created['kind'] ?? 'personnelle',
           if (startNow) 'status': 'en cours',
         });
       }
@@ -1024,8 +1064,19 @@ class ProducerSpace extends GetxController {
       await _persistSnapshotNow();
       return campaigns.firstWhere((x) => x.id == id || x.id == localId);
     } on ApiException catch (e) {
-      if (!e.isNetwork) rethrow;
-      return c;
+      if (e.isNetwork) return c;
+      if (e.code == 'CAMPAIGN_EXISTS' || e.status == 409) {
+        try {
+          await load();
+        } catch (_) {}
+        rethrow;
+      }
+      campaigns.removeWhere((x) => x.id == localId);
+      await _persistSnapshotNow();
+      if (Get.isRegistered<AppDatabase>()) {
+        await Get.find<AppDatabase>().cancelPendingContaining(localId);
+      }
+      rethrow;
     }
   }
 

@@ -39,7 +39,7 @@ void main() {
     // Shell + profil producteur (capture bug langue=WO restée FR).
     expect('shell.finance'.tr, 'Xalis');
     expect('shell.plots'.tr, 'Ay tool');
-    expect('shell.campaigns'.tr, 'Campagne yi');
+    expect('shell.campaigns'.tr, 'Meññeef');
     expect('shell.profile'.tr, 'Profil');
     expect('profile.edit'.tr, 'Soppi samay xibaar');
     expect('profile.fiche'.tr, 'Sama fiche beykat');

@@ -24,12 +24,134 @@ import 'money_forms.dart'
         SpaceFormScaffold;
 import 'plan_form.dart';
 import 'producer_shell.dart' show ProducerShellController;
+import '../../data/crop_cycle.dart';
+import 'money_filter.dart';
 import 'space_data.dart';
 import 'space_widgets.dart';
 
 String _ha(double v) => v % 1 == 0
     ? v.toStringAsFixed(0)
     : v.toStringAsFixed(2).replaceAll('.', ',');
+
+/// Compte d'exploitation : charges, recettes, marge, filtrable par culture.
+class _OperatingAccount extends StatefulWidget {
+  const _OperatingAccount();
+
+  @override
+  State<_OperatingAccount> createState() => _OperatingAccountState();
+}
+
+class _OperatingAccountState extends State<_OperatingAccount> {
+  String crop = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final d = Get.find<ProducerSpace>();
+    return Obx(() {
+      final crops = cropsInMoney(d.expenses, d.sales);
+      final filter = crop.isEmpty ? null : crop;
+      final charges = expensesTotalOf(expensesForCrop(d.expenses, filter));
+      final recettes = salesRevenueOf(salesForCrop(d.sales, filter));
+      final marge = recettes - charges;
+      return SpacePanel(
+        icon: Symbols.account_balance_rounded,
+        title: 'prod.campaigns.account'.tr,
+        sub: 'prod.campaigns.accountSub'.tr,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (crops.isNotEmpty)
+                SizedBox(
+                  height: 40,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      _AccountChip(
+                        label: 'prod.money.filterTotal'.tr,
+                        on: crop.isEmpty,
+                        onTap: () => setState(() => crop = ''),
+                      ),
+                      for (final c in crops)
+                        _AccountChip(
+                          label: cropLabel(c),
+                          on: crop.toLowerCase() == c.toLowerCase(),
+                          onTap: () => setState(() => crop = c),
+                        ),
+                    ],
+                  ),
+                ),
+              if (crops.isNotEmpty) const SizedBox(height: 12),
+              Row(children: [
+                Expanded(
+                    child: _AccountFig(
+                        label: 'prod.money.expenses'.tr, value: fcfa(charges))),
+                Expanded(
+                    child: _AccountFig(
+                        label: 'prod.campaigns.revenue'.tr,
+                        value: fcfa(recettes))),
+                Expanded(
+                    child: _AccountFig(
+                        label: 'prod.campaigns.margin'.tr,
+                        value: fcfa(marge),
+                        alert: marge < 0)),
+              ]),
+            ],
+          ),
+        ),
+      );
+    });
+  }
+}
+
+class _AccountChip extends StatelessWidget {
+  const _AccountChip(
+      {required this.label, required this.on, required this.onTap});
+  final String label;
+  final bool on;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(right: 8),
+        child: Pressable(
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: Motion.fast,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: on ? AppColors.ink : Colors.white,
+              borderRadius: BorderRadius.circular(99),
+              border: Border.all(color: AppColors.divider),
+            ),
+            child: Text(label,
+                style: jakarta(13.5,
+                    weight: FontWeight.w800,
+                    color: on ? Colors.white : AppColors.inkSoft)),
+          ),
+        ),
+      );
+}
+
+class _AccountFig extends StatelessWidget {
+  const _AccountFig(
+      {required this.label, required this.value, this.alert = false});
+  final String label, value;
+  final bool alert;
+
+  @override
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(value,
+              style:
+                  display(18, color: alert ? AppColors.redInk : AppColors.ink)),
+          Text(label, style: jakarta(11.5, color: AppColors.muted)),
+        ],
+      );
+}
 
 /// Onglet « Campagnes » : mes campagnes (en cours, à venir, terminées) puis
 /// mes plans de culture (`/me/campaigns`, `/me/plans`).
@@ -77,6 +199,8 @@ class CampaignsTab extends StatelessWidget {
                 else if (loading)
                   const SpaceSkeleton(count: 3, height: 110)
                 else ...[
+                  const _OperatingAccount(),
+                  const SizedBox(height: 16),
                   // Les plans suivent le filtre choisi (voir _CampaignList).
                   const _CampaignList(),
                 ],
@@ -137,7 +261,7 @@ class _CampaignListState extends State<_CampaignList> {
             padding: const EdgeInsets.fromLTRB(4, 2, 0, 10),
             child: Row(children: [
               Expanded(
-                child: Text('Campagnes',
+                child: Text('prod.campaigns.period'.tr,
                     style:
                         jakarta(16, weight: FontWeight.w800, tracking: -.01)),
               ),
@@ -151,11 +275,10 @@ class _CampaignListState extends State<_CampaignList> {
             ]),
           ),
           if (all.isEmpty) ...[
-            const SpaceEmpty(
+            SpaceEmpty(
               icon: Symbols.event_available_rounded,
-              title: 'Aucune campagne',
-              text:
-                  'Votre coopérative ouvre les campagnes officielles. Vous pouvez aussi créer la vôtre.',
+              title: 'prod.campaigns.empty'.tr,
+              text: 'prod.campaigns.emptyHint'.tr,
             ),
             const SizedBox(height: 12),
             const _CampaignActions(),
@@ -172,13 +295,13 @@ class _CampaignListState extends State<_CampaignList> {
               SpaceEmpty(
                 icon: _filters[f].$2,
                 title: switch (f) {
-                  0 => 'Aucune campagne en cours',
-                  1 => 'Aucune campagne à venir',
-                  _ => 'Aucune campagne passée',
+                  0 => 'Aucune période en cours',
+                  1 => 'Aucune période à venir',
+                  _ => 'Aucune période passée',
                 },
                 text: f == 0
-                    ? 'Lancez votre propre campagne pour suivre vos cultures et vos dépenses.'
-                    : 'Changez de filtre pour voir vos autres campagnes.',
+                    ? 'Lancez votre propre période pour suivre vos cultures et vos dépenses.'
+                    : 'Changez de filtre pour voir vos autres périodes.',
               ),
               const SizedBox(height: 12),
               _CampaignActions(startNow: f == 0),
@@ -255,9 +378,9 @@ class _CampaignListState extends State<_CampaignList> {
                 child: _PlansPanel(
                   campaigns: f == 3 ? null : {for (final c in shown) c.name},
                   scope: switch (f) {
-                    0 => 'campagnes en cours',
-                    1 => 'campagnes à venir',
-                    2 => 'campagnes passées',
+                    0 => 'périodes en cours',
+                    1 => 'périodes à venir',
+                    2 => 'périodes passées',
                     _ => null,
                   },
                 ),
@@ -425,8 +548,8 @@ class _CampaignSheet extends StatelessWidget {
           appOffline
               ? 'offline.kept'.tr
               : (status == 'en cours'
-                  ? 'Campagne démarrée'
-                  : 'Campagne clôturée'),
+                  ? 'Période démarrée'
+                  : 'Période clôturée'),
           icon: Symbols.check_circle_rounded);
       Get.back(result: true);
     } on ApiException catch (e) {
@@ -441,15 +564,15 @@ class _CampaignSheet extends StatelessWidget {
     final (stateLabel, stateText) = switch (c.status) {
       'en cours' => (
           'En cours',
-          'La campagne est ouverte : vos ventes, charges et cultures peuvent y être rattachées.'
+          'La période est ouverte : vos ventes, charges et cultures peuvent y être rattachées.'
         ),
       'clôturée' => (
           'Terminée',
-          'La campagne est close : on ne peut plus y ajouter de plan.'
+          'La période est close : on ne peut plus y ajouter de plan.'
         ),
       _ => (
           'À venir',
-          'La campagne n\'a pas encore commencé. Vous pouvez déjà planifier vos cultures.'
+          'La période n\'a pas encore commencé. Vous pouvez déjà planifier vos cultures.'
         ),
     };
     return SpaceSheet(children: [
@@ -468,7 +591,7 @@ class _CampaignSheet extends StatelessWidget {
             children: [
               Text(c.name, style: display(22)),
               Text(
-                  '${c.personal ? 'Ma campagne' : 'Campagne de la coopérative'}, $stateLabel',
+                  '${c.personal ? 'Ma période' : 'Période de la coopérative'}, $stateLabel',
                   style: jakarta(13,
                       weight: FontWeight.w700, color: AppColors.muted)),
             ],
@@ -506,7 +629,7 @@ class _CampaignSheet extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                  'Cette campagne est ouverte et fermée par votre coopérative. Vous, vous y planifiez vos cultures.',
+                  'Cette période est ouverte et fermée par votre coopérative. Vous, vous y planifiez vos cultures.',
                   style: jakarta(12.5,
                       weight: FontWeight.w600,
                       color: AppColors.forest,
@@ -530,7 +653,7 @@ class _CampaignSheet extends StatelessWidget {
       if (c.personal && c.status == 'planifiée') ...[
         const SizedBox(height: 10),
         FormChoice(
-          label: 'Démarrer la campagne maintenant',
+          label: 'Démarrer la période maintenant',
           icon: Symbols.play_arrow_rounded,
           on: false,
           expand: true,
@@ -553,7 +676,7 @@ class _CampaignSheet extends StatelessWidget {
       if (c.personal && c.status == 'planifiée' && plan == null) ...[
         const SizedBox(height: 10),
         FormChoice(
-          label: 'Supprimer cette campagne',
+          label: 'Supprimer cette période',
           icon: Symbols.delete_rounded,
           on: false,
           expand: true,
@@ -569,13 +692,13 @@ class _CampaignSheet extends StatelessWidget {
             if (!ok) return;
             try {
               await Get.find<ProducerMeService>().deleteCampaign(c.id);
-              showToast('Campagne supprimée',
+              showToast('Période supprimée',
                   icon: Symbols.check_circle_rounded);
               Get.back(result: true);
             } on ApiException catch (e) {
               showToast(
                   e.code == 'CAMPAIGN_NOT_EMPTY'
-                      ? 'Impossible : cette campagne a déjà un plan ou des données.'
+                      ? 'Impossible : cette période a déjà un plan ou des données.'
                       : e.userMessage,
                   icon: Symbols.error_rounded);
             }
@@ -585,7 +708,7 @@ class _CampaignSheet extends StatelessWidget {
       if (c.personal && c.running) ...[
         const SizedBox(height: 10),
         FormChoice(
-          label: 'Clôturer la campagne (elle est finie)',
+          label: 'Clôturer la période (elle est finie)',
           icon: Symbols.flag_rounded,
           on: false,
           expand: true,
@@ -618,20 +741,20 @@ class _CampaignActions extends StatelessWidget {
         child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Expanded(
             child: _ActionTile(
-              icon: Symbols.add_rounded,
-              title: 'Créer une campagne',
-              sub: 'Un nom et des dates',
-              onTap: () => showNewCampaignSheet(startNow: startNow),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: _ActionTile(
               icon: Symbols.potted_plant_rounded,
               title: 'Planifier mes cultures',
               sub: 'Quoi semer et quand',
               lime: true,
               onTap: () => openPlanForm(campaign: campaign),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: _ActionTile(
+              icon: Symbols.add_rounded,
+              title: 'prod.campaigns.addPeriod'.tr,
+              sub: 'prod.campaigns.addPeriodSub'.tr,
+              onTap: () => showNewCampaignSheet(startNow: startNow),
             ),
           ),
         ]),
@@ -764,7 +887,7 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
             : 'La date de fin ne peut pas être avant la date de début';
         badField = 'end';
       } else if (s != null && e != null && e.difference(s).inDays > 731) {
-        dateError = 'Une campagne ne peut pas durer plus de deux ans';
+        dateError = 'Une période ne peut pas durer plus de deux ans';
         badField = 'end';
       } else {
         dateError = null;
@@ -825,7 +948,7 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
     final n = name.text.trim();
     final start = _parse(startCtl.text), end = _parse(endCtl.text);
     if (n.isEmpty) {
-      showToast('Donnez un nom à votre campagne', icon: Symbols.error_rounded);
+      showToast('Donnez un nom à votre période', icon: Symbols.error_rounded);
       return;
     }
     if (n.length > 120) {
@@ -853,7 +976,7 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
     if (end.difference(start).inDays > 731) {
       setState(() {
         badField = 'end';
-        dateError = 'Une campagne ne peut pas durer plus de deux ans';
+        dateError = 'Une période ne peut pas durer plus de deux ans';
       });
       return;
     }
@@ -898,7 +1021,7 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
               },
             );
           }
-          showToast(appOffline ? 'offline.kept'.tr : 'Campagne modifiée',
+          showToast(appOffline ? 'offline.kept'.tr : 'Période modifiée',
               icon: Symbols.check_circle_rounded);
           Get.back(result: true);
           return;
@@ -943,7 +1066,7 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
           await Get.find<OutboxService>()
               .markSent('me-campaign-update:${edit.id}');
         }
-        showToast('Campagne modifiée', icon: Symbols.check_circle_rounded);
+        showToast('Période modifiée', icon: Symbols.check_circle_rounded);
         Get.back(result: true);
       } on ApiException catch (e) {
         if (mounted) setState(() => _busy = false);
@@ -963,7 +1086,7 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
       showToast(
           appOffline
               ? 'offline.kept'.tr
-              : (startNow ? 'Campagne créée et démarrée' : 'Campagne créée'),
+              : (startNow ? 'Période créée et démarrée' : 'Période créée'),
           icon: Symbols.check_circle_rounded);
       Get.back(result: true);
     } on ApiException catch (e) {
@@ -988,11 +1111,12 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
 
   @override
   Widget build(BuildContext context) => SpaceFormScaffold(
-        title:
-            widget.edit == null ? 'Nouvelle campagne' : 'Modifier ma campagne',
+        title: widget.edit == null
+            ? 'prod.campaigns.newPeriod'.tr
+            : 'prod.campaigns.editPeriod'.tr,
         sub: widget.edit == null
-            ? 'Votre propre saison de culture, pour suivre ce que vous semez, vendez et dépensez'
-            : 'Changez le nom ou les dates. Votre plan reste attaché à la campagne.',
+            ? 'prod.campaigns.newPeriodSub'.tr
+            : 'Changez le nom ou les dates. Votre plan reste attaché à cette période.',
         cta: widget.edit == null
             ? 'Glissez pour créer'
             : 'Glissez pour enregistrer',
@@ -1004,7 +1128,7 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
           const FormCaption('Comment l\'appeler ?'),
           FormInputBox(
             controller: name,
-            label: 'Nom de la campagne',
+            label: 'Nom de la période',
             hint: 'Ex. Oignon contre-saison 2027',
             caps: TextCapitalization.sentences,
             autofocus: true,
@@ -1088,7 +1212,7 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
           ],
           const SizedBox(height: 10),
           const _Help(
-              'C\'est votre campagne personnelle : elle n\'entre pas dans les chiffres de la coopérative.'),
+              'C\'est votre période personnelle : elle n\'entre pas dans les chiffres de la coopérative.'),
         ],
       );
 }
@@ -1409,7 +1533,7 @@ class _PlansPanel extends StatelessWidget {
                 child: Text(
                     scope == null
                         ? 'Indiquez ce que vous allez cultiver, sur quelle surface et quand vous semez : votre coopérative vous accompagne mieux.'
-                        : 'Pas encore de plan pour ces campagnes. Touchez « Créer » pour dire quoi semer et quand.',
+                        : 'Pas encore de plan pour ces périodes. Touchez « Créer » pour dire quoi semer et quand.',
                     style: jakarta(13, color: AppColors.muted, height: 1.4)),
               )
             : Padding(
@@ -1497,8 +1621,9 @@ class _PlanGroup extends StatelessWidget {
                   Text('${_ha(l.areaHa)} ha',
                       style: mono(12.5,
                           weight: FontWeight.w700, color: AppColors.forest)),
-                  if (l.expectedKg > 0)
-                    Text('${fcfa(l.expectedKg, unit: false)} kg',
+                  if (l.sowingDate.isNotEmpty || l.sowingMonth.isNotEmpty)
+                    Text(
+                        'Récolte ${dayLabel(isoDayCycle(estimateHarvestDate(DateTime.tryParse(l.sowingDate) ?? DateTime.tryParse('${l.sowingMonth}-01') ?? DateTime.now(), l.crop)))}',
                         style: jakarta(11, color: AppColors.muted)),
                 ]),
               ]),

@@ -27,6 +27,9 @@ class ProducerShellController extends GetxController {
 
   /// Sous-onglet de « Finance » : 0 charges, 1 ventes, 2 crédits.
   final moneyTab = 0.obs;
+
+  /// Filtre culture des finances : vide = Total (tout).
+  final moneyCrop = ''.obs;
   int direction = 1;
 
   void go(int i) {

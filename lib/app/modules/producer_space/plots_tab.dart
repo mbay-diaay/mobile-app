@@ -58,13 +58,16 @@ class _PlotsData extends GetxController {
   /// Enregistrées sur le serveur, sans celles déjà listées « sur ce
   /// téléphone » (une parcelle relevée ici puis envoyée garde son id).
   List<_Registered> get registered {
-    final local = {
+    final localIds = {
       for (final p in MyPlots.list())
         if (p.remoteId != null) p.remoteId!
     };
+    final localCodes = {for (final p in MyPlots.list()) p.code};
     return [
       for (final r in fromApi.value ?? _fromPlans())
-        if (r.id.isEmpty || !local.contains(r.id)) r
+        if ((r.id.isEmpty || !localIds.contains(r.id)) &&
+            !localCodes.contains(r.code))
+          r
     ];
   }
 

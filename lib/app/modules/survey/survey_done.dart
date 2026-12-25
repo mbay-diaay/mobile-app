@@ -142,14 +142,28 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
     final title =
         hasContour && !isProducer ? 'Parcelle validée' : 'Parcelle enregistrée';
     showSuccess(title, owner.name);
-    Get.offNamed(Routes.success, arguments: {
-      'title': title,
-      'sub': 'Continuez en ajoutant une culture.',
-      'cta': 'Ajouter une culture',
-      'route': Routes.crops,
-      'args': {'code': plot.code, 'owner': owner, 'area': plot.areaHa},
-      'showHome': false,
-    });
+    Get.offNamed(Routes.success,
+        arguments: isProducer
+            ? {
+                'title': title,
+                'sub':
+                    'Parcelle enregistrée. Ensuite : planifier la culture, noter une charge, puis voir vos finances.',
+                'cta': 'Noter une charge',
+                'route': Routes.producerExpenseNew,
+                'showHome': true,
+              }
+            : {
+                'title': title,
+                'sub': 'Continuez en ajoutant une culture.',
+                'cta': 'Ajouter une culture',
+                'route': Routes.crops,
+                'args': {
+                  'code': plot.code,
+                  'owner': owner,
+                  'area': plot.areaHa
+                },
+                'showHome': false,
+              });
   }
 
   @override
