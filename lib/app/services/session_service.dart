@@ -20,6 +20,7 @@ import 'auth_service.dart';
 import 'network_service.dart';
 import 'offline.dart';
 import 'outbox_service.dart';
+import 'producer_api_body.dart';
 import 'producer_repository.dart';
 import 'producers_service.dart';
 import 'read_cache.dart';
@@ -2542,10 +2543,24 @@ class SessionService extends GetxService {
       final area = m['areaHa'] ?? m['declaredAreaHa'] ?? m['cultivatedAreaHa'];
       final ha = area is num ? area.toDouble() : double.tryParse('$area') ?? 0;
       final kept = localSurvey ? byRemote : null;
+      final apiCrops = [
+        for (final c in (m['crops'] as List? ?? const []))
+          if (c is Map && '${c['name'] ?? c['crop'] ?? ''}'.trim().isNotEmpty)
+            '${c['name'] ?? c['crop']}'.trim()
+      ].join(', ');
+      final cachedCrops = kept?.crops ?? byRemote?.crops ?? '';
+      final crops = apiCrops.isNotEmpty
+          ? apiCrops
+          : (cachedCrops == 'Cultures à déclarer' ? '' : cachedCrops);
+      final plotCode = kept?.code ?? byRemote?.code ?? code;
+      if (apiCrops.isNotEmpty) {
+        _hydrateCropsFromPlot(m, plotCode);
+        await persistCropPlans(owner, plotCode, syncStatus: 'synced');
+      }
       final plot = Plot(
-        kept?.code ?? byRemote?.code ?? code,
+        plotCode,
         ha <= 0 ? '' : '${ha.toStringAsFixed(2)} ha',
-        kept?.crops ?? byRemote?.crops ?? '',
+        crops,
         kept != null
             ? (kept.status.isEmpty ? 'Relevée' : kept.status)
             : 'Enregistrée',
@@ -2702,14 +2717,15 @@ class SessionService extends GetxService {
 
     final mutationId = const Uuid().v4();
     final isOwn = owner.code == 'MOI';
+    final gps = contour != null && contour.length >= 3;
+    final realFix = stored.lat != null && stored.lng != null && gps;
     final body = isOwn
         ? <String, dynamic>{
-            'mode': contour != null && contour.length >= 3 ? 'gps' : 'declaree',
+            'mode': gps ? 'gps' : 'declaree',
             'areaHa': double.parse(
                 stored.areaHa.clamp(0.01, 1000).toStringAsFixed(4)),
-            if (stored.lat != null && stored.lng != null)
-              'centroid': {'lat': stored.lat, 'lng': stored.lng},
-            if (contour != null && contour.length >= 3) 'contour': contour,
+            if (realFix) 'centroid': {'lat': stored.lat, 'lng': stored.lng},
+            if (gps) 'contour': contour,
           }
         : <String, dynamic>{
             'name': 'Parcelle ${stored.code}',
@@ -2762,7 +2778,8 @@ class SessionService extends GetxService {
             stored.localId, 'syncing',
             accountId: plotAccount);
       }
-      final data = await Get.find<ApiClient>().post(path, body: body);
+      final data = await Get.find<ApiClient>()
+          .post(path, body: isOwn ? plotBodyForApi(body) : body);
       final id = data is Map ? data['id']?.toString() : null;
       if (id != null) {
         reconcilePlotCreate(

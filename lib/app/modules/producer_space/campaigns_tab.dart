@@ -557,17 +557,27 @@ class _CampaignSheet extends StatelessWidget {
 
   Future<void> _setStatus(String status) async {
     try {
-      await Get.find<ProducerSpace>().setCampaignStatus(c, status);
-      showToast(
-          appOffline
-              ? 'offline.kept'.tr
-              : (status == 'en cours'
-                  ? 'Période démarrée'
-                  : 'Période clôturée'),
-          icon: Symbols.check_circle_rounded);
-      Get.back(result: true);
+      final queued =
+          await Get.find<ProducerSpace>().setCampaignStatus(c, status);
+      closeThenToast(
+          queued
+              ? (status == 'en cours'
+                  ? 'prod.campaigns.startRetry'.tr
+                  : 'offline.kept'.tr)
+              : (appOffline
+                  ? 'offline.kept'.tr
+                  : (status == 'en cours'
+                      ? 'Période démarrée'
+                      : 'Période clôturée')),
+          icon:
+              queued ? Symbols.cloud_off_rounded : Symbols.check_circle_rounded,
+          result: true);
     } on ApiException catch (e) {
-      showToast(e.userMessage, icon: Symbols.error_rounded);
+      showToast(
+          status == 'en cours'
+              ? 'prod.campaigns.startFailed'.trParams({'reason': e.userMessage})
+              : e.userMessage,
+          icon: Symbols.error_rounded);
     }
   }
 
@@ -706,9 +716,8 @@ class _CampaignSheet extends StatelessWidget {
             if (!ok) return;
             try {
               await Get.find<ProducerMeService>().deleteCampaign(c.id);
-              showToast('Période supprimée',
-                  icon: Symbols.check_circle_rounded);
-              Get.back(result: true);
+              closeThenToast('Période supprimée',
+                  icon: Symbols.check_circle_rounded, result: true);
             } on ApiException catch (e) {
               showToast(
                   e.code == 'CAMPAIGN_NOT_EMPTY'
@@ -831,25 +840,25 @@ class _ActionTile extends StatelessWidget {
 Future<void> showNewCampaignSheet(
     {bool startNow = true, Campaign? edit}) async {
   final created = await Get.to<bool>(
-    () => _NewCampaignSheet(startNow: startNow, edit: edit),
+    () => NewCampaignSheet(startNow: startNow, edit: edit),
     transition: Transition.cupertino,
     duration: Motion.page,
   );
   if (created == true) await Get.find<ProducerSpace>().load();
 }
 
-class _NewCampaignSheet extends StatefulWidget {
-  const _NewCampaignSheet({required this.startNow, this.edit});
+class NewCampaignSheet extends StatefulWidget {
+  const NewCampaignSheet({super.key, required this.startNow, this.edit});
   final bool startNow;
 
   /// Campagne à modifier (nom, dates : `PATCH /me/campaigns/:id`), sinon création.
   final Campaign? edit;
 
   @override
-  State<_NewCampaignSheet> createState() => _NewCampaignSheetState();
+  State<NewCampaignSheet> createState() => NewCampaignSheetState();
 }
 
-class _NewCampaignSheetState extends State<_NewCampaignSheet> {
+class NewCampaignSheetState extends State<NewCampaignSheet> {
   late final name = TextEditingController(text: widget.edit?.name ?? '');
   late final startCtl = TextEditingController(
       text: _fmt(
@@ -957,6 +966,9 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
     return days < 60 ? '$days jours' : '≈ $months mois';
   }
 
+  /// Visible pour les tests : créer la période comme le ferait le glisser.
+  Future<void> debugCreate() => _create();
+
   Future<void> _create() async {
     if (_busy) return;
     final n = name.text.trim();
@@ -1035,9 +1047,8 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
               },
             );
           }
-          showToast(appOffline ? 'offline.kept'.tr : 'Période modifiée',
-              icon: Symbols.check_circle_rounded);
-          Get.back(result: true);
+          closeThenToast(appOffline ? 'offline.kept'.tr : 'Période modifiée',
+              icon: Symbols.check_circle_rounded, result: true);
           return;
         }
         if (Get.isRegistered<OutboxService>()) {
@@ -1056,9 +1067,8 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
           );
           if (await Get.find<OutboxService>()
               .mutationHeldForAccount('me-campaign-update:${edit.id}')) {
-            showToast('offline.awaitAccount'.tr,
-                icon: Symbols.cloud_off_rounded);
-            Get.back(result: true);
+            closeThenToast('offline.awaitAccount'.tr,
+                icon: Symbols.cloud_off_rounded, result: true);
             return;
           }
         }
@@ -1080,8 +1090,8 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
           await Get.find<OutboxService>()
               .markSent('me-campaign-update:${edit.id}');
         }
-        showToast('Période modifiée', icon: Symbols.check_circle_rounded);
-        Get.back(result: true);
+        closeThenToast('Période modifiée',
+            icon: Symbols.check_circle_rounded, result: true);
       } on ApiException catch (e) {
         if (mounted) setState(() => _busy = false);
         showToast(e.userMessage, icon: Symbols.error_rounded);
@@ -1098,7 +1108,7 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
           endDate: isoDay(end),
           startNow: startNow);
       final started = created.running;
-      showToast(
+      closeThenToast(
           appOffline
               ? 'offline.kept'.tr
               : (startNow && started
@@ -1106,8 +1116,8 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
                   : startNow
                       ? 'prod.campaigns.createdNotStarted'.tr
                       : 'prod.campaigns.created'.tr),
-          icon: Symbols.check_circle_rounded);
-      Get.back(result: true);
+          icon: Symbols.check_circle_rounded,
+          result: true);
     } on ApiException catch (e) {
       if (mounted) setState(() => _busy = false);
       showToast(

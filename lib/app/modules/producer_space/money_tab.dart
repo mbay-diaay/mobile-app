@@ -905,15 +905,24 @@ class _SalesListState extends State<_SalesList> {
                   SaleState.refused => 'prod.money.salesRefusedTitle'.tr,
                   null => 'prod.money.allSales'.tr,
                 },
-                sub: (list.length > 1
-                        ? 'prod.money.saleCountPl'
-                        : 'prod.money.saleCount')
-                    .trParams({
-                  'n': '${list.length}',
-                  'total': fcfa(salesRevenueOf(list) > 0
-                      ? salesRevenueOf(list)
-                      : list.fold<int>(0, (t, x) => t + x.total)),
-                }),
+                sub: () {
+                  final counted = _filter == SaleState.refused
+                      ? list
+                      : [
+                          for (final s in list)
+                            if (s.state != SaleState.refused) s
+                        ];
+                  final total = _filter == SaleState.refused
+                      ? counted.fold<int>(0, (t, x) => t + x.total)
+                      : salesRevenueOf(list);
+                  return (counted.length > 1
+                          ? 'prod.money.saleCountPl'
+                          : 'prod.money.saleCount')
+                      .trParams({
+                    'n': '${counted.length}',
+                    'total': fcfa(total),
+                  });
+                }(),
                 rows: [for (final x in list) LedgerRow(sale: x)],
                 dates: [for (final x in list) x.date],
               ),

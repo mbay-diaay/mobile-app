@@ -529,7 +529,7 @@ const Map<String, String> brouillonsWo = {
   'prod.money.creditInterestMissing': 'Serveur bi joxewul intérêts yi.',
   'prod.money.expenseRefused': 'Njég bii nanguwuñu ko. Du bokk ci sa total yi.',
   'prod.money.expenseRefusedDetail':
-      'Njég biñu nanguwul: @amount ngir @crop. @reason Soppi bind bi te yónneewaat.',
+      'Njég biñu nanguwul: @amount ngir @crop. @reason. Soppi bind bi te yónneewaat.',
   'prod.money.expenseRefusedCropUnknown': 'am meññeef',
   'prod.money.expenseCorrect': 'Soppi te yónneewaat',
   'prod.money.expenseDismiss': 'Nëbb bataaxal bii',
@@ -543,6 +543,10 @@ const Map<String, String> brouillonsWo = {
       'Amagul tool bu ñu nattal. Bësal « Nattal ab tool » ci kaw.',
   'prod.plots.localKept':
       'Des nañu ci telefon bi, dinañu yónnee bu reseau dellu.',
+  'prod.plots.localSending': 'Yónnee cooperative bi mingi dox.',
+  'prod.plots.localPartial':
+      'Yenn tool yi yónnee nañu leen, yi ci des dinañu dem.',
+  'prod.plots.localSent': 'Yónnee nañu leen cooperative bi.',
   'prod.campaigns.title': 'Tëral samay meññeef',
   'prod.campaigns.lead': 'Lan ngay ji, njég, jaay ak marge',
   'prod.campaigns.runningLead': '@running jamono ci biir, @plans plan',
@@ -568,6 +572,8 @@ const Map<String, String> brouillonsWo = {
   'prod.campaigns.createdStarted': 'Jamono soso na te tambali na',
   'prod.campaigns.createdNotStarted':
       'Jamono soso na, waaye tambaligul. Dinañu jéema tambaliwaat.',
+  'prod.campaigns.startRetry': 'Tambali bi antuwul. Dinañu ko jéemaat.',
+  'prod.campaigns.startFailed': 'Tambali bi antuwul : @reason',
   'prod.campaigns.nameRefused':
       'Tur jamono woowu nanguwuñu ko. Jamono bi desul.',
   'prod.campaigns.planKeptAfterRefuse':

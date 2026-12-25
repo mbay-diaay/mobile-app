@@ -572,7 +572,7 @@ const Map<String, String> messagesFr = {
   'prod.money.expenseRefused':
       'Cette charge a été refusée. Elle ne compte plus dans vos totaux.',
   'prod.money.expenseRefusedDetail':
-      'Charge refusée : @amount pour @crop. @reason Corrigez la saisie puis renvoyez-la.',
+      'Charge refusée : @amount pour @crop. @reason. Corrigez la saisie puis renvoyez-la.',
   'prod.money.expenseRefusedCropUnknown': 'une culture',
   'prod.money.expenseCorrect': 'Corriger et renvoyer',
   'prod.money.expenseDismiss': 'Masquer ce message',
@@ -586,6 +586,10 @@ const Map<String, String> messagesFr = {
       'Aucune parcelle relevée pour l\'instant. Touchez « Relever une parcelle » en haut.',
   'prod.plots.localKept':
       'Gardées sur ce téléphone, envoi dès le retour du réseau.',
+  'prod.plots.localSending': 'Envoi vers la coopérative en cours.',
+  'prod.plots.localPartial':
+      'Certaines parcelles sont déjà envoyées, les autres partiront ensuite.',
+  'prod.plots.localSent': 'Déjà envoyées à la coopérative.',
   'prod.campaigns.title': 'Planifier mes cultures',
   'prod.campaigns.lead': 'Quoi semer, charges, recettes et marge',
   'prod.campaigns.runningLead': '@running période(s) en cours, @plans plan(s)',
@@ -611,6 +615,9 @@ const Map<String, String> messagesFr = {
   'prod.campaigns.createdStarted': 'Période créée et démarrée',
   'prod.campaigns.createdNotStarted':
       'Période créée, mais pas encore démarrée. Le démarrage sera réessayé.',
+  'prod.campaigns.startRetry':
+      'Le démarrage n\'a pas abouti. Il sera réessayé tout seul.',
+  'prod.campaigns.startFailed': 'Le démarrage a échoué : @reason',
   'prod.campaigns.nameRefused':
       'Ce nom de période a été refusé. La période n\'a pas été gardée.',
   'prod.campaigns.planKeptAfterRefuse':

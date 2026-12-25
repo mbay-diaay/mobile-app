@@ -223,9 +223,8 @@ class _FicheCompleteViewState extends State<FicheCompleteView> {
     try {
       await d.patchFicheLocal(body);
       HapticFeedback.mediumImpact();
-      showToast(appOffline ? 'offline.kept'.tr : 'Fiche complétée',
-          icon: Symbols.check_circle_rounded);
-      Get.back(result: true);
+      closeThenToast(appOffline ? 'offline.kept'.tr : 'Fiche complétée',
+          icon: Symbols.check_circle_rounded, result: true);
     } on ApiException catch (e) {
       if (mounted) {
         setState(() {

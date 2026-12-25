@@ -1252,6 +1252,9 @@ class ProducerSpace extends GetxController {
         } on ApiException catch (e) {
           started = false;
           debugPrint('[ProducerSpace] statut période : ${e.debugLine}');
+        } catch (e) {
+          started = false;
+          debugPrint('[ProducerSpace] statut période : $e');
         }
       }
       final createdStatus = '${created['status'] ?? ''}'.trim();
@@ -1286,6 +1289,7 @@ class ProducerSpace extends GetxController {
               'body': {'status': 'en cours'},
             },
           );
+          Get.find<OutboxService>().scheduleRetrySoon();
         }
       }
       await _persistSnapshotNow();
@@ -1558,7 +1562,8 @@ class ProducerSpace extends GetxController {
     });
   }
 
-  Future<void> setCampaignStatus(Campaign c, String status) async {
+  /// Renvoie `true` si le statut est gardé en file (hors ligne ou échec réseau).
+  Future<bool> setCampaignStatus(Campaign c, String status) async {
     final i = campaigns.indexWhere((x) => x.id == c.id);
     if (i >= 0) {
       campaigns[i] = Campaign.fromJson({
@@ -1573,7 +1578,7 @@ class ProducerSpace extends GetxController {
     await _persistSnapshotNow();
     if (c.id.startsWith('local:')) {
       await updateLocalCampaignOutbox(campaigns[i >= 0 ? i : 0]);
-      return;
+      return appOffline;
     }
     final mutationId = 'me-campaign-status:${c.id}';
     if (Get.isRegistered<OutboxService>()) {
@@ -1587,19 +1592,30 @@ class ProducerSpace extends GetxController {
         },
       );
     }
-    if (appOffline) return;
+    if (appOffline) {
+      _retryOutboxSoon();
+      return true;
+    }
     if (Get.isRegistered<OutboxService>() &&
         await Get.find<OutboxService>().mutationHeldForAccount(mutationId)) {
-      return;
+      return true;
     }
     try {
       await _api.patchCampaignStatus(c.id, status);
       if (Get.isRegistered<OutboxService>()) {
         await Get.find<OutboxService>().markSent(mutationId);
       }
+      return false;
     } on ApiException catch (e) {
       if (!e.isNetwork) rethrow;
+      _retryOutboxSoon();
+      return true;
     }
+  }
+
+  void _retryOutboxSoon() {
+    if (!Get.isRegistered<OutboxService>()) return;
+    Get.find<OutboxService>().scheduleRetrySoon();
   }
 
   Future<void> patchFicheLocal(Map<String, dynamic> body) async {

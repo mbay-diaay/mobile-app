@@ -82,7 +82,9 @@ class _PlotsData extends GetxController {
             title: p.title,
             place: '',
             ha: p.areaHa,
-            crops: p.crops.isEmpty ? const [] : p.crops.split(', '),
+            crops: p.crops.isEmpty || p.crops == 'Cultures à déclarer'
+                ? const []
+                : p.crops.split(', '),
           ),
       ];
     }
