@@ -2710,8 +2710,6 @@ class SessionService extends GetxService {
             if (stored.lat != null && stored.lng != null)
               'centroid': {'lat': stored.lat, 'lng': stored.lng},
             if (contour != null && contour.length >= 3) 'contour': contour,
-            'clientMutationId': mutationId,
-            'clientId': stored.localId,
           }
         : <String, dynamic>{
             'name': 'Parcelle ${stored.code}',
@@ -2720,8 +2718,6 @@ class SessionService extends GetxService {
             if (stored.lat != null) 'lat': stored.lat,
             if (stored.lng != null) 'lng': stored.lng,
             if (contour != null && contour.length >= 3) 'contour': contour,
-            'clientMutationId': mutationId,
-            'clientId': stored.localId,
           };
     final path = isOwn
         ? '/me/plots'

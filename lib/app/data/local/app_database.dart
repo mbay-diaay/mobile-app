@@ -642,6 +642,20 @@ FROM local_crop_plans''');
     ));
   }
 
+  /// Annule seulement les envois de période, sans toucher aux plans.
+  Future<int> cancelPendingCampaign(String localId) {
+    return (update(outboxEntries)
+          ..where((t) =>
+              t.entity.equals('me_campaign') &
+              t.payloadJson.contains(localId) &
+              (t.status.equals('pending') | t.status.equals('error'))))
+        .write(OutboxEntriesCompanion(
+      status: const Value('sent'),
+      lastError: const Value('période refusée'),
+      updatedAt: Value(DateTime.now()),
+    ));
+  }
+
   Future<void> upsertCropPlan(LocalCropPlansCompanion row) =>
       into(localCropPlans).insertOnConflictUpdate(row);
 

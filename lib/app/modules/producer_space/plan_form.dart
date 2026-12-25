@@ -23,6 +23,21 @@ import 'my_plots.dart';
 import 'space_data.dart';
 import 'space_widgets.dart';
 
+/// Formulaire de plan encore ouvert : le relevé y revient, sans en ouvrir un second.
+class PlanFormHold {
+  PlanFormHold._();
+
+  static PlanFormViewState? current;
+  static Map<String, dynamic>? pendingPlot;
+
+  static bool get isOpen => current != null && current!.mounted;
+
+  static void offerSurveyedPlot(Map<String, dynamic> plot) {
+    pendingPlot = plot;
+    current?.applySurveyedPlot(plot);
+  }
+}
+
 /// Ouvre « Planifier mes cultures » (option : période déjà choisie).
 /// Recharge l'espace au retour si un plan a été enregistré.
 Future<void> openPlanForm({String? campaign}) async {
@@ -150,10 +165,10 @@ class PlanFormView extends StatefulWidget {
   final String? campaign;
 
   @override
-  State<PlanFormView> createState() => _PlanFormViewState();
+  State<PlanFormView> createState() => PlanFormViewState();
 }
 
-class _PlanFormViewState extends State<PlanFormView> {
+class PlanFormViewState extends State<PlanFormView> {
   final d = Get.find<ProducerSpace>();
   final notes = TextEditingController();
   final lines = <_Line>[];
@@ -167,15 +182,16 @@ class _PlanFormViewState extends State<PlanFormView> {
   bool forward = true;
 
   /// Parcelles enregistrées côté API (si le compte peut les lire).
-  List<_PlotOpt> serverPlots = const [];
+  List<_PlotOpt> _serverPlots = const [];
   bool _plotsFromCache = false;
   bool _plotsNeverLoaded = false;
   Worker? _plotsWatch;
+  String? _selectedSurveyPlotKey;
 
   /// Mes parcelles : celles de la coopérative (API, ou citées dans mes plans)
   /// puis celles relevées sur ce téléphone.
   List<_PlotOpt> get _plots {
-    final out = <_PlotOpt>[...serverPlots];
+    final out = <_PlotOpt>[..._serverPlots];
     final seen = {for (final p in out) p.key};
     for (final p in d.plans) {
       for (final l in p.lines) {
@@ -230,7 +246,7 @@ class _PlanFormViewState extends State<PlanFormView> {
         setState(() {
           _plotsFromCache = cached.isNotEmpty || MyPlots.list().isNotEmpty;
           _plotsNeverLoaded = cached.isEmpty && MyPlots.list().isEmpty;
-          serverPlots = [
+          _serverPlots = [
             for (final p in cached)
               _PlotOpt(
                 key: p.remoteId ?? p.localId,
@@ -251,7 +267,7 @@ class _PlanFormViewState extends State<PlanFormView> {
       setState(() {
         _plotsFromCache = false;
         _plotsNeverLoaded = false;
-        serverPlots = [
+        _serverPlots = [
           for (final m in items)
             if ('${m['id'] ?? ''}'.isNotEmpty)
               _PlotOpt(
@@ -271,7 +287,7 @@ class _PlanFormViewState extends State<PlanFormView> {
       setState(() {
         _plotsFromCache = cached.isNotEmpty || MyPlots.list().isNotEmpty;
         _plotsNeverLoaded = cached.isEmpty && MyPlots.list().isEmpty;
-        serverPlots = [
+        _serverPlots = [
           for (final p in cached)
             _PlotOpt(
               key: p.remoteId ?? p.localId,
@@ -304,6 +320,7 @@ class _PlanFormViewState extends State<PlanFormView> {
   @override
   void initState() {
     super.initState();
+    PlanFormHold.current = this;
     final open = _open;
     final wanted = widget.campaign;
     _select(wanted != null && open.any((c) => c.name == wanted)
@@ -315,16 +332,80 @@ class _PlanFormViewState extends State<PlanFormView> {
     // Une parcelle relevée pendant le plan apparaît tout de suite.
     _plotsWatch = ever(Get.find<SessionService>().plots, (_) {
       if (mounted) setState(() {});
+      final pending = PlanFormHold.pendingPlot;
+      if (pending != null) applySurveyedPlot(pending);
     });
     _loadServerPlots();
+    final args = Get.arguments;
+    if (args is Map &&
+        ('${args['plotClientId'] ?? ''}'.trim().isNotEmpty ||
+            '${args['plotId'] ?? ''}'.trim().isNotEmpty ||
+            '${args['plotCode'] ?? ''}'.trim().isNotEmpty)) {
+      PlanFormHold.pendingPlot = Map<String, dynamic>.from(args);
+    }
   }
 
   @override
   void dispose() {
+    if (identical(PlanFormHold.current, this)) PlanFormHold.current = null;
     _plotsWatch?.dispose();
     notes.dispose();
     super.dispose();
   }
+
+  /// Parcelle tout juste relevée : on la choisit sans perdre les lignes.
+  void applySurveyedPlot(Map plot) {
+    PlanFormHold.pendingPlot = Map<String, dynamic>.from(plot);
+    if (!mounted) return;
+    final clientId = '${plot['plotClientId'] ?? ''}'.trim();
+    final remoteId = '${plot['plotId'] ?? ''}'.trim();
+    final code = '${plot['plotCode'] ?? ''}'.trim();
+    final match = _plots.where((p) {
+      if (remoteId.isNotEmpty &&
+          (p.serverId == remoteId || p.key == remoteId)) {
+        return true;
+      }
+      if (clientId.isNotEmpty &&
+          (p.key == 'local:$clientId' || p.key == clientId)) {
+        return true;
+      }
+      if (code.isNotEmpty && p.title.contains(code)) return true;
+      return false;
+    }).firstOrNull;
+    if (match == null) {
+      setState(() {});
+      return;
+    }
+    PlanFormHold.pendingPlot = null;
+    _selectedSurveyPlotKey = match.key;
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _editLine(null, match.key);
+    });
+  }
+
+  /// Visible pour les tests : nombre de cultures déjà saisies.
+  int get debugLineCount => lines.length;
+
+  /// Visible pour les tests : ajoute une culture sans ouvrir la feuille.
+  void debugAddLine({
+    required String crop,
+    required double areaHa,
+    String plotKey = '',
+    String plotTitle = '',
+  }) {
+    setState(() {
+      lines.add(_Line(
+        crop: crop,
+        areaHa: areaHa,
+        plotKey: plotKey,
+        plotTitle: plotTitle,
+      ));
+    });
+  }
+
+  /// Visible pour les tests : parcelle choisie après le relevé.
+  String? get debugSelectedPlotKey => _selectedSurveyPlotKey;
 
   /// Change de période : reprend le plan existant s'il y en a un.
   void _select(String? name, {bool force = false}) {
@@ -341,10 +422,13 @@ class _PlanFormViewState extends State<PlanFormView> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _editLine([int? index]) async {
+  Future<void> _editLine([int? index, String? plotKey]) async {
+    final seed = index == null && plotKey != null
+        ? _Line(crop: '', areaHa: 0, plotKey: plotKey)
+        : (index == null ? null : lines[index]);
     final res = await Get.bottomSheet<_Line?>(
       _LineSheet(
-        line: index == null ? null : lines[index],
+        line: seed,
         plots: _plots,
         used: _usedExcept(index),
         onSurvey: () {
@@ -356,6 +440,7 @@ class _PlanFormViewState extends State<PlanFormView> {
       barrierColor: const Color(0x8C0A140F),
     );
     if (res == null) return;
+    if (res.crop.trim().isEmpty) return;
     setState(() {
       if (index == null) {
         lines.add(res);

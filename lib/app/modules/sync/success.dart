@@ -10,6 +10,7 @@ import '../../routes/app_routes.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
+import '../producer_space/plan_form.dart' show PlanFormHold;
 
 /// Une ligne du récapitulatif (une culture, par exemple).
 class SuccessRow {
@@ -127,9 +128,31 @@ class SuccessView extends StatelessWidget {
                     label: route == null
                         ? "Glissez pour revenir à l'accueil"
                         : 'Glissez : ${cta[0].toLowerCase()}${cta.substring(1)}',
-                    onConfirm: () => route == null
-                        ? backHome()
-                        : Get.offNamed(route, arguments: args['args']),
+                    onConfirm: () {
+                      if (route == null) {
+                        backHome();
+                        return;
+                      }
+                      if (route == Routes.producerPlanForm &&
+                          PlanFormHold.isOpen) {
+                        final plot = args['args'] is Map
+                            ? Map<String, dynamic>.from(args['args'] as Map)
+                            : <String, dynamic>{
+                                if (args['plotCode'] != null)
+                                  'plotCode': args['plotCode'],
+                                if (args['plotId'] != null)
+                                  'plotId': args['plotId'],
+                                if (args['plotClientId'] != null)
+                                  'plotClientId': args['plotClientId'],
+                              };
+                        PlanFormHold.offerSurveyedPlot(plot);
+                        Get.until((r) =>
+                            r.settings.name == Routes.producerPlanForm ||
+                            r.isFirst);
+                        return;
+                      }
+                      Get.offNamed(route, arguments: args['args']);
+                    },
                   ),
                 ),
                 if (extraRoute != null && extraCta != null) ...[

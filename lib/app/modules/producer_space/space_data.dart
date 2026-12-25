@@ -12,6 +12,7 @@ import '../../services/api_client.dart';
 import '../../services/network_service.dart';
 import '../../services/offline.dart';
 import '../../services/outbox_service.dart';
+import '../../services/producer_api_body.dart';
 import '../../services/producer_me_service.dart';
 import '../../services/session_service.dart';
 
@@ -191,6 +192,12 @@ class Credit {
   int get remaining => (totalDue - repaid).clamp(0, totalDue);
   double get progress => totalDue <= 0 ? 1 : (repaid / totalDue).clamp(0, 1);
 
+  /// Vrai quand le montant est calculé à partir du seul taux.
+  bool get interestsEstimated =>
+      interestFcfa == null &&
+      !(dueProvided && totalDue >= amount) &&
+      rateProvided;
+
   /// Intérêts fournis par l'API, sinon déduits de total dû moins capital.
   int? get interests {
     if (interestFcfa != null) return interestFcfa;
@@ -228,6 +235,7 @@ class Plan {
         status = _str(j['status']),
         notes = _str(j['notes']),
         personal = _str(j['campaignScope']) == 'personnelle',
+        needsPeriod = j['needsPeriod'] == true,
         lines = [
           for (final e in (j['lines'] as List? ?? const []))
             if (e is Map) PlanLine.fromJson(Map<String, dynamic>.from(e)),
@@ -238,6 +246,9 @@ class Plan {
   /// Campagne par identifiant (résiste aux renommages), vide sur les anciens plans.
   final String campaignId;
   final bool personal;
+
+  /// Période refusée : le plan reste local jusqu'à un rattachement.
+  final bool needsPeriod;
   final List<PlanLine> lines;
 
   /// Ce plan appartient-il à cette campagne ? (id d'abord, sinon le nom)
@@ -330,6 +341,12 @@ class ProducerSpace extends GetxController {
 
   /// Empêche une seconde création de campagne tant que la première n’est pas finie.
   var _campaignWrite = false;
+
+  /// Dernier refus métier d'une charge, pour l'afficher au producteur.
+  final lastExpenseRefusal = RxnString();
+
+  /// Plan gardé après refus de période : proposer rattachement ou nouveau nom.
+  final planNeedsPeriodNotice = RxnString();
 
   /// Heure du dernier chargement réussi depuis l'API.
   final lastLoad = Rxn<DateTime>();
@@ -843,7 +860,16 @@ class ProducerSpace extends GetxController {
       await Get.find<OutboxService>().enqueueGeneric(
         entity: 'me_expense',
         operation: 'create',
-        payload: {'body': body, 'localId': localId},
+        payload: {
+          'body': body,
+          'localId': localId,
+          if ('${body['plotCode'] ?? ''}'.trim().isNotEmpty)
+            'plotCode': body['plotCode'],
+          if ('${body['plotClientId'] ?? ''}'.trim().isNotEmpty)
+            'plotClientId': body['plotClientId'],
+          if ('${body['plotId'] ?? ''}'.trim().isNotEmpty)
+            'plotId': body['plotId'],
+        },
         clientMutationId: localId,
       );
     }
@@ -852,10 +878,21 @@ class ProducerSpace extends GetxController {
         await Get.find<OutboxService>().mutationHeldForAccount(localId)) {
       return;
     }
+    final plotId = await resolveExpensePlotId(body);
+    if (expenseNeedsPlotId(body) && (plotId == null || plotId.isEmpty)) {
+      return;
+    }
     try {
-      final created = await _api.createExpense(body);
+      final created =
+          await _api.createExpense(ownExpenseBody(body, plotId: plotId));
       final i = expenses.indexWhere((e) => e.id == localId);
-      if (i >= 0) expenses[i] = Expense.fromJson(created);
+      if (i >= 0) {
+        expenses[i] = Expense.fromJson({
+          ...created,
+          if ('${body['plotCode'] ?? ''}'.trim().isNotEmpty)
+            'plotCode': body['plotCode'],
+        });
+      }
       if (Get.isRegistered<SessionService>()) {
         Get.find<SessionService>()
             .reconcileLocalId(localId, '${created['id'] ?? ''}');
@@ -867,8 +904,67 @@ class ProducerSpace extends GetxController {
       _recomputeMoneyFromLocal();
       await _persistSnapshotNow();
     } on ApiException catch (e) {
-      if (!e.isNetwork && e.code != 'NOT_FOUND') rethrow;
+      if (e.isNetwork || e.code == 'NOT_FOUND') return;
+      await dropRejectedExpense(localId, reason: e.userMessage);
+      rethrow;
     }
+  }
+
+  /// Identifiant serveur de la parcelle liée, s'il est déjà connu.
+  Future<String?> resolveExpensePlotId(Map body) async {
+    final given = '${body['plotId'] ?? ''}'.trim();
+    if (given.isNotEmpty && given != 'null' && !given.startsWith('local:')) {
+      return given;
+    }
+    final clientId = '${body['plotClientId'] ?? ''}'.trim();
+    final code = '${body['plotCode'] ?? ''}'.trim();
+    if (Get.isRegistered<SessionService>()) {
+      final session = Get.find<SessionService>();
+      for (final list in session.plots.values) {
+        for (final p in list) {
+          if (clientId.isNotEmpty &&
+              (p.localId == clientId || p.clientId == clientId) &&
+              (p.remoteId ?? '').isNotEmpty) {
+            return p.remoteId;
+          }
+          if (code.isNotEmpty &&
+              p.code == code &&
+              (p.remoteId ?? '').isNotEmpty) {
+            return p.remoteId;
+          }
+        }
+      }
+    }
+    if (Get.isRegistered<AppDatabase>()) {
+      final db = Get.find<AppDatabase>();
+      final account = Get.isRegistered<SessionService>()
+          ? Get.find<SessionService>().producerAccountId
+          : '';
+      if (clientId.isNotEmpty) {
+        final row = await db.plotByClientId(clientId, accountId: account);
+        final id = (row?.remoteId ?? '').trim();
+        if (id.isNotEmpty) return id;
+      }
+      if (code.isNotEmpty) {
+        final row = await db.plotByCode(code, accountId: account);
+        final id = (row?.remoteId ?? '').trim();
+        if (id.isNotEmpty) return id;
+      }
+    }
+    return given.isEmpty || given.startsWith('local:') ? null : given;
+  }
+
+  /// Charge refusée par le serveur : plus dans les totaux, plus en file.
+  Future<void> dropRejectedExpense(String localId, {String? reason}) async {
+    expenses.removeWhere((e) => e.id == localId);
+    _recomputeMoneyFromLocal();
+    await _persistSnapshotNow();
+    if (Get.isRegistered<OutboxService>()) {
+      await Get.find<OutboxService>().markSent(localId);
+    }
+    lastExpenseRefusal.value = (reason == null || reason.trim().isEmpty)
+        ? 'prod.money.expenseRefused'.tr
+        : reason;
   }
 
   Future<void> cancelExpense(Expense e, String reason) async {
@@ -1055,16 +1151,20 @@ class ProducerSpace extends GetxController {
       final created = await _api.createCampaign(
           name: name, startDate: startDate, endDate: endDate);
       final id = '${created['id'] ?? ''}';
-      var started = !startNow;
+      var started = false;
       if (startNow && id.isNotEmpty) {
         try {
           await _api.patchCampaignStatus(id, 'en cours');
           started = true;
         } on ApiException catch (e) {
           started = false;
-          debugPrint('[ProducerSpace] statut campagne : ${e.debugLine}');
+          debugPrint('[ProducerSpace] statut période : ${e.debugLine}');
         }
       }
+      final createdStatus = '${created['status'] ?? ''}'.trim();
+      final status = started
+          ? 'en cours'
+          : (createdStatus.isNotEmpty ? createdStatus : 'planifiée');
       final i = campaigns.indexWhere((x) => x.id == localId);
       if (i >= 0) {
         campaigns[i] = Campaign.fromJson({
@@ -1073,7 +1173,7 @@ class ProducerSpace extends GetxController {
           'endDate': endDate,
           ...created,
           'kind': created['kind'] ?? 'personnelle',
-          'status': started ? 'en cours' : (created['status'] ?? 'planifiée'),
+          'status': status,
         });
       }
       if (Get.isRegistered<SessionService>() && id.isNotEmpty) {
@@ -1096,7 +1196,13 @@ class ProducerSpace extends GetxController {
         }
       }
       await _persistSnapshotNow();
-      return campaigns.firstWhere((x) => x.id == id || x.id == localId);
+      final ready = campaigns.firstWhere((x) => x.id == id || x.id == localId);
+      final heldId = planNeedsPeriodNotice.value;
+      if (heldId != null) {
+        final held = plans.firstWhereOrNull((p) => p.id == heldId);
+        if (held != null) await reattachPlan(held, ready);
+      }
+      return ready;
     } on ApiException catch (e) {
       if (e.isNetwork) return c;
       if (e.code == 'CAMPAIGN_EXISTS' || e.status == 409) {
@@ -1129,13 +1235,63 @@ class ProducerSpace extends GetxController {
     }
   }
 
-  /// Retire une période refusée de l'écran et de la file.
+  /// Retire une période refusée. Le plan local est gardé, sans le marquer envoyé.
   Future<void> dropRejectedCampaign(String localId) async {
+    final dropped = campaigns.firstWhereOrNull((x) => x.id == localId);
     campaigns.removeWhere((x) => x.id == localId);
+    final kept = <Plan>[];
+    for (var i = 0; i < plans.length; i++) {
+      final p = plans[i];
+      final linked = p.campaignId == localId ||
+          (dropped != null &&
+              p.campaignId.isEmpty &&
+              p.campaign == dropped.name &&
+              p.id.startsWith('local:'));
+      if (linked) {
+        final held = Plan.fromJson({
+          'id': p.id,
+          'campaign': p.campaign,
+          'campaignId': p.campaignId,
+          'status': p.status,
+          'notes': p.notes,
+          'campaignScope': p.personal ? 'personnelle' : '',
+          'needsPeriod': true,
+          'lines': [for (final l in p.lines) l.raw],
+        });
+        plans[i] = held;
+        kept.add(held);
+        if (Get.isRegistered<OutboxService>()) {
+          await Get.find<OutboxService>().updatePayload('me-plan:${p.id}', {
+            'id': p.id,
+            'needsPeriod': true,
+            'body': {
+              'campaign': p.campaign,
+              'lines': [for (final l in p.lines) l.raw],
+              'notes': p.notes,
+            },
+          });
+        }
+      }
+    }
     await _persistSnapshotNow();
     if (Get.isRegistered<AppDatabase>()) {
-      await Get.find<AppDatabase>().cancelPendingContaining(localId);
+      await Get.find<AppDatabase>().cancelPendingCampaign(localId);
     }
+    if (kept.isNotEmpty) {
+      planNeedsPeriodNotice.value = kept.first.id;
+    }
+  }
+
+  /// Rattache un plan gardé à une autre période, sans le recréer.
+  Future<void> reattachPlan(Plan plan, Campaign period) async {
+    await savePlanLocal(
+      existing: plan,
+      campaign: period.name,
+      campaignId: period.id,
+      lines: [for (final l in plan.lines) l.raw],
+      notes: plan.notes,
+    );
+    planNeedsPeriodNotice.value = null;
   }
 
   Future<void> savePlanLocal({
@@ -1150,6 +1306,13 @@ class ProducerSpace extends GetxController {
         : (existing?.id.isNotEmpty == true
             ? existing!.id
             : 'local:${const Uuid().v4()}');
+    final periodGone = campaignId != null &&
+        campaignId.startsWith('local:') &&
+        campaigns.every((c) => c.id != campaignId);
+    final stillHeld = (existing?.needsPeriod ?? false) &&
+        (campaignId == null ||
+            campaignId.isEmpty ||
+            campaigns.every((c) => c.id != campaignId));
     final raw = {
       'id': localId,
       'campaign': campaign,
@@ -1157,6 +1320,7 @@ class ProducerSpace extends GetxController {
       'status': 'brouillon',
       'notes': notes,
       'campaignScope': 'personnelle',
+      'needsPeriod': periodGone || stillHeld,
       'lines': lines,
     };
     final plan = Plan.fromJson(raw);
@@ -1175,8 +1339,11 @@ class ProducerSpace extends GetxController {
         operation: isCreate ? 'create' : 'update',
         payload: {
           'id': localId,
+          if (raw['needsPeriod'] == true) 'needsPeriod': true,
           'body': {
-            if (campaignId != null && campaignId.isNotEmpty)
+            if (campaignId != null &&
+                campaignId.isNotEmpty &&
+                raw['needsPeriod'] != true)
               'campaignId': campaignId,
             'campaign': campaign,
             'lines': lines,
@@ -1186,6 +1353,7 @@ class ProducerSpace extends GetxController {
       );
     }
     if (appOffline) return;
+    if (raw['needsPeriod'] == true) return;
     if (Get.isRegistered<OutboxService>() &&
         await Get.find<OutboxService>()
             .mutationHeldForAccount('me-plan:$localId')) {
@@ -1443,6 +1611,7 @@ class ProducerSpace extends GetxController {
                   'status': p.status,
                   'notes': p.notes,
                   'campaignScope': p.personal ? 'personnelle' : '',
+                  if (p.needsPeriod) 'needsPeriod': true,
                   'lines': [for (final l in p.lines) l.raw],
                 },
             ],

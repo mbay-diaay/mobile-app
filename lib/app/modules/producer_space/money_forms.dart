@@ -58,6 +58,7 @@ class _ExpenseFormViewState extends State<ExpenseFormView> {
   late final Map _args = (Get.arguments as Map?) ?? const {};
   late final String _plotCode = '${_args['plotCode'] ?? ''}'.trim();
   late final String _plotId = '${_args['plotId'] ?? ''}'.trim();
+  late final String _plotClientId = '${_args['plotClientId'] ?? ''}'.trim();
 
   @override
   void dispose() {
@@ -94,6 +95,7 @@ class _ExpenseFormViewState extends State<ExpenseFormView> {
         'amountFcfa': _value,
         'expenseDate': isoDay(_date),
         if (_plotCode.isNotEmpty) 'plotCode': _plotCode,
+        if (_plotClientId.isNotEmpty) 'plotClientId': _plotClientId,
         if (_plotId.isNotEmpty) 'plotId': _plotId,
       });
       HapticFeedback.mediumImpact();

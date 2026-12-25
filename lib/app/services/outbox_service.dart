@@ -13,6 +13,7 @@ import '../modules/producer_space/space_data.dart';
 import 'api_client.dart';
 import 'network_service.dart';
 import 'outbox_retry.dart';
+import 'producer_api_body.dart';
 import 'producers_service.dart';
 import 'session_service.dart';
 
@@ -381,7 +382,15 @@ class OutboxService extends GetxService {
             continue;
           }
           if (await _dropRefusedCampaign(entry, e)) {
-            lastError.value = 'prod.campaigns.nameRefused'.tr;
+            lastError.value = Get.isRegistered<ProducerSpace>() &&
+                    Get.find<ProducerSpace>().planNeedsPeriodNotice.value !=
+                        null
+                ? 'prod.campaigns.planKeptAfterRefuse'.tr
+                : 'prod.campaigns.nameRefused'.tr;
+            continue;
+          }
+          if (await _dropRefusedExpense(entry, e)) {
+            lastError.value = 'prod.money.expenseRefused'.tr;
             continue;
           }
           final msg = _readableFlushError(entry, e);
@@ -484,11 +493,38 @@ class OutboxService extends GetxService {
       if (Get.isRegistered<ProducerSpace>()) {
         await Get.find<ProducerSpace>().dropRejectedCampaign(localId);
       } else {
-        await _db.cancelPendingContaining(localId);
+        await _db.cancelPendingCampaign(localId);
       }
       return true;
     } catch (err) {
       debugPrint('[ERROR][OutboxService.dropRefusedCampaign] $err');
+      return false;
+    }
+  }
+
+  /// Charge refusée (erreur métier) : retirée des totaux, pas de second envoi.
+  Future<bool> _dropRefusedExpense(OutboxEntry entry, Object e) async {
+    if (entry.entity != 'me_expense' || entry.operation != 'create') {
+      return false;
+    }
+    if (e is! ApiException || e.isNetwork) return false;
+    if (e.code == 'NOT_FOUND' || e.status == 404) return false;
+    if (e.status == 401 || e.status == 403 || e.status == 429) return false;
+    if (e.status != null && e.status! >= 500) return false;
+    try {
+      final payload = jsonDecode(entry.payloadJson) as Map<String, dynamic>;
+      final localId = payload['localId'] as String?;
+      if (localId == null || localId.isEmpty) return false;
+      if (Get.isRegistered<ProducerSpace>()) {
+        await Get.find<ProducerSpace>()
+            .dropRejectedExpense(localId, reason: e.userMessage);
+      } else {
+        await _db.markOutbox(entry.id,
+            status: 'sent', error: 'charge refusée', clearNextAttempt: true);
+      }
+      return true;
+    } catch (err) {
+      debugPrint('[ERROR][OutboxService.dropRefusedExpense] $err');
       return false;
     }
   }
@@ -824,7 +860,7 @@ class OutboxService extends GetxService {
       return;
     }
     if (entry.entity == 'me_expense' && entry.operation == 'create') {
-      await _sendMeCreate('/me/expenses', payload);
+      await _sendMeExpense(payload);
       return;
     }
     if (entry.entity == 'me_expense' && entry.operation == 'cancel') {
@@ -1013,6 +1049,30 @@ class OutboxService extends GetxService {
     }
   }
 
+  Future<void> _sendMeExpense(Map<String, dynamic> payload) async {
+    final raw = payload['body'] is Map
+        ? Map<String, dynamic>.from(payload['body'] as Map)
+        : Map<String, dynamic>.from(payload);
+    raw['plotCode'] ??= payload['plotCode'];
+    raw['plotClientId'] ??= payload['plotClientId'];
+    raw['plotId'] ??= payload['plotId'];
+    String? plotId;
+    if (Get.isRegistered<ProducerSpace>()) {
+      plotId = await Get.find<ProducerSpace>().resolveExpensePlotId(raw);
+    } else {
+      plotId = '${raw['plotId'] ?? ''}'.trim();
+      if (plotId.isEmpty || plotId.startsWith('local:')) plotId = null;
+    }
+    if (expenseNeedsPlotId(raw, payload) &&
+        (plotId == null || plotId.isEmpty)) {
+      throw StateError('WAIT: Charge en attente de parcelle');
+    }
+    await _sendMeCreate('/me/expenses', {
+      ...payload,
+      'body': ownExpenseBody(raw, plotId: plotId),
+    });
+  }
+
   Future<void> _sendMeCreate(String path, Map<String, dynamic> payload) async {
     final created = await _client.post(path,
         body: payload['body'] as Map<String, dynamic>? ?? payload);
@@ -1078,6 +1138,9 @@ class OutboxService extends GetxService {
   Future<void> _sendMePlan(
       String operation, Map<String, dynamic> payload) async {
     if (operation == 'create') {
+      if (payload['needsPeriod'] == true) {
+        throw StateError('WAIT: Plan en attente d\'une période');
+      }
       final body =
           Map<String, dynamic>.from(payload['body'] as Map? ?? payload);
       final campaignId = body['campaignId']?.toString();
@@ -1086,7 +1149,13 @@ class OutboxService extends GetxService {
           Get.isRegistered<SessionService>()) {
         final remote = Get.find<SessionService>().remoteIdOf(campaignId);
         if (remote == null) {
-          throw StateError('WAIT: Plan en attente de campagne');
+          final gone = Get.isRegistered<ProducerSpace>() &&
+              Get.find<ProducerSpace>()
+                  .campaigns
+                  .every((c) => c.id != campaignId);
+          throw StateError(gone
+              ? 'WAIT: Plan en attente d\'une période'
+              : 'WAIT: Plan en attente de campagne');
         }
         body['campaignId'] = remote;
       }
@@ -1197,10 +1266,7 @@ class OutboxService extends GetxService {
       throw StateError(
           'WAIT: Plot en attente de fiche producteur ($ownerClientId)');
     }
-    if (!body.containsKey('clientMutationId')) {
-      body['clientMutationId'] = payload['clientMutationId'] ?? clientId;
-    }
-    final data = await _client.post(path, body: body);
+    final data = await _client.post(path, body: plotBodyForApi(body));
     final remoteId = data is Map ? data['id']?.toString() : null;
     if (remoteId != null &&
         clientId != null &&

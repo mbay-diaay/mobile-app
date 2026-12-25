@@ -302,7 +302,7 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
       hasHarvest: harvestedEff != null && harvestedEff > 0,
     );
     sapNote =
-        'Trame locale estimée à partir du plan / de la campagne. L’API ne publie pas encore les stades SAP.';
+        'Trame locale estimée à partir du plan / de la période. L’API ne publie pas encore les stades SAP.';
     phytoNoteApi =
         'État phytosanitaire non disponible côté API. Les alertes traitements arriveront avec le module agro.';
 

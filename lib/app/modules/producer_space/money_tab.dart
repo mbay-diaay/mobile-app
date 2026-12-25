@@ -1085,8 +1085,11 @@ class _CreditCard extends StatelessWidget {
             Text(
                 c.interests == null
                     ? 'prod.money.creditInterestMissing'.tr
-                    : 'prod.money.creditInterest'
-                        .trParams({'amount': fcfa(c.interests!)}),
+                    : (c.interestsEstimated
+                        ? 'prod.money.creditInterestEstimate'
+                            .trParams({'amount': fcfa(c.interests!)})
+                        : 'prod.money.creditInterest'
+                            .trParams({'amount': fcfa(c.interests!)})),
                 style: jakarta(13, color: AppColors.muted)),
             const SizedBox(height: 14),
             Row(children: [

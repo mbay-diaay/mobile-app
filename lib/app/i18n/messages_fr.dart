@@ -563,8 +563,12 @@ const Map<String, String> messagesFr = {
   'prod.money.creditRepaid': 'Remboursé',
   'prod.money.creditLeft': 'Reste à payer',
   'prod.money.creditInterest': 'Intérêts : @amount',
+  'prod.money.creditInterestEstimate':
+      'Intérêts estimés à partir du taux : @amount. Ce n\'est pas un montant fourni par le serveur.',
   'prod.money.creditInterestMissing':
       'Les intérêts ne sont pas fournis par le serveur.',
+  'prod.money.expenseRefused':
+      'Cette charge a été refusée. Elle ne compte plus dans vos totaux.',
 
   // Parcelles / campagnes chrome
   'prod.plots.title': 'Mes parcelles',
@@ -602,6 +606,10 @@ const Map<String, String> messagesFr = {
       'Période créée, mais pas encore démarrée. Le démarrage sera réessayé.',
   'prod.campaigns.nameRefused':
       'Ce nom de période a été refusé. La période n\'a pas été gardée.',
+  'prod.campaigns.planKeptAfterRefuse':
+      'La période a été refusée. Votre plan est gardé sur le téléphone. Vous pouvez le rattacher à une autre période ou choisir un autre nom.',
+  'prod.campaigns.reattachPlan': 'Rattacher le plan',
+  'prod.campaigns.renamePeriod': 'Choisir un autre nom',
   'prod.survey.planCrop': 'Planifier la culture',
   'prod.harvest.unknownDuration':
       'Durée de production inconnue pour cette culture : aucune date de récolte n\'est proposée.',

@@ -522,7 +522,10 @@ const Map<String, String> brouillonsWo = {
   'prod.money.creditRepaid': 'Fay na',
   'prod.money.creditLeft': 'Li des',
   'prod.money.creditInterest': 'Intérêts: @amount',
+  'prod.money.creditInterestEstimate':
+      'Intérêts yuñu xayma ci taux bi: @amount. Du montant bu serveur joxe.',
   'prod.money.creditInterestMissing': 'Serveur bi joxewul intérêts yi.',
+  'prod.money.expenseRefused': 'Njég bii nanguwuñu ko. Du bokk ci sa total yi.',
 
   // Parcelles / campagnes
   'prod.plots.title': 'Samay tool',
@@ -560,6 +563,10 @@ const Map<String, String> brouillonsWo = {
       'Jamono soso na, waaye tambaligul. Dinañu jéema tambaliwaat.',
   'prod.campaigns.nameRefused':
       'Tur jamono woowu nanguwuñu ko. Jamono bi desul.',
+  'prod.campaigns.planKeptAfterRefuse':
+      'Jamono bi nanguwuñu ko. Plan bi des na ci telefon bi. Man nga ko boole ci beneen jamono walla tànn beneen tur.',
+  'prod.campaigns.reattachPlan': 'Boole plan bi',
+  'prod.campaigns.renamePeriod': 'Tànn beneen tur',
   'prod.survey.planCrop': 'Tëral meññeef mi',
   'prod.harvest.unknownDuration':
       'Xamunu nanu ñaata weer la meññeef mii di am : bésu góob duñu ko jox.',

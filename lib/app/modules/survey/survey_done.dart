@@ -151,6 +151,11 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
                     'Parcelle enregistrée. Ensuite : planifier la culture, noter une charge, puis voir vos finances.',
                 'cta': 'prod.survey.planCrop'.tr,
                 'route': Routes.producerPlanForm,
+                'args': {
+                  'plotCode': (_saved ?? plot).code,
+                  'plotId': (_saved ?? plot).remoteId ?? '',
+                  'plotClientId': (_saved ?? plot).localId,
+                },
                 'showHome': true,
                 'extraCta': 'prod.home.tileExpense'.tr,
                 'extraRoute': Routes.producerExpenseNew,

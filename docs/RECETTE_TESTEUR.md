@@ -74,7 +74,9 @@ Quoi faire, dans l'ordre :
 3. Sur l'écran de succès, **Noter une charge** (montant, type, culture)
 4. Revenir, ouvrir **Finance**
 
-Résultat attendu : la parcelle est dans **Parcelles**. Sur l'écran de succès, **Planifier la culture** est proposé, et **Noter une charge** relie la charge à cette parcelle. La charge est dans Finance. Les totaux ont bougé.
+Résultat attendu : la parcelle est dans **Parcelles**. Sur l'écran de succès, **Planifier la culture** est proposé, et **Noter une charge** relie la charge à cette parcelle. La charge est dans Finance. Les totaux ont bougé. L'envoi serveur de la charge n'utilise que l'identifiant de parcelle (`plotId`). Tant que la parcelle n'a pas encore cet identifiant, la charge reste en file. Si le serveur refuse la charge, elle sort des totaux et un nouvel essai ne la compte pas deux fois.
+
+Si **Planifier la culture** est lancé depuis un formulaire de plan déjà ouvert, on revient à ce formulaire : les lignes déjà saisies restent, et la nouvelle parcelle est choisie. Un second formulaire ne s'ouvre pas.
 
 Deux relevés, même après avoir quitté puis rouvert l'app, donnent deux parcelles distinctes. Une nouvelle parcelle n'écrase pas la précédente.
 
@@ -86,7 +88,9 @@ Où : onglet **Cultures** (plus nommé Campagnes), ou Accueil si aucune période
 
 Quoi faire : **Nouvelle période**, un nom, des dates, glisser pour créer. Recommencez avec un autre nom.
 
-Résultat attendu : les deux périodes apparaissent. Un nom déjà utilisé, ou un nom refusé par le serveur, est retiré de l'écran et de la file. Après un rafraîchissement, l'écran reste identique.
+Résultat attendu : les deux périodes apparaissent. Un nom déjà utilisé, ou un nom refusé par le serveur, retire la période de l'écran. Si un plan avait été créé hors ligne pour cette période, le plan reste sur le téléphone, n'est pas marqué envoyé, et l'app propose de le rattacher à une autre période ou de choisir un autre nom. Après un rafraîchissement, le plan est toujours là.
+
+Si vous créez une période sans la démarrer, elle s'affiche **planifiée** (à venir), pas **en cours**.
 
 Si le démarrage échoue, l'app n'annonce pas « créée et démarrée ». La période reste à venir, et le démarrage est réessayé.
 
@@ -116,7 +120,7 @@ Résultat attendu : une parcelle relevée ici apparaît dans « Relevées sur ce
 
 Où : **Cultures** puis **Planifier mes cultures**, ajouter une culture.
 
-Quoi faire : choisir la culture, la parcelle, la surface, le mois et si possible le jour de semis.
+Quoi faire : choisir la culture, la parcelle, la surface, le mois et si possible le jour de semis. Si le relevé part de ce formulaire, validez la parcelle puis **Planifier la culture** : vous devez retrouver le même formulaire.
 
 Résultat attendu : l'écran explique ce qu'on renseigne. La durée (exemple : oignon 4 mois, tomate 3 mois) et une date de récolte proposée s'affichent. Si la durée de la culture est inconnue, aucune date de récolte n'est proposée. Les kilos prévus restent visibles dans le plan.
 
@@ -132,7 +136,7 @@ Le producteur, après son propre relevé, n'est plus forcé vers l'écran des pa
 
 Où : **Finance**, segment **Crédits**.
 
-Résultat attendu si la coopérative a accordé un crédit : montant accordé, montant remboursé, reste à payer, échéances. Les intérêts s'affichent s'ils sont fournis par `GET /me/credits` (taux, total dû, ou montant d'intérêts). Sinon l'écran indique que le serveur ne les fournit pas, sans inventer de montant.
+Résultat attendu si la coopérative a accordé un crédit : montant accordé, montant remboursé, reste à payer, échéances. Les intérêts s'affichent s'ils sont fournis par `GET /me/credits` (montant d'intérêts ou total dû). Si le serveur ne donne que le taux, l'app affiche des intérêts **estimés**, clairement présentés comme une estimation. Sinon l'écran indique que le serveur ne les fournit pas, sans inventer de montant.
 
 Si la liste est vide : message clair. L'app n'invente pas de crédit.
 

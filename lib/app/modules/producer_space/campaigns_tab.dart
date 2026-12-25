@@ -281,6 +281,10 @@ class _CampaignListState extends State<_CampaignList> {
               ],
             ]),
           ),
+          if (d.planNeedsPeriodNotice.value != null) ...[
+            const _PlanKeptBanner(),
+            const SizedBox(height: 12),
+          ],
           if (all.isEmpty) ...[
             SpaceEmpty(
               icon: Symbols.event_available_rounded,
@@ -1104,9 +1108,11 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
     } on ApiException catch (e) {
       if (mounted) setState(() => _busy = false);
       showToast(
-          e.code == 'CAMPAIGN_EXISTS' || e.status == 409
-              ? 'prod.campaigns.nameRefused'.tr
-              : e.userMessage,
+          d.planNeedsPeriodNotice.value != null
+              ? 'prod.campaigns.planKeptAfterRefuse'.tr
+              : (e.code == 'CAMPAIGN_EXISTS' || e.status == 409
+                  ? 'prod.campaigns.nameRefused'.tr
+                  : e.userMessage),
           icon: Symbols.error_rounded);
     } catch (_) {
       if (mounted) setState(() => _busy = false);
@@ -1527,7 +1533,10 @@ class _PlansPanel extends StatelessWidget {
     final d = Get.find<ProducerSpace>();
     return Obx(() {
       final plans = d.plans
-          .where((p) => campaigns == null || campaigns!.contains(p.campaign))
+          .where((p) =>
+              p.needsPeriod ||
+              campaigns == null ||
+              campaigns!.contains(p.campaign))
           .toList();
       final count = plans.isEmpty
           ? 'Aucun plan'
@@ -1657,5 +1666,50 @@ class _PlanGroup extends StatelessWidget {
         ],
       ],
     );
+  }
+}
+
+/// Plan gardé après refus de période : rattacher ou renommer.
+class _PlanKeptBanner extends StatelessWidget {
+  const _PlanKeptBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final d = Get.find<ProducerSpace>();
+    return Obx(() {
+      final id = d.planNeedsPeriodNotice.value;
+      final plan = d.plans.firstWhereOrNull((p) => p.id == id);
+      if (plan == null) return const SizedBox.shrink();
+      return SpaceCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('prod.campaigns.planKeptAfterRefuse'.tr,
+                style: jakarta(13.5, color: AppColors.ink, height: 1.4)),
+            const SizedBox(height: 10),
+            _RowButton(
+              icon: Symbols.link_rounded,
+              label: 'prod.campaigns.reattachPlan'.tr,
+              dark: true,
+              onTap: () async {
+                final other =
+                    d.campaigns.firstWhereOrNull((c) => c.status != 'clôturée');
+                if (other == null) {
+                  await showNewCampaignSheet(startNow: false);
+                  return;
+                }
+                await d.reattachPlan(plan, other);
+              },
+            ),
+            const SizedBox(height: 8),
+            _RowButton(
+              icon: Symbols.edit_rounded,
+              label: 'prod.campaigns.renamePeriod'.tr,
+              onTap: () => showNewCampaignSheet(startNow: false),
+            ),
+          ],
+        ),
+      );
+    });
   }
 }
