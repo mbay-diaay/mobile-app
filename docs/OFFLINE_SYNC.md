@@ -144,6 +144,8 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 | Anciennes pages périodes / plans | Création, statut et plan passent par `ProducerSpace` ; hors ligne la liste relit le snapshot local |
 | Carte des parcelles | Hors ligne ou GET en échec : centroïdes Drift `MOI` déjà connus |
 | Finances, cultures, statistiques | Hors ligne : snapshot `ProducerSpace` (charges, ventes, plans) |
+| Fiche culture | Hors ligne : charges, ventes et plan du snapshot, filtrés sur la culture |
+| Sélecteur de culture | Hors ligne : cultures des plans locaux, sinon catalogue |
 | Périmètre technicien | Cache `tech_perimeter` ; jamais lu : `offline.neverLoaded` |
 
 ### Encore fragile ou dépendant de l’API
@@ -217,5 +219,15 @@ Simulation : Profil › « Réseau (simulation) », ou le chip de l’écran Syn
 ### Dépendances API
 
 Cultures producteur, commerce 404, `contour` ignoré : la file ne passe pas à « envoyé ». L’écran Sync et les toasts le disent.
+
+### Preuve exécutée (simulation, sans production)
+
+Recette automatisée, réseau simulé hors ligne, API factice locale :
+
+1. `./tools/check_analyze.sh` → 0 issue.
+2. `flutter test` → suite complète verte.
+3. `flutter test test/offline_journeys_test.dart test/offline_recette_fixes_test.dart test/offline_sync_hardening_test.dart test/offline_tech_files_test.dart test/offline_crop_outbox_test.dart test/offline_old_pages_test.dart test/offline_migration_v6_test.dart` → parcours hors ligne verts : file, cold start, flush, changement de compte, finances, carte, fiche culture, périodes, plans, périmètre.
+
+La recette à l’écran, Profil › « Réseau (simulation) », reste celle décrite ci-dessus. Elle n’a pas été rejouée sur la session macOS déjà ouverte, pour ne pas écraser les données locales d’un compte réel.
 
 Voir aussi : `docs/ETAT_PROJET.md`, `docs/STORE_ET_ALDRICH.md`, `docs/INTEGRATION_API.md`.

@@ -5,8 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Value;
 import 'package:mbay_diaay/app/data/local/app_database.dart';
 import 'package:mbay_diaay/app/i18n/app_translations.dart';
+import 'package:mbay_diaay/app/modules/producer_app/producer_crop_detail.dart';
 import 'package:mbay_diaay/app/modules/producer_app/producer_crops_list.dart';
 import 'package:mbay_diaay/app/modules/producer_app/producer_finances.dart';
+import 'package:mbay_diaay/app/modules/producer_app/producer_form_fields.dart';
 import 'package:mbay_diaay/app/modules/producer_app/producer_planning.dart';
 import 'package:mbay_diaay/app/modules/producer_app/producer_plots_map.dart';
 import 'package:mbay_diaay/app/modules/producer_space/space_data.dart';
@@ -257,5 +259,117 @@ void main() {
     expect(api.calls, isEmpty);
 
     await _finish(tester, db);
+  });
+
+  testWidgets('fiche culture hors ligne relit la charge locale',
+      (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    final api = _FakeApi();
+    await _boot(api, db);
+    await _loginProducer();
+    final space = ProducerSpace();
+    space.loadedOnce.value = true;
+    space.expenses.add(Expense.fromJson({
+      'id': 'local:exp-crop',
+      'crop': 'oignon',
+      'campaign': 'Saison',
+      'category': 'Intrants',
+      'label': 'Semence hors ligne',
+      'amountFcfa': 4500,
+      'expenseDate': '2026-12-21',
+    }));
+    Get.put(space);
+
+    await tester.pumpWidget(GetMaterialApp(
+      translations: AppTranslations(),
+      locale: const Locale('fr', 'SN'),
+      getPages: [
+        GetPage(
+          name: '/crop',
+          page: () => const ProducerCropDetailPage(),
+        ),
+      ],
+      home: const SizedBox(),
+    ));
+    Get.toNamed('/crop', arguments: {'crop': 'oignon'});
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+
+    expect(find.text('Semence hors ligne'), findsOneWidget);
+    expect(api.calls, isEmpty);
+
+    await _finish(tester, db);
+  });
+
+  testWidgets(
+      'anciennes pages périodes et plans hors ligne relisent le snapshot',
+      (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    final api = _FakeApi();
+    await _boot(api, db);
+    await _loginProducer();
+    final space = ProducerSpace();
+    space.loadedOnce.value = true;
+    space.campaigns.add(Campaign.fromJson({
+      'id': 'local:camp-1',
+      'name': 'Saison locale',
+      'startDate': '2026-12-01',
+      'endDate': '2027-06-01',
+      'status': 'planifiée',
+      'kind': 'personnelle',
+    }));
+    space.plans.add(Plan.fromJson({
+      'id': 'local:plan-1',
+      'campaign': 'Saison locale',
+      'status': 'brouillon',
+      'lines': [
+        {'crop': 'oignon', 'areaHa': 0.5, 'expectedKg': 900},
+      ],
+    }));
+    Get.put(space);
+
+    await tester.pumpWidget(_app(const ProducerCampaignsPage()));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('Saison locale'), findsOneWidget);
+
+    await tester.pumpWidget(_app(const ProducerPlansPage()));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.drag(find.byType(ListView), const Offset(0, -900));
+    await tester.pump();
+    expect(find.textContaining('oignon'), findsWidgets);
+    expect(api.calls, isEmpty);
+
+    await _finish(tester, db);
+  });
+
+  test('sélecteur de culture hors ligne lit les plans locaux', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final api = _FakeApi();
+    await _boot(api, db);
+    await _loginProducer();
+    final space = ProducerSpace();
+    space.loadedOnce.value = true;
+    space.plans.add(Plan.fromJson({
+      'id': 'local:plan-1',
+      'campaign': 'Saison',
+      'status': 'brouillon',
+      'lines': [
+        {'crop': 'tomate', 'areaHa': 0.2, 'expectedKg': 300},
+      ],
+    }));
+    Get.put(space);
+
+    expect(await loadProducerCropOptions(), ['tomate']);
+    expect(api.calls, isEmpty);
+    if (Get.isRegistered<OutboxService>()) {
+      Get.find<OutboxService>().onClose();
+    }
+    if (Get.isRegistered<NetworkService>()) {
+      Get.find<NetworkService>().onClose();
+    }
+    Get.reset();
   });
 }
