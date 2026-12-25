@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -68,8 +70,13 @@ class ProducersController extends GetxController {
     }
   }
 
-  /// Total annoncé par l'API, sinon le nombre de fiches chargées.
-  int get total => repo.total.value ?? session.activeProducers.length;
+  /// Total annoncé par l'API, plus les fiches locales pas encore validées.
+  int get total {
+    final listed = session.activeProducers.length;
+    final api = repo.total.value;
+    if (api == null) return listed;
+    return math.max(api, listed);
+  }
 
   Future<void> refreshList() async {
     final e = await session.refreshProducers();

@@ -537,6 +537,7 @@ class ProducerSpace extends GetxController {
         _dedupeCampaigns();
         syncHeldPlanNotice();
       }
+      await prefetchMyPlots();
       loading.value = false;
       loadedOnce.value = true;
       return;
@@ -591,6 +592,7 @@ class ProducerSpace extends GetxController {
       _recomputeMoneyFromLocal();
       syncHeldPlanNotice();
       await loadFiche();
+      await prefetchMyPlots();
       lastLoad.value = DateTime.now();
       fromCache.value = false;
       if (Get.isRegistered<SessionService>()) {
@@ -609,11 +611,13 @@ class ProducerSpace extends GetxController {
         error.value = e.userMessage;
       }
       if (!kReleaseMode) debugPrint('[API] ${e.debugLine}');
+      await prefetchMyPlots();
     } catch (e) {
       final ok = await _restoreSnapshot();
       fromCache.value = ok;
       error.value = ok ? null : 'Impossible de charger vos données.';
       debugPrint('[ERROR][ProducerSpace.load] $e');
+      await prefetchMyPlots();
     } finally {
       loading.value = false;
       loadedOnce.value = true;
@@ -684,6 +688,27 @@ class ProducerSpace extends GetxController {
     } catch (e) {
       debugPrint('[ERROR][ProducerSpace._restoreSnapshot] $e');
       return false;
+    }
+  }
+
+  /// Charge `GET /me/plots` dès la connexion, même si l'onglet Parcelles
+  /// n'a pas encore été ouvert. Hors ligne ou en panne : relit le cache.
+  Future<void> prefetchMyPlots() async {
+    if (!Get.isRegistered<SessionService>()) return;
+    final session = Get.find<SessionService>();
+    if (appOffline) {
+      await session.hydrateLocalPlots();
+      return;
+    }
+    try {
+      final items = await _api.myPlots();
+      await session.persistServerMyPlots(items);
+    } on ApiException catch (e) {
+      debugPrint('[ProducerSpace] parcelles non préchargées : ${e.code}');
+      await session.hydrateLocalPlots();
+    } catch (e) {
+      debugPrint('[ERROR][ProducerSpace.prefetchMyPlots] $e');
+      await session.hydrateLocalPlots();
     }
   }
 

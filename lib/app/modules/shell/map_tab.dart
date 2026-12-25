@@ -30,6 +30,9 @@ class MapController extends GetxController {
   final loaded = 0.obs;
   final toLoad = 0.obs;
   final parcels = <MapParcel>[].obs;
+
+  /// Parcelles connues, y compris celles sans GPS (non dessinées).
+  final knownPlots = 0.obs;
   final map = fm.MapController();
   final satellite = false.obs;
   bool mapReady = false;
@@ -45,40 +48,21 @@ class MapController extends GetxController {
   Future<void> loadAll() async {
     if (loading.value) return;
     if (session.isDemoSeed) {
-      parcels.assignAll([
-        for (final p in session.activeProducers)
-          for (final plot in session.plotsOf(p))
-            if (plot.lat != null && plot.lng != null)
-              MapParcel(
-                  producerId: p.code,
-                  producer: p,
-                  center: LatLng(plot.lat!, plot.lng!),
-                  area: plot.area,
-                  name: plot.title,
-                  crop: plot.crops),
-      ]);
+      _assignLocalParcels();
       recenter();
       return;
     }
     if (appOffline) {
-      parcels.assignAll([
-        for (final p in session.activeProducers)
-          for (final plot in session.plotsOf(p))
-            if (plot.lat != null && plot.lng != null)
-              MapParcel(
-                  producerId: p.code,
-                  producer: p,
-                  center: LatLng(plot.lat!, plot.lng!),
-                  area: plot.area,
-                  name: plot.title,
-                  crop: plot.crops),
-      ]);
+      _assignLocalParcels();
       recenter();
       return;
     }
     final api = Get.find<ApiClient>();
     final tenant = api.tenantId;
-    if (tenant != _tenant) parcels.clear();
+    if (tenant != _tenant) {
+      parcels.clear();
+      knownPlots.value = 0;
+    }
     _tenant = tenant;
     final first = parcels.isEmpty;
     loading.value = true;
@@ -86,6 +70,7 @@ class MapController extends GetxController {
     toLoad.value = 0;
     try {
       final found = <MapParcel>[];
+      var apiRows = 0;
       var pages = 1;
       for (var page = 1; page <= pages && page <= 20; page++) {
         final data =
@@ -95,30 +80,23 @@ class MapController extends GetxController {
         toLoad.value = (data['total'] as num?)?.toInt() ?? 0;
         for (final row in data['items'] as List? ?? const []) {
           loaded.value++;
+          apiRows++;
           final parcel = MapParcel.fromApi(row as Map<String, dynamic>);
           if (parcel != null) found.add(parcel);
         }
       }
       if (tenant != api.tenantId) return;
       parcels.assignAll(found);
+      final localKnown = _localPlotCount();
+      final apiKnown = toLoad.value > 0 ? toLoad.value : apiRows;
+      knownPlots.value = apiKnown > localKnown ? apiKnown : localKnown;
       // Au premier chargement seulement : ensuite la vue choisie est gardée.
       if (first) recenter();
     } on ApiException catch (e) {
       debugPrint('[ERROR][MapController.loadAll] $e');
       // Échec réseau même « en ligne » : repli sur les parcelles Drift.
-      parcels.assignAll([
-        for (final p in session.activeProducers)
-          for (final plot in session.plotsOf(p))
-            if (plot.lat != null && plot.lng != null)
-              MapParcel(
-                  producerId: p.code,
-                  producer: p,
-                  center: LatLng(plot.lat!, plot.lng!),
-                  area: plot.area,
-                  name: plot.title,
-                  crop: plot.crops),
-      ]);
-      if (parcels.isEmpty) {
+      _assignLocalParcels();
+      if (knownPlots.value == 0) {
         showToast('offline.neverLoaded'.tr, icon: Symbols.cloud_off_rounded);
       } else {
         showToast('offline.cacheHint'.tr, icon: Symbols.cloud_off_rounded);
@@ -127,6 +105,44 @@ class MapController extends GetxController {
     } finally {
       loading.value = false;
     }
+  }
+
+  int _localPlotCount() {
+    var n = 0;
+    for (final p in session.activeProducers) {
+      n += session.plotsOf(p).length;
+    }
+    return n;
+  }
+
+  void _assignLocalParcels() {
+    parcels.assignAll([
+      for (final p in session.activeProducers)
+        for (final plot in session.plotsOf(p))
+          if (plot.lat != null && plot.lng != null)
+            MapParcel(
+                producerId: p.code,
+                producer: p,
+                center: LatLng(plot.lat!, plot.lng!),
+                area: plot.area,
+                name: plot.title,
+                crop: plot.crops),
+    ]);
+    knownPlots.value = _localPlotCount();
+  }
+
+  /// Message de la carte vide : aucune parcelle, ou seulement sans GPS.
+  String get emptyMapMessage {
+    if (loading.value) {
+      return 'Chargement des parcelles… ${loaded.value}/${toLoad.value}';
+    }
+    if (knownPlots.value > 0) {
+      final n = knownPlots.value;
+      return n == 1
+          ? '1 parcelle sans position GPS, non affichée sur la carte.'
+          : '$n parcelles sans position GPS, non affichées sur la carte.';
+    }
+    return 'Aucune parcelle relevée pour le moment.';
   }
 
   /// Parcelles dont le point est ailleurs que dans les Niayes (relevé fait loin du champ).
@@ -190,6 +206,7 @@ class MapTab extends GetView<MapController> {
           }),
         ),
         Obx(() {
+          controller.knownPlots.value;
           final empty = controller.parcels.isEmpty;
           if (!empty) {
             return const SizedBox.shrink();
@@ -203,9 +220,7 @@ class MapTab extends GetView<MapController> {
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(20)),
                 child: Text(
-                  controller.loading.value
-                      ? 'Chargement des parcelles… ${controller.loaded.value}/${controller.toLoad.value}'
-                      : 'Aucune parcelle relevée pour le moment.',
+                  controller.emptyMapMessage,
                   textAlign: TextAlign.center,
                   style: jakarta(13, weight: FontWeight.w700),
                 ),
@@ -291,7 +306,7 @@ class MapTab extends GetView<MapController> {
                   child: Obx(() => Chip2(
                       label: controller.loading.value
                           ? 'Actualisation…'
-                          : '${controller.parcels.length} parcelles',
+                          : '${controller.knownPlots.value} parcelles',
                       dot: const _Swatch(AppColors.forest),
                       bg: Colors.white,
                       fg: AppColors.ink,

@@ -305,6 +305,11 @@ class _SaleFormViewState extends State<SaleFormView> {
           icon: Symbols.check_circle_rounded);
     } on ApiException catch (e) {
       if (mounted) {
+        // Formulaire resté ouvert : le prochain envoi remplace la vente refusée.
+        final refusedId =
+            '${_space.lastSaleRefusalNotice.value?.body['saleId'] ?? ''}'
+                .trim();
+        if (refusedId.isNotEmpty) _replaceSaleId = refusedId;
         setState(() {
           _error = e.userMessage;
           _busy = false;

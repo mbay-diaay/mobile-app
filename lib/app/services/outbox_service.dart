@@ -248,12 +248,21 @@ class OutboxService extends GetxService {
   }
 
   /// Marque `sent` dès qu'un appel direct a réussi (évite le rejeu au flush).
+  /// Une vente refusée puis corrigée sort aussi de « Refusé ».
   Future<void> markSent(String clientMutationId) async {
     try {
+      bool match(OutboxEntry e) =>
+          e.clientMutationId == clientMutationId ||
+          e.clientMutationId.startsWith('$clientMutationId-');
       final rows = await _db.unfinishedOutbox();
       for (final e in rows) {
-        if (e.clientMutationId == clientMutationId ||
-            e.clientMutationId.startsWith('$clientMutationId-')) {
+        if (match(e)) {
+          await _db.markOutbox(e.id, status: 'sent', clearNextAttempt: true);
+        }
+      }
+      final refused = await _db.recentRefusedOutbox(limit: 200);
+      for (final e in refused) {
+        if (match(e)) {
           await _db.markOutbox(e.id, status: 'sent', clearNextAttempt: true);
         }
       }

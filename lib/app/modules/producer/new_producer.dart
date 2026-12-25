@@ -321,13 +321,11 @@ class NewProducerController extends GetxController {
     target.value = shot.path;
   }
 
-  Producer? _findDuplicate() =>
-      Get.find<SessionService>().producers.firstWhereOrNull(
-            (p) =>
-                p.name.toLowerCase() ==
-                    '${first.text.trim()} ${last.text.trim()}'.toLowerCase() &&
-                p.village == village.value,
-          );
+  Producer? _findDuplicate() => findPossibleDuplicate(
+        Get.find<SessionService>().producers,
+        name: '${first.text.trim()} ${last.text.trim()}',
+        village: village.value,
+      );
 
   Future<void> _saveEdit() async {
     final e = editing!;
@@ -389,7 +387,7 @@ class NewProducerController extends GetxController {
     final dup = _findDuplicate();
     if (dup != null) {
       final same = await Get.bottomSheet<bool>(
-        _DuplicateSheet(p: dup),
+        PossibleDuplicateSheet(p: dup, enteredVillage: village.value),
         isScrollControlled: true,
         barrierColor: const Color(0x8C0A140F),
         enterBottomSheetDuration: const Duration(milliseconds: 520),
@@ -1234,14 +1232,52 @@ class _Handle extends StatelessWidget {
       );
 }
 
+/// Doublon possible : même nom. Le village peut différer ; on ne fusionne pas.
+Producer? findPossibleDuplicate(
+  Iterable<Producer> producers, {
+  required String name,
+  required String village,
+}) {
+  final needle = name.trim().toLowerCase();
+  if (needle.isEmpty) return null;
+  Producer? otherVillage;
+  for (final p in producers) {
+    if (p.archived) continue;
+    if (p.name.trim().toLowerCase() != needle) continue;
+    if (p.village == village) return p;
+    otherVillage ??= p;
+  }
+  return otherVillage;
+}
+
+/// Téléphone de la fiche déjà enregistrée : masqué tel quel, sinon derniers chiffres.
+String duplicatePhoneLabel(String phone) {
+  final raw = phone.trim();
+  if (raw.isEmpty || raw == '—') return 'tél. inconnu';
+  if (raw.contains('•') || raw.contains('*') || raw.contains('·')) {
+    return 'tél. $raw';
+  }
+  final digits = raw.replaceAll(RegExp(r'\D'), '');
+  if (digits.length >= 2) {
+    return 'tél. •• •• ${digits.substring(digits.length - 2)}';
+  }
+  return 'tél. $raw';
+}
+
 /// 12 · « Cette personne existe peut-être déjà »
-class _DuplicateSheet extends StatelessWidget {
-  const _DuplicateSheet({required this.p});
+class PossibleDuplicateSheet extends StatelessWidget {
+  const PossibleDuplicateSheet({
+    super.key,
+    required this.p,
+    this.enteredVillage = '',
+  });
   final Producer p;
+  final String enteredVillage;
 
   @override
   Widget build(BuildContext context) {
     final him = p.sex == 'Homme';
+    final sameVillage = enteredVillage.isEmpty || p.village == enteredVillage;
     return Container(
       decoration: const BoxDecoration(
           color: AppColors.cream,
@@ -1281,7 +1317,10 @@ class _DuplicateSheet extends StatelessWidget {
               const SizedBox(height: 6),
               FadeSlideIn(
                 delay: const Duration(milliseconds: 300),
-                child: Text('Même nom et même village.',
+                child: Text(
+                    sameVillage
+                        ? 'Même nom et même village.'
+                        : 'Même nom, village différent. Ce n\'est peut-être pas la même personne.',
                     style: jakarta(12, color: AppColors.muted)),
               ),
               const SizedBox(height: 12),
@@ -1305,7 +1344,8 @@ class _DuplicateSheet extends StatelessWidget {
                           children: [
                             Text(p.name,
                                 style: jakarta(15, weight: FontWeight.w800)),
-                            Text('${p.age} ans · ${p.village} · tél. …28',
+                            Text(
+                                '${p.age} ans · ${p.village} · ${duplicatePhoneLabel(p.phone)}',
                                 style: jakarta(11, color: AppColors.muted)),
                           ]),
                     ),
