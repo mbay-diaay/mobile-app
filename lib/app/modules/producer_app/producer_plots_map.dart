@@ -15,6 +15,7 @@ import '../../services/offline.dart';
 import '../../services/producer_me_service.dart';
 import '../../services/session_service.dart';
 import '../producer_space/my_plots.dart';
+import '../producer_space/space_data.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/app_map.dart';
 import '../../widgets/empty_state.dart';
@@ -136,8 +137,15 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
     ];
     _showPoints(local, seed: false);
     if (local.isEmpty && mounted) {
+      final space = Get.isRegistered<ProducerSpace>()
+          ? Get.find<ProducerSpace>()
+          : Get.put(ProducerSpace());
+      if (!space.loadedOnce.value) await space.load();
+      if (!mounted || gen != _bootGen) return;
       setState(() {
-        error = 'offline.neverLoaded'.tr;
+        error = space.hasReadableData
+            ? 'Pas encore de GPS. Le technicien doit relever vos parcelles.'
+            : 'offline.neverLoaded'.tr;
       });
     }
   }

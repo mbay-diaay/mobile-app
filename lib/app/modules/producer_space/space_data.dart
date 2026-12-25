@@ -371,6 +371,10 @@ class ProducerSpace extends GetxController {
 
   final loadedOnce = false.obs;
 
+  /// Une lecture serveur ou un snapshot local a déjà fourni les listes,
+  /// même si elles sont vides. Une liste vide n’est alors pas « jamais lue ».
+  bool get hasReadableData => lastLoad.value != null || fromCache.value;
+
   /// Empêche une seconde création de campagne tant que la première n’est pas finie.
   var _campaignWrite = false;
 
