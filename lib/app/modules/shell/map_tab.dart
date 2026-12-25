@@ -87,9 +87,10 @@ class MapController extends GetxController {
       }
       if (tenant != api.tenantId) return;
       parcels.assignAll(found);
-      final localKnown = _localPlotCount();
       final apiKnown = toLoad.value > 0 ? toLoad.value : apiRows;
-      knownPlots.value = apiKnown > localKnown ? apiKnown : localKnown;
+      // En ligne, le total serveur fait foi. On n'ajoute que les relevés
+      // encore sans id, pour ne pas compter deux fois la même parcelle.
+      knownPlots.value = apiKnown + _pendingLocalPlotCount();
       // Au premier chargement seulement : ensuite la vue choisie est gardée.
       if (first) recenter();
     } on ApiException catch (e) {
@@ -109,8 +110,24 @@ class MapController extends GetxController {
 
   int _localPlotCount() {
     var n = 0;
+    final seen = <String>{};
     for (final p in session.activeProducers) {
-      n += session.plotsOf(p).length;
+      for (final plot in session.plotsOf(p)) {
+        final key = (plot.remoteId != null && plot.remoteId!.isNotEmpty)
+            ? 'r:${plot.remoteId}'
+            : 'l:${plot.localId}';
+        if (seen.add(key)) n++;
+      }
+    }
+    return n;
+  }
+
+  int _pendingLocalPlotCount() {
+    var n = 0;
+    for (final p in session.activeProducers) {
+      for (final plot in session.plotsOf(p)) {
+        if (plot.remoteId == null || plot.remoteId!.isEmpty) n++;
+      }
     }
     return n;
   }

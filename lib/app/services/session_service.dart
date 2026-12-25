@@ -711,6 +711,12 @@ class SessionService extends GetxService {
 
   String? remoteIdOf(String localId) => _idMap[localId];
 
+  /// Ids serveur déjà reliés à une autre saisie locale.
+  Set<String> remoteIdsMappedExcept(String? localId) => {
+        for (final e in _idMap.entries)
+          if (localId == null || e.key != localId) e.value,
+      };
+
   void reconcileLocalId(String localId, String remoteId) {
     _idMap[localId] = remoteId;
     unawaited(_prefs.setString(_kIdMap, jsonEncode(_idMap)));
@@ -2933,12 +2939,61 @@ class SessionService extends GetxService {
         tenantId: _activeTenantId,
         accountId: producerAccountId,
         includeUnassigned: true);
+    final claimedLocal = <String>{};
+    final attemptedPlots = await _attemptedOwnPlotIds();
     for (final m in items) {
       final remoteId = '${m['id'] ?? ''}';
       if (remoteId.isEmpty) continue;
       final code = '${m['code'] ?? remoteId}';
-      final byRemote = rows.where((r) => r.remoteId == remoteId).firstOrNull;
-      if (byRemote != null && byRemote.syncStatus != 'synced') continue;
+      var byRemote = rows.where((r) => r.remoteId == remoteId).firstOrNull;
+      // Au redémarrage, la parcelle déjà reçue n'a pas encore d'id local.
+      // On la rattache au relevé en attente si le rapprochement est unique.
+      if (byRemote == null) {
+        final areaRaw =
+            m['areaHa'] ?? m['declaredAreaHa'] ?? m['cultivatedAreaHa'];
+        final haGuess = areaRaw is num
+            ? areaRaw.toDouble()
+            : double.tryParse('$areaRaw') ?? 0;
+        final pending = [
+          for (final r in rows)
+            if ((r.remoteId == null || r.remoteId!.isEmpty) &&
+                r.syncStatus != 'synced' &&
+                r.origin != 'server' &&
+                !claimedLocal.contains(r.clientId) &&
+                attemptedPlots.contains(r.clientId) &&
+                (r.areaHa - haGuess).abs() < 0.0001)
+              r
+        ];
+        final knownRemote = {
+          for (final r in rows)
+            if (r.remoteId != null && r.remoteId!.isNotEmpty) r.remoteId!
+        };
+        final unmatchedSameArea = [
+          for (final other in items)
+            if (!knownRemote.contains('${other['id'] ?? ''}') &&
+                ((((other['areaHa'] ?? other['declaredAreaHa']) as num?)
+                                    ?.toDouble() ??
+                                -1) -
+                            haGuess)
+                        .abs() <
+                    0.0001)
+              other
+        ];
+        if (pending.length == 1 && unmatchedSameArea.length == 1) {
+          claimedLocal.add(pending.first.clientId);
+          await Get.find<AppDatabase>().markPlotSent(
+            pending.first.clientId,
+            remoteId,
+            accountId: pending.first.accountId,
+          );
+          byRemote = pending.first;
+        }
+      }
+      final justMerged =
+          byRemote != null && claimedLocal.contains(byRemote.clientId);
+      if (!justMerged && byRemote != null && byRemote.syncStatus != 'synced') {
+        continue;
+      }
       final localSurvey = byRemote != null && _originOf(byRemote) != 'server';
       final area = m['areaHa'] ?? m['declaredAreaHa'] ?? m['cultivatedAreaHa'];
       final ha = area is num ? area.toDouble() : double.tryParse('$area') ?? 0;
@@ -2988,6 +3043,29 @@ class SessionService extends GetxService {
     }
     await bumpPlotSeqFromStore();
     await hydrateLocalPlots();
+  }
+
+  /// Relevés producteur dont l'envoi a déjà été tenté (réponse peut-être perdue).
+  Future<Set<String>> _attemptedOwnPlotIds() async {
+    if (!Get.isRegistered<AppDatabase>()) return {};
+    final ids = <String>{};
+    try {
+      for (final e in await Get.find<AppDatabase>().unfinishedOutbox()) {
+        if (e.entity != 'plot' || e.operation != 'create') continue;
+        final payload = jsonDecode(e.payloadJson);
+        if (payload is! Map) continue;
+        if ('${payload['ownerClientId'] ?? ''}' != 'MOI') continue;
+        final attempted = payload['_sendAttempted'] == true ||
+            e.attempts > 0 ||
+            (e.lastError ?? '').trim().isNotEmpty;
+        if (!attempted) continue;
+        final clientId = '${payload['clientId'] ?? ''}'.trim();
+        if (clientId.isNotEmpty) ids.add(clientId);
+      }
+    } catch (e) {
+      debugPrint('[ERROR][SessionService._attemptedOwnPlotIds] $e');
+    }
+    return ids;
   }
 
   /// Après flush outbox plot : rattache `remoteId` Drift + mémoire.

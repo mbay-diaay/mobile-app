@@ -66,6 +66,8 @@ class OutboxService extends GetxService {
   static const _kTenant = '_tenant';
   static const _kAccount = '_account';
   static const _kSendAttempted = '_sendAttempted';
+  static const _kKnownBefore = '_knownBeforeIds';
+  static const _kKnownBeforeUnknown = '_knownBeforeUnknown';
 
   /// Compte producteur courant, vide pour le technicien.
   String get _accountId {
@@ -233,18 +235,108 @@ class OutboxService extends GetxService {
   }
 
   /// L'envoi a été tenté : au prochain essai, relire avant de renvoyer.
+  /// On retient aussi les ids déjà sur le serveur, pour ne pas prendre
+  /// une ancienne saisie pour celle qui vient de partir.
   Future<void> noteSendAttempted(String clientMutationId) async {
     try {
       final existing = await _db.outboxByMutationId(clientMutationId);
       if (existing == null) return;
       if (existing.status == 'sent' || existing.status == 'skipped') return;
       final payload = jsonDecode(existing.payloadJson) as Map<String, dynamic>;
-      if (payload[_kSendAttempted] == true) return;
+      final already = payload[_kSendAttempted] == true;
+      final hasSnap = payload[_kKnownBefore] is List ||
+          payload[_kKnownBeforeUnknown] == true;
+      if (already && hasSnap) return;
       payload[_kSendAttempted] = true;
+      if (!hasSnap) {
+        await _captureKnownBefore(existing, payload);
+      }
       await updatePayload(clientMutationId, payload);
     } catch (e) {
       debugPrint('[ERROR][OutboxService.noteSendAttempted] $e');
     }
+  }
+
+  Future<void> _captureKnownBefore(
+      OutboxEntry entry, Map<String, dynamic> payload) async {
+    if (!_lostCreateEntities.contains(entry.entity) ||
+        entry.operation != 'create') {
+      return;
+    }
+    try {
+      payload[_kKnownBefore] = await _remoteIdsFor(entry.entity, payload);
+      payload.remove(_kKnownBeforeUnknown);
+    } catch (e) {
+      payload[_kKnownBeforeUnknown] = true;
+      debugPrint('[Outbox] liste avant envoi illisible : $e');
+    }
+  }
+
+  /// `null` : la liste d'avant le premier envoi n'a pas pu être lue.
+  List<String>? _knownBeforeOf(Map<String, dynamic> payload) {
+    if (payload[_kKnownBeforeUnknown] == true) return null;
+    final raw = payload[_kKnownBefore];
+    if (raw is List) return [for (final x in raw) '$x'];
+    return null;
+  }
+
+  Future<List<String>> _remoteIdsFor(
+      String entity, Map<String, dynamic> payload) async {
+    if (entity == 'me_expense' || entity == 'me_sale') {
+      final path = entity == 'me_sale' ? '/me/sales' : '/me/expenses';
+      return [
+        for (final row in _asItems(
+            await _client.get(path, query: {'page': 1, 'limit': 100})))
+          if ('${row['id'] ?? ''}'.isNotEmpty) '${row['id']}',
+      ];
+    }
+    if (entity == 'me_campaign') {
+      return [
+        for (final row in _asItems(await _client
+            .get('/me/campaigns', query: {'page': 1, 'limit': 100})))
+          if ('${row['id'] ?? ''}'.isNotEmpty) '${row['id']}',
+      ];
+    }
+    if (entity == 'me_plan') {
+      return [
+        for (final row in _asItems(
+            await _client.get('/me/plans', query: {'page': 1, 'limit': 100})))
+          if ('${row['id'] ?? ''}'.isNotEmpty) '${row['id']}',
+      ];
+    }
+    if (entity == 'plot') {
+      final ownerClientId = payload['ownerClientId'] as String?;
+      var ownerRemoteId = payload['ownerRemoteId'] as String?;
+      if ((ownerRemoteId == null || ownerRemoteId.isEmpty) &&
+          ownerClientId != null &&
+          Get.isRegistered<SessionService>()) {
+        ownerRemoteId = Get.find<SessionService>()
+            .producers
+            .firstWhereOrNull((p) => p.code == ownerClientId)
+            ?.remoteId;
+      }
+      final remote = ownerClientId == 'MOI'
+          ? _asItems(await _client.get('/me/plots'))
+          : (ownerRemoteId != null && ownerRemoteId.isNotEmpty)
+              ? _asItems(await _client.get('/plots', query: {
+                  'producerId': ownerRemoteId,
+                  'page': 1,
+                  'limit': 100,
+                }))
+              : const <Map<String, dynamic>>[];
+      return [
+        for (final row in remote)
+          if ('${row['id'] ?? ''}'.isNotEmpty) '${row['id']}',
+      ];
+    }
+    if (entity == 'dossier' || entity == 'producer') {
+      return [
+        for (final row in _asItems(
+            await _client.get('/dossiers', query: {'page': 1, 'limit': 100})))
+          if ('${row['id'] ?? ''}'.isNotEmpty) '${row['id']}',
+      ];
+    }
+    return const [];
   }
 
   /// Marque `sent` dès qu'un appel direct a réussi (évite le rejeu au flush).
@@ -889,11 +981,6 @@ class OutboxService extends GetxService {
     return _LostLookup.absent;
   }
 
-  Set<String> _knownRemoteIds(Iterable<String> ids) => {
-        for (final id in ids)
-          if (id.isNotEmpty && !id.startsWith('local:')) id,
-      };
-
   Future<_LostLookup> _lookupLostMoney(
       String entity, Map<String, dynamic> payload) async {
     final localId = payload['localId'] as String?;
@@ -904,18 +991,18 @@ class OutboxService extends GetxService {
     final path = entity == 'me_sale' ? '/me/sales' : '/me/expenses';
     final remote =
         _asItems(await _client.get(path, query: {'page': 1, 'limit': 100}));
-    final known = Get.isRegistered<ProducerSpace>()
-        ? _knownRemoteIds(entity == 'me_sale'
-            ? Get.find<ProducerSpace>().sales.map((s) => s.id)
-            : Get.find<ProducerSpace>().expenses.map((e) => e.id))
-        : <String>{};
+    final before = _knownBeforeOf(payload);
+    final claimed = _claimedMoneyIds(localId);
     final matches = [
       for (final row in remote)
         if (_sameMoney(entity, body, row) &&
-            !known.contains('${row['id'] ?? ''}'))
+            _isCandidateRemote('${row['id'] ?? ''}', before, claimed))
           row
     ];
     if (matches.isEmpty) return _LostLookup.absent;
+    // Liste d'avant l'envoi inconnue : une ressemblance ne suffit pas à
+    // abandonner la saisie. On la garde visible.
+    if (before == null) return _LostLookup.unsure;
     if (matches.length != 1) return _LostLookup.unsure;
     final id = '${matches.first['id'] ?? ''}';
     if (id.isEmpty) return _LostLookup.unsure;
@@ -923,6 +1010,20 @@ class OutboxService extends GetxService {
       Get.find<SessionService>().reconcileLocalId(localId, id);
     }
     return _LostLookup.found;
+  }
+
+  /// Une saisie n'est « déjà reçue » que si elle était absente avant le
+  /// premier envoi, et qu'aucune autre saisie du téléphone ne l'a déjà prise.
+  bool _isCandidateRemote(
+      String id, List<String>? before, Set<String> claimed) {
+    if (id.isEmpty || claimed.contains(id)) return false;
+    if (before != null && before.contains(id)) return false;
+    return true;
+  }
+
+  Set<String> _claimedMoneyIds(String localId) {
+    if (!Get.isRegistered<SessionService>()) return {};
+    return Get.find<SessionService>().remoteIdsMappedExcept(localId);
   }
 
   Future<_LostLookup> _lookupLostCampaign(Map<String, dynamic> payload) async {
@@ -937,21 +1038,22 @@ class OutboxService extends GetxService {
     }
     final remote = _asItems(
         await _client.get('/me/campaigns', query: {'page': 1, 'limit': 100}));
-    final known = Get.isRegistered<ProducerSpace>()
-        ? _knownRemoteIds(Get.find<ProducerSpace>().campaigns.map((c) => c.id))
+    final before = _knownBeforeOf(payload);
+    final localId = payload['localId'] as String?;
+    final claimed = Get.isRegistered<SessionService>()
+        ? Get.find<SessionService>().remoteIdsMappedExcept(localId)
         : <String>{};
     final matches = [
       for (final c in remote)
         if ('${c['name'] ?? ''}'.trim().toLowerCase() == name &&
             _day(c['startDate']) == start &&
             _day(c['endDate']) == end &&
-            !known.contains('${c['id'] ?? ''}'))
+            _isCandidateRemote('${c['id'] ?? ''}', before, claimed))
           c
     ];
     if (matches.isEmpty) return _LostLookup.absent;
     if (matches.length != 1) return _LostLookup.unsure;
     final id = '${matches.first['id'] ?? ''}';
-    final localId = payload['localId'] as String?;
     if (id.isEmpty || localId == null) return _LostLookup.unsure;
     if (Get.isRegistered<SessionService>()) {
       Get.find<SessionService>().reconcileLocalId(localId, id);
@@ -967,12 +1069,14 @@ class OutboxService extends GetxService {
         await _client.get('/me/plans', query: {'page': 1, 'limit': 100}));
     final campaignId = '${body['campaignId'] ?? ''}';
     final campaign = '${body['campaign'] ?? ''}';
-    final known = Get.isRegistered<ProducerSpace>()
-        ? _knownRemoteIds(Get.find<ProducerSpace>().plans.map((p) => p.id))
+    final before = _knownBeforeOf(payload);
+    final localId = payload['id'] as String? ?? payload['localId'] as String?;
+    final claimed = Get.isRegistered<SessionService>()
+        ? Get.find<SessionService>().remoteIdsMappedExcept(localId)
         : <String>{};
     final matches = [
       for (final p in remote)
-        if (!known.contains('${p['id'] ?? ''}') &&
+        if (_isCandidateRemote('${p['id'] ?? ''}', before, claimed) &&
             ((campaignId.isNotEmpty && '${p['campaignId']}' == campaignId) ||
                 (campaign.isNotEmpty && '${p['campaign']}' == campaign)))
           p
@@ -980,7 +1084,6 @@ class OutboxService extends GetxService {
     if (matches.isEmpty) return _LostLookup.absent;
     if (matches.length != 1) return _LostLookup.unsure;
     final id = '${matches.first['id'] ?? ''}';
-    final localId = payload['id'] as String? ?? payload['localId'] as String?;
     if (id.isEmpty || localId == null) return _LostLookup.unsure;
     if (Get.isRegistered<SessionService>()) {
       Get.find<SessionService>().reconcileLocalId(localId, id);
@@ -1017,22 +1120,26 @@ class OutboxService extends GetxService {
     } else {
       return _LostLookup.absent;
     }
-    final known = <String>{};
-    if (Get.isRegistered<SessionService>() && ownerClientId != null) {
-      for (final p in Get.find<SessionService>().plots[ownerClientId] ??
-          const <Plot>[]) {
-        final id = (p.remoteId ?? '').trim();
-        if (id.isNotEmpty && p.localId != clientId) known.add(id);
-      }
-    }
+    // Ne pas traiter comme « déjà connue » une copie serveur arrivée après
+    // le premier envoi (préchargement au redémarrage).
+    final claimed = _claimedPlotIds(ownerClientId, clientId);
+    final before = _knownBeforeOf(payload);
     if (area == null) return _LostLookup.absent;
+    final sentName = '${body['name'] ?? ''}'.trim();
     final matches = [
       for (final row in remote)
-        if (!known.contains('${row['id'] ?? ''}') &&
-            (((row['areaHa'] as num?)?.toDouble() ?? -1) - area).abs() < 0.0001)
+        if (_isCandidateRemote('${row['id'] ?? ''}', before, claimed) &&
+            (((row['areaHa'] as num?)?.toDouble() ??
+                            (row['declaredAreaHa'] as num?)?.toDouble() ??
+                            -1) -
+                        area)
+                    .abs() <
+                0.0001 &&
+            _plotNameFits(sentName, row, beforeKnown: before != null))
           row
     ];
     if (matches.isEmpty) return _LostLookup.absent;
+    if (before == null && sentName.isEmpty) return _LostLookup.unsure;
     if (matches.length != 1) return _LostLookup.unsure;
     final id = '${matches.first['id'] ?? ''}';
     if (id.isEmpty) return _LostLookup.unsure;
@@ -1064,9 +1171,18 @@ class OutboxService extends GetxService {
     if (first.isEmpty || last.isEmpty) return _LostLookup.absent;
     final remote = _asItems(
         await _client.get('/dossiers', query: {'page': 1, 'limit': 100}));
+    final before = _knownBeforeOf(payload);
+    final localId =
+        payload['localId'] as String? ?? payload['clientCode'] as String?;
+    final claimed = Get.isRegistered<SessionService>()
+        ? Get.find<SessionService>().remoteIdsMappedExcept(localId)
+        : <String>{};
     final matches = [
       for (final row in remote)
-        if (_sameDossierDraft(row, first, last, village, phone)) row
+        if (_sameDossierDraft(row, first, last, village, phone) &&
+            _isCandidateRemote(
+                '${row['id'] ?? ''}', before ?? const [], claimed))
+          row
     ];
     if (matches.isEmpty) return _LostLookup.absent;
     if (matches.length != 1) return _LostLookup.unsure;
@@ -1074,12 +1190,83 @@ class OutboxService extends GetxService {
     if (id.isEmpty) return _LostLookup.unsure;
     payload['dossierId'] = id;
     await updatePayload(entry.clientMutationId, payload);
-    final localId =
-        payload['localId'] as String? ?? payload['clientCode'] as String?;
     if (localId != null && Get.isRegistered<SessionService>()) {
       Get.find<SessionService>().reconcileLocalId(localId, id);
     }
     return _LostLookup.absent;
+  }
+
+  /// Relit `GET /dossiers` après une réponse perdue, avant de recréer.
+  Future<Map<String, dynamic>?> recoverLostDossier({
+    required String firstName,
+    required String lastName,
+    String? village,
+    String? phone,
+    String? mutationId,
+  }) async {
+    try {
+      Map<String, dynamic> payload = {
+        'firstName': firstName,
+        'lastName': lastName,
+        if (village != null) 'village': village,
+        if (phone != null) 'phone': phone,
+      };
+      OutboxEntry? entry;
+      if (mutationId != null) {
+        entry = await _db.outboxByMutationId(mutationId);
+        if (entry != null) {
+          payload = jsonDecode(entry.payloadJson) as Map<String, dynamic>;
+          payload.remove(_kTenant);
+          payload.remove(_kAccount);
+        }
+      }
+      if (entry == null) {
+        return null;
+      }
+      final outcome = await _lookupLostDossier(entry, payload);
+      if (outcome == _LostLookup.unsure) return null;
+      final id = payload['dossierId']?.toString() ?? '';
+      if (id.isEmpty) return null;
+      return {'id': id, 'dossierId': id, 'status': 'brouillon'};
+    } catch (e) {
+      debugPrint('[ERROR][OutboxService.recoverLostDossier] $e');
+      return null;
+    }
+  }
+
+  Set<String> _claimedPlotIds(String? ownerClientId, String clientId) {
+    final claimed = <String>{};
+    if (!Get.isRegistered<SessionService>() || ownerClientId == null) {
+      return claimed;
+    }
+    for (final p
+        in Get.find<SessionService>().plots[ownerClientId] ?? const <Plot>[]) {
+      if (p.localId == clientId) continue;
+      final id = (p.remoteId ?? '').trim();
+      if (id.isEmpty) continue;
+      // Une copie serveur préchargée n'est pas une autre saisie du téléphone.
+      if (p.origin == 'server') continue;
+      claimed.add(id);
+    }
+    return claimed;
+  }
+
+  /// Le nom envoyé (« Parcelle PA-0038 ») distingue deux relevés de même surface.
+  bool _plotNameFits(String sentName, Map<String, dynamic> row,
+      {required bool beforeKnown}) {
+    if (sentName.isEmpty) return true;
+    final sent = sentName.trim().toLowerCase();
+    final remoteName = '${row['name'] ?? ''}'.trim().toLowerCase();
+    final landmark = '${row['landmark'] ?? ''}'.trim().toLowerCase();
+    final code = '${row['code'] ?? ''}'.trim().toLowerCase();
+    if (remoteName.isNotEmpty) return remoteName == sent;
+    if (landmark.isNotEmpty && landmark == sent) return true;
+    if (sent.startsWith('parcelle ') &&
+        code == sent.substring('parcelle '.length)) {
+      return true;
+    }
+    // Sans nom renvoyé, seule la liste d'avant l'envoi peut trancher.
+    return beforeKnown;
   }
 
   bool _sameDossierDraft(Map<String, dynamic> row, String first, String last,
@@ -1096,10 +1283,22 @@ class OutboxService extends GetxService {
       return false;
     }
     final rowPhone = '${draft['phone'] ?? ''}'.replaceAll(RegExp(r'\D'), '');
-    if (phone.isNotEmpty && rowPhone.isNotEmpty && phone != rowPhone) {
+    if (phone.isNotEmpty &&
+        rowPhone.isNotEmpty &&
+        !_samePhone(phone, rowPhone)) {
       return false;
     }
     return village.isNotEmpty || phone.isNotEmpty;
+  }
+
+  /// Compare les 9 derniers chiffres : le serveur préfixe souvent +221.
+  bool _samePhone(String a, String b) {
+    String tail(String raw) {
+      final d = raw.replaceAll(RegExp(r'\D'), '');
+      return d.length <= 9 ? d : d.substring(d.length - 9);
+    }
+
+    return tail(a) == tail(b);
   }
 
   DateTime? _earlier(DateTime? a, DateTime? b) {
@@ -1168,7 +1367,10 @@ class OutboxService extends GetxService {
           _lostCreateEntities.contains(entry.entity) &&
           entry.operation == 'create') {
         final outcome = await _lookupLostCreate(entry, payload);
-        if (outcome == _LostLookup.found) return;
+        if (outcome == _LostLookup.found) {
+          await _finishLostCreate(entry, payload);
+          return;
+        }
         if (outcome == _LostLookup.unsure) {
           throw StateError('WAIT: ${'offline.alreadyExistsUnsure'.tr}');
         }
@@ -1489,7 +1691,8 @@ class OutboxService extends GetxService {
         try {
           await _client
               .patch('/me/campaigns/$id/status', body: {'status': 'en cours'});
-          await _applyCampaignStatus(id, 'en cours');
+          await _applyCampaignStatus(id, 'en cours',
+              localId: payload['localId'] as String?);
         } catch (e) {
           await enqueueOrReplace(
             clientMutationId: 'me-campaign-status:$id',
@@ -1530,10 +1733,46 @@ class OutboxService extends GetxService {
     }
   }
 
-  Future<void> _applyCampaignStatus(String id, String status) async {
+  /// Après une réponse perdue retrouvée : terminer ce que le premier envoi
+  /// n'a pas pu confirmer (période « Maintenant » encore planifiée).
+  Future<void> _finishLostCreate(
+      OutboxEntry entry, Map<String, dynamic> payload) async {
+    if (entry.entity != 'me_campaign' || payload['startNow'] != true) return;
+    final localId = payload['localId'] as String?;
+    var id = localId;
+    if (id != null &&
+        id.startsWith('local:') &&
+        Get.isRegistered<SessionService>()) {
+      id = Get.find<SessionService>().remoteIdOf(id) ?? id;
+    }
+    if (id == null || id.startsWith('local:')) return;
+    try {
+      await _client
+          .patch('/me/campaigns/$id/status', body: {'status': 'en cours'});
+      await _applyCampaignStatus(id, 'en cours', localId: localId);
+    } catch (e) {
+      await enqueueOrReplace(
+        clientMutationId: 'me-campaign-status:$id',
+        entity: 'me_campaign',
+        operation: 'status',
+        payload: {
+          'id': id,
+          'body': {'status': 'en cours'},
+        },
+      );
+      debugPrint('[Outbox] démarrage période reporté : $e');
+    }
+  }
+
+  Future<void> _applyCampaignStatus(String id, String status,
+      {String? localId}) async {
     if (status.isEmpty || !Get.isRegistered<ProducerSpace>()) return;
     final space = Get.find<ProducerSpace>();
-    final i = space.campaigns.indexWhere((c) => c.id == id);
+    final i = space.campaigns.indexWhere((c) =>
+        c.id == id ||
+        (localId != null && c.id == localId) ||
+        (Get.isRegistered<SessionService>() &&
+            Get.find<SessionService>().remoteIdOf(c.id) == id));
     if (i < 0) return;
     final c = space.campaigns[i];
     space.campaigns[i] = Campaign.fromJson({

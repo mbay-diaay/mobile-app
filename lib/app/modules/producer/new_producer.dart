@@ -523,9 +523,35 @@ class NewProducerController extends GetxController {
         remote = await createDraft();
       } on ApiException catch (e) {
         if (!(e.isNetwork || e.code == 'NETWORK')) {
-          final created = await runWithRetry(() async {
-            remote = await createDraft();
-          }, title: 'Dossier non enregistré', acceptNetworkAsSuccess: true);
+          if (e.isRetryable &&
+              outboxMutationId != null &&
+              Get.isRegistered<OutboxService>()) {
+            remote = await Get.find<OutboxService>().recoverLostDossier(
+              firstName: firstName,
+              lastName: lastName,
+              village: village.value,
+              phone: phone.text,
+              mutationId: outboxMutationId,
+            );
+          }
+          final created = remote != null
+              ? true
+              : await runWithRetry(() async {
+                  if (outboxMutationId != null &&
+                      Get.isRegistered<OutboxService>()) {
+                    remote = await Get.find<OutboxService>().recoverLostDossier(
+                      firstName: firstName,
+                      lastName: lastName,
+                      village: village.value,
+                      phone: phone.text,
+                      mutationId: outboxMutationId,
+                    );
+                    if (remote != null) return;
+                  }
+                  remote = await createDraft();
+                },
+                  title: 'Dossier non enregistré',
+                  acceptNetworkAsSuccess: true);
           if (!created && remote == null) {
             saving.value = false;
             Get.offNamed(Routes.success, arguments: {
