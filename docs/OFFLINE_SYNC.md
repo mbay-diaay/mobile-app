@@ -120,7 +120,7 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 | Hubs (dossiers, alertes, prix, opérations, agro, aide plan) | Cache de la dernière lecture ; hors ligne affichage du cache ; jamais lu : état vide explicite |
 | Détail dossier technicien | Cache de la dernière lecture (`tech_dossier_{id}`) ; hors ligne : cache + `offline.cacheHint` |
 | Compteur fiches incomplètes | Cache `tech_incomplete` à la dernière lecture |
-| Écritures hubs (prix, opérations, campagnes / plans assistés) | Local-first + outbox `http` (routes présentes au contrat mobile) |
+| Écritures hubs (prix, opérations, photos d’opération, dossiers, pièces, campagnes / plans assistés) | Local-first + outbox `http` (routes présentes au contrat mobile). Les fichiers sont copiés avant la mise en file |
 | File Sync | Réhydratée depuis Drift au boot |
 
 ### Producteur : ce qui marche hors ligne
@@ -151,8 +151,8 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 | **Write API plots/crops** | Le serveur peut refuser ou ignorer `contour`. Mutations restent locales / outbox |
 | **Cultures producteur** | Pas de `POST /me/crops` : file `WAIT:`, dépendance Aldrich |
 | **Commerce API technicien** | Route `/commerce/entries` souvent 404 : reste en file |
-| **Idempotence serveur** | Hors création de parcelle, le contrat mobile ne prévoit pas `clientMutationId`. Le client évite le rejeu en marquant `sent` |
-| **Photos d’opération hub** | Upload / suppression photo d’opération encore liés au réseau (fichier non copié hors picker dans cette livraison) |
+| **Idempotence serveur** | Le corps envoyé au serveur ne contient pas `clientMutationId` (`OwnPlotDto` ne l’accepte pas). L’identifiant reste local, dans la file. Si la réponse se perd, un nouvel essai peut créer la parcelle deux fois. Le client évite le rejeu d’un succès déjà confirmé en marquant `sent` |
+| **Photos d’opération et pièces de dossier technicien** | Copie locale, file `http` avec `filePath`, envoi au retour du réseau. Une pièce gardée hors ligne reste visible sur le dossier |
 | **Carte** | Pas de tuiles Niayes empaquetées (voir décision ci-dessous) |
 | **SQLCipher** | Non activé (voir décision ci-dessous) |
 
@@ -164,12 +164,12 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 
 **Non réalisé dans cette livraison.** Raisons :
 
-- Les bases terrain existantes sont en schéma **v6 non chiffré** (migration depuis v5). Un passage SQLCipher exige d’ouvrir l’ancien fichier, exporter vers un fichier chiffré, remplacer, et gérer la perte de clé. Une erreur de migration rendrait illisibles fiches, parcelles, cultures et outbox déjà saisies.
+- Les bases terrain existantes sont en schéma **v7 non chiffré** (migrations depuis v5 et v6). Un passage SQLCipher exige d’ouvrir l’ancien fichier, exporter vers un fichier chiffré, remplacer, et gérer la perte de clé. Une erreur de migration rendrait illisibles fiches, parcelles, cultures et outbox déjà saisies.
 - `sqlcipher_flutter_libs` remplace `sqlite3_flutter_libs` sur Android, iOS et macOS. Ce n’est pas un simple flag Drift.
 - En debug macOS, le trousseau est déjà contourné (`AppSecureStorage` → prefs) : une clé SQLCipher n’y serait pas mieux protégée.
 - Les **jetons et le PIN restent dans le secure storage**, indépendamment de Drift.
 
-À faire plus tard : migration one-shot testée sur les trois OS, clé dans le secure storage, conservation de la v6, procédure de récupération si la clé est absente.
+À faire plus tard : migration one-shot testée sur les trois OS, clé dans le secure storage, conservation du schéma v7 non chiffré, procédure de récupération si la clé est absente.
 
 ### Politique hors ligne
 

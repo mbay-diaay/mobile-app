@@ -24,6 +24,8 @@ import '../../services/outbox_service.dart';
 import '../../services/producer_repository.dart';
 import '../../services/read_cache.dart';
 import '../../services/session_service.dart';
+import '../../data/local/app_database.dart';
+import '../../io/local_fs.dart';
 import '../../services/technician_api_service.dart';
 import 'package:uuid/uuid.dart';
 import '../../widgets/animations.dart';

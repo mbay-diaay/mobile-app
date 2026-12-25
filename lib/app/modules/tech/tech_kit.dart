@@ -98,6 +98,63 @@ Future<bool> _queueHttp({
   }
 }
 
+/// Photo ou pièce : copie locale, file, puis envoi. Renvoie le chemin gardé.
+Future<String?> _queueHttpFile({
+  required String mutationId,
+  required String method,
+  required String path,
+  required String filePath,
+  String side = 'piece',
+  Map<String, String>? fields,
+}) async {
+  var stored = filePath;
+  if (Get.isRegistered<OutboxService>()) {
+    stored =
+        await Get.find<OutboxService>().persistCniPhoto(filePath, side: side);
+    await Get.find<OutboxService>().enqueueOrReplace(
+      clientMutationId: mutationId,
+      entity: 'http',
+      operation: method.toLowerCase(),
+      payload: {
+        'method': method,
+        'path': path,
+        'filePath': stored,
+        if (fields != null) 'fields': fields,
+      },
+    );
+  }
+  if (appOffline) {
+    showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+    return stored;
+  }
+  try {
+    final api = Get.find<ApiClient>();
+    if (method == 'PUT') {
+      await api.putFile(path, stored);
+    } else {
+      await api.postFile(path, stored, fields: fields ?? const {});
+    }
+    if (Get.isRegistered<OutboxService>()) {
+      await Get.find<OutboxService>().markSent(mutationId);
+    }
+    return stored;
+  } on ApiException catch (e) {
+    if (e.isNetwork) {
+      showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+      return stored;
+    }
+    _toastError(e);
+    return null;
+  }
+}
+
+/// Vrai si l'envoi est encore dans la file (hors ligne, ou réseau coupé).
+Future<bool> _stillQueued(String mutationId) async {
+  if (!Get.isRegistered<AppDatabase>()) return appOffline;
+  final row = await Get.find<AppDatabase>().outboxByMutationId(mutationId);
+  return row != null && row.status != 'sent';
+}
+
 List<Map<String, dynamic>> _mapsOf(dynamic raw) => [
       if (raw is List)
         for (final e in raw)
