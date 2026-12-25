@@ -74,7 +74,9 @@ Quoi faire, dans l'ordre :
 3. Sur l'écran de succès, **Noter une charge** (montant, type, culture)
 4. Revenir, ouvrir **Finance**
 
-Résultat attendu : la parcelle est dans **Parcelles**. La charge est dans Finance. Les totaux ont bougé.
+Résultat attendu : la parcelle est dans **Parcelles**. Sur l'écran de succès, **Planifier la culture** est proposé, et **Noter une charge** relie la charge à cette parcelle. La charge est dans Finance. Les totaux ont bougé.
+
+Deux relevés, même après avoir quitté puis rouvert l'app, donnent deux parcelles distinctes. Une nouvelle parcelle n'écrase pas la précédente.
 
 Sur Mac, le GPS peut manquer : utilisez la saisie manuelle du relevé.
 
@@ -84,7 +86,9 @@ Où : onglet **Cultures** (plus nommé Campagnes), ou Accueil si aucune période
 
 Quoi faire : **Nouvelle période**, un nom, des dates, glisser pour créer. Recommencez avec un autre nom.
 
-Résultat attendu : les deux périodes apparaissent. Un nom déjà utilisé est refusé.
+Résultat attendu : les deux périodes apparaissent. Un nom déjà utilisé, ou un nom refusé par le serveur, est retiré de l'écran et de la file. Après un rafraîchissement, l'écran reste identique.
+
+Si le démarrage échoue, l'app n'annonce pas « créée et démarrée ». La période reste à venir, et le démarrage est réessayé.
 
 Avant, la carte d'accueil ouvrait un ancien formulaire (dates AAAA-MM-JJ). Elle ouvre maintenant l'onglet Cultures.
 
@@ -106,7 +110,7 @@ Où : onglet **Parcelles**.
 
 Quoi faire : tirer pour rafraîchir. Vérifier les parcelles déjà enregistrées, puis celles relevées sur ce téléphone.
 
-Résultat attendu : une parcelle relevée ici apparaît dans « Relevées sur ce téléphone », sans doublon dans « Enregistrées au préalable ».
+Résultat attendu : une parcelle relevée ici apparaît dans « Relevées sur ce téléphone ». Les parcelles de la coopérative restent dans « Enregistrées au préalable ». Tirer pour rafraîchir ne doit pas vider cette liste, ni relancer le chargement en boucle si personne ne touche l'écran.
 
 ## Point 6. Dates de semis et de récolte
 
@@ -114,7 +118,7 @@ Où : **Cultures** puis **Planifier mes cultures**, ajouter une culture.
 
 Quoi faire : choisir la culture, la parcelle, la surface, le mois et si possible le jour de semis.
 
-Résultat attendu : l'écran explique ce qu'on renseigne. La durée (exemple : oignon 4 mois, tomate 3 mois) et une date de récolte proposée s'affichent.
+Résultat attendu : l'écran explique ce qu'on renseigne. La durée (exemple : oignon 4 mois, tomate 3 mois) et une date de récolte proposée s'affichent. Si la durée de la culture est inconnue, aucune date de récolte n'est proposée. Les kilos prévus restent visibles dans le plan.
 
 Saisies en double encore en place (non retirées, pour ne pas casser le parcours technicien) :
 
@@ -128,7 +132,7 @@ Le producteur, après son propre relevé, n'est plus forcé vers l'écran des pa
 
 Où : **Finance**, segment **Crédits**.
 
-Résultat attendu si la coopérative a accordé un crédit : montant accordé, montant remboursé, reste à payer, échéances.
+Résultat attendu si la coopérative a accordé un crédit : montant accordé, montant remboursé, reste à payer, échéances. Les intérêts s'affichent s'ils sont fournis par `GET /me/credits` (taux, total dû, ou montant d'intérêts). Sinon l'écran indique que le serveur ne les fournit pas, sans inventer de montant.
 
 Si la liste est vide : message clair. L'app n'invente pas de crédit.
 
@@ -138,7 +142,7 @@ La route existe en production : `GET /me/credits`. Un crédit n'apparaît que si
 
 Où : onglet **Cultures**, bloc **Compte d'exploitation** en haut.
 
-Résultat attendu : charges, recettes, marge, calculés à partir des charges et des ventes déjà saisies. Le filtre **Total** / culture fonctionne comme au point 1.
+Résultat attendu : charges, recettes, marge, calculés à partir des charges et des ventes déjà saisies. Le filtre **Total** / culture fonctionne comme au point 1. L'écran précise que les recettes comptent les ventes saisies, hors refusées, selon le filtre culture, pour toutes les périodes.
 
 ## Ce qui peut ne pas marcher sans être un bug de ces écrans
 
@@ -146,6 +150,6 @@ Résultat attendu : charges, recettes, marge, calculés à partir des charges et
 - Compte API non validé ou non relié (`NOT_LINKED`)
 - Aucune parcelle en base : la liste « Enregistrées au préalable » reste vide tant que rien n'a été relevé ou saisi par la coopérative
 - GPS sur Mac : utiliser la saisie manuelle
-- Crédit : seulement si la coopérative en a accordé un. Route producteur : `GET /me/credits`
+- Crédit : seulement si la coopérative en a accordé un. Route producteur : `GET /me/credits`. Les intérêts dépendent de ce que cette route (ou le détail du crédit) renvoie vraiment.
 - Cultures déclarées sur une parcelle producteur : pas encore de route `/me/crops` ; elles restent sur le téléphone
 - Ancienne page `/producer-app/campaigns` : encore joignable par d'anciens liens ; le parcours normal passe par l'onglet Cultures

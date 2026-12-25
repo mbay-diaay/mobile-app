@@ -60,6 +60,8 @@ void main() {
         DateTime(2026, 3, 31));
     expect(estimateHarvestDate(DateTime(2026, 12, 31), 'Laitue'),
         DateTime(2027, 2, 28));
+    expect(harvestMonthsForCrop('Fraise'), isNull);
+    expect(estimateHarvestDate(DateTime(2026, 12, 1), 'Fraise'), isNull);
   });
 
   test('campagne : statut et type personnel lus depuis l API', () {

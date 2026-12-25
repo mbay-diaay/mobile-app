@@ -1079,7 +1079,14 @@ class _CreditCard extends StatelessWidget {
             ]),
             const SizedBox(height: 4),
             Text(
-                'Accordé le ${dayLabel(c.grantedAt)}${c.ratePct > 0 ? ', ${c.ratePct.toStringAsFixed(c.ratePct % 1 == 0 ? 0 : 1)} %' : ''}',
+                'Accordé le ${dayLabel(c.grantedAt)}${c.rateProvided && c.ratePct > 0 ? ', ${c.ratePct.toStringAsFixed(c.ratePct % 1 == 0 ? 0 : 1)} %' : ''}',
+                style: jakarta(13, color: AppColors.muted)),
+            const SizedBox(height: 4),
+            Text(
+                c.interests == null
+                    ? 'prod.money.creditInterestMissing'.tr
+                    : 'prod.money.creditInterest'
+                        .trParams({'amount': fcfa(c.interests!)}),
                 style: jakarta(13, color: AppColors.muted)),
             const SizedBox(height: 14),
             Row(children: [

@@ -4,8 +4,8 @@ import 'package:mbay_diaay/app/data/mock_data.dart';
 
 void main() {
   test('Plot.localId utilise clientId ou code', () {
-    const a = Plot('PA-0001', '0,10 ha', 'Cultures', 'Relevée', AppColors.blueSoft,
-        AppColors.blueInk,
+    const a = Plot('PA-0001', '0,10 ha', 'Cultures', 'Relevée',
+        AppColors.blueSoft, AppColors.blueInk,
         areaHa: 0.1);
     expect(a.localId, 'PA-0001');
 
@@ -17,27 +17,37 @@ void main() {
 
   test('merge-safe : pending local conserve un code absent du serveur', () {
     final server = [
-      const Plot('PA-0002', '0,20 ha', 'Cultures', 'Enregistrée', AppColors.lime,
-          AppColors.forest,
+      const Plot('PA-0002', '0,20 ha', 'Cultures', 'Enregistrée',
+          AppColors.lime, AppColors.forest,
           remoteId: 'r2', areaHa: 0.2),
     ];
     final localPending = [
-      const Plot('PA-0001', '0,10 ha', 'Cultures', 'Relevée', AppColors.blueSoft,
-          AppColors.blueInk,
+      const Plot('PA-0001', '0,10 ha', 'Cultures', 'Relevée',
+          AppColors.blueSoft, AppColors.blueInk,
           clientId: 'PA-0001', areaHa: 0.1),
     ];
-    final serverCodes = {for (final p in server) p.code};
     final serverIds = {
       for (final p in server)
         if (p.remoteId != null) p.remoteId!
     };
+    final serverLocalIds = {for (final p in server) p.localId};
     final merged = [
       ...server,
       for (final pl in localPending)
         if ((pl.remoteId == null || !serverIds.contains(pl.remoteId)) &&
-            !serverCodes.contains(pl.code))
+            !serverLocalIds.contains(pl.localId))
           pl,
     ];
     expect(merged.map((p) => p.code), ['PA-0002', 'PA-0001']);
+  });
+
+  test('même code, identifiants distincts : les deux parcelles restent', () {
+    const a = Plot('PA-0035', '0,10 ha', 'Cultures', 'Relevée',
+        AppColors.blueSoft, AppColors.blueInk,
+        clientId: 'uuid-a', areaHa: 0.1);
+    const b = Plot('PA-0035', '0,20 ha', 'Cultures', 'Relevée',
+        AppColors.blueSoft, AppColors.blueInk,
+        clientId: 'uuid-b', areaHa: 0.2);
+    expect(a.localId == b.localId, isFalse);
   });
 }

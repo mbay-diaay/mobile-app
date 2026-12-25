@@ -119,8 +119,9 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
                       [point.latitude, point.longitude]
                   ]
                 : null);
-        final stored = (id == null ? plot : plot.withRemoteId(id))
-            .copyWith(clientId: plot.clientId ?? plot.code);
+        final stored = (id == null ? plot : plot.withRemoteId(id)).copyWith(
+            clientId: plot.clientId ?? session.newPlotClientId(),
+            origin: 'local');
         await session.addPlot(owner, stored, stored.areaHa);
         _saved = stored;
       }, title: 'Parcelle non enregistrée', acceptNetworkAsSuccess: true);
@@ -148,9 +149,16 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
                 'title': title,
                 'sub':
                     'Parcelle enregistrée. Ensuite : planifier la culture, noter une charge, puis voir vos finances.',
-                'cta': 'Noter une charge',
-                'route': Routes.producerExpenseNew,
+                'cta': 'prod.survey.planCrop'.tr,
+                'route': Routes.producerPlanForm,
                 'showHome': true,
+                'extraCta': 'prod.home.tileExpense'.tr,
+                'extraRoute': Routes.producerExpenseNew,
+                'extraArgs': {
+                  'plotCode': (_saved ?? plot).code,
+                  'plotId': (_saved ?? plot).remoteId ?? '',
+                  'plotClientId': (_saved ?? plot).localId,
+                },
               }
             : {
                 'title': title,

@@ -47,6 +47,7 @@ String _fmtM(double m) => m < 10
 class SurveyController extends GetxController {
   final Producer owner = (Get.arguments as Producer?) ?? MockData.producers[8];
   final String plotCode = Get.find<SessionService>().nextPlotCode();
+  final String plotClientId = Get.find<SessionService>().newPlotClientId();
 
   final points = <Offset>[].obs;
   final cursor = Offset.zero.obs;
@@ -399,7 +400,8 @@ class SurveyController extends GetxController {
         entry.estimated ? AppColors.amberInk : AppColors.blueInk,
         areaHa: ha,
         lat: lat,
-        lng: lng);
+        lng: lng,
+        clientId: plotClientId);
     // Points générés : ce n'est pas un contour relevé, seuls la surface et le centre partiront.
     _showDone(plot, contour: pts, estimated: entry.estimated);
   }
@@ -422,7 +424,8 @@ class SurveyController extends GetxController {
         'Surface déclarée',
         AppColors.amberSoft,
         AppColors.amberInk,
-        areaHa: ha);
+        areaHa: ha,
+        clientId: plotClientId);
     // La parcelle doit avoir une position pour figurer sur la carte.
     final fix = _origin;
     final corners = await _testCorners(
@@ -466,7 +469,8 @@ class SurveyController extends GetxController {
         AppColors.blueInk,
         areaHa: ha,
         lat: _center?.latitude,
-        lng: _center?.longitude);
+        lng: _center?.longitude,
+        clientId: plotClientId);
     _showDone(plot, contour: points.map(_geo).toList());
   }
 

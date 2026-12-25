@@ -46,8 +46,17 @@ class MyPlots {
     );
   }
 
-  /// Parcelles du producteur (avec les cultures déclarées).
-  static List<Plot> list() => Get.find<SessionService>().plotsOf(owner());
+  /// Parcelles relevées sur ce téléphone (avec les cultures déclarées).
+  static List<Plot> list() => [
+        for (final p in Get.find<SessionService>().plotsOf(owner()))
+          if (p.surveyedHere) p
+      ];
+
+  /// Parcelles déjà enregistrées à la coopérative, gardées sur le téléphone.
+  static List<Plot> registered() => [
+        for (final p in Get.find<SessionService>().plotsOf(owner()))
+          if (!p.surveyedHere) p
+      ];
 
   static bool _ready = false;
 
@@ -80,6 +89,7 @@ class MyPlots {
   /// Lance le relevé GPS d'une nouvelle parcelle.
   static Future<void> survey() async {
     await init();
+    await Get.find<SessionService>().bumpPlotSeqFromStore();
     await Get.toNamed(Routes.survey, arguments: owner());
   }
 

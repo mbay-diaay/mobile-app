@@ -45,6 +45,7 @@ class _PlotsData extends GetxController {
   final fromApi = Rxn<List<_Registered>>();
   final loading = true.obs;
   final fromCache = false.obs;
+  var _loadingPlots = false;
 
   @override
   void onInit() {
@@ -52,39 +53,48 @@ class _PlotsData extends GetxController {
     load();
     ever(d.producerId, (_) => load());
     // Une parcelle envoyée depuis le téléphone apparaît côté serveur.
-    ever(Get.find<SessionService>().plots, (_) => load());
+    ever(Get.find<SessionService>().plots, (_) {
+      if (!_loadingPlots) load();
+    });
   }
 
   /// Enregistrées sur le serveur, sans celles déjà listées « sur ce
   /// téléphone » (une parcelle relevée ici puis envoyée garde son id).
   List<_Registered> get registered {
-    final localIds = {
+    final localRemote = {
       for (final p in MyPlots.list())
         if (p.remoteId != null) p.remoteId!
     };
-    final localCodes = {for (final p in MyPlots.list()) p.code};
     return [
-      for (final r in fromApi.value ?? _fromPlans())
-        if ((r.id.isEmpty || !localIds.contains(r.id)) &&
-            !localCodes.contains(r.code))
-          r
+      for (final r in fromApi.value ?? _fromCacheOrPlans())
+        if (r.id.isEmpty || !localRemote.contains(r.id)) r
     ];
   }
 
+  List<_Registered> _fromCacheOrPlans() {
+    final cached = MyPlots.registered();
+    if (cached.isNotEmpty) {
+      return [
+        for (final p in cached)
+          _Registered(
+            id: p.remoteId ?? p.localId,
+            code: p.code,
+            title: p.title,
+            place: '',
+            ha: p.areaHa,
+            crops: p.crops.isEmpty ? const [] : p.crops.split(', '),
+          ),
+      ];
+    }
+    return _fromPlans();
+  }
+
   Future<void> load() async {
+    if (_loadingPlots) return;
+    _loadingPlots = true;
     try {
       if (appOffline) {
-        fromApi.value = [
-          for (final p in MyPlots.list())
-            _Registered(
-              id: p.remoteId ?? '',
-              code: p.code,
-              title: p.title,
-              place: '',
-              ha: p.areaHa,
-              crops: p.crops.isEmpty ? const [] : p.crops.split(', '),
-            ),
-        ];
+        fromApi.value = _fromCacheOrPlans();
         fromCache.value = true;
         return;
       }
@@ -116,20 +126,11 @@ class _PlotsData extends GetxController {
       fromCache.value = false;
     } on ApiException catch (e) {
       debugPrint('[PlotsTab] /me/plots indisponible : ${e.code}');
-      fromApi.value = [
-        for (final p in MyPlots.list())
-          _Registered(
-            id: p.remoteId ?? '',
-            code: p.code,
-            title: p.title,
-            place: '',
-            ha: p.areaHa,
-            crops: p.crops.isEmpty ? const [] : p.crops.split(', '),
-          ),
-      ];
+      fromApi.value = _fromCacheOrPlans();
       fromCache.value = true;
     } finally {
       loading.value = false;
+      _loadingPlots = false;
     }
   }
 

@@ -97,6 +97,13 @@ class _OperatingAccountState extends State<_OperatingAccount> {
                         value: fcfa(marge),
                         alert: marge < 0)),
               ]),
+              const SizedBox(height: 10),
+              Text(
+                  crop.isEmpty
+                      ? 'prod.campaigns.revenueHintAll'.tr
+                      : 'prod.campaigns.revenueHintCrop'
+                          .trParams({'crop': cropLabel(crop)}),
+                  style: jakarta(12, color: AppColors.muted, height: 1.35)),
             ],
           ),
         ),
@@ -1078,20 +1085,29 @@ class _NewCampaignSheetState extends State<_NewCampaignSheet> {
       return;
     }
     try {
-      await d.addCampaign(
+      final created = await d.addCampaign(
           name: n,
           startDate: isoDay(start),
           endDate: isoDay(end),
           startNow: startNow);
+      final started = created.running;
       showToast(
           appOffline
               ? 'offline.kept'.tr
-              : (startNow ? 'Période créée et démarrée' : 'Période créée'),
+              : (startNow && started
+                  ? 'prod.campaigns.createdStarted'.tr
+                  : startNow
+                      ? 'prod.campaigns.createdNotStarted'.tr
+                      : 'prod.campaigns.created'.tr),
           icon: Symbols.check_circle_rounded);
       Get.back(result: true);
     } on ApiException catch (e) {
       if (mounted) setState(() => _busy = false);
-      showToast(e.userMessage, icon: Symbols.error_rounded);
+      showToast(
+          e.code == 'CAMPAIGN_EXISTS' || e.status == 409
+              ? 'prod.campaigns.nameRefused'.tr
+              : e.userMessage,
+          icon: Symbols.error_rounded);
     } catch (_) {
       if (mounted) setState(() => _busy = false);
       rethrow;
@@ -1621,9 +1637,18 @@ class _PlanGroup extends StatelessWidget {
                   Text('${_ha(l.areaHa)} ha',
                       style: mono(12.5,
                           weight: FontWeight.w700, color: AppColors.forest)),
-                  if (l.sowingDate.isNotEmpty || l.sowingMonth.isNotEmpty)
+                  if ((l.sowingDate.isNotEmpty || l.sowingMonth.isNotEmpty) &&
+                      estimateHarvestDate(
+                              DateTime.tryParse(l.sowingDate) ??
+                                  DateTime.tryParse('${l.sowingMonth}-01') ??
+                                  DateTime.now(),
+                              l.crop) !=
+                          null)
                     Text(
-                        'Récolte ${dayLabel(isoDayCycle(estimateHarvestDate(DateTime.tryParse(l.sowingDate) ?? DateTime.tryParse('${l.sowingMonth}-01') ?? DateTime.now(), l.crop)))}',
+                        'Récolte ${dayLabel(isoDayCycle(estimateHarvestDate(DateTime.tryParse(l.sowingDate) ?? DateTime.tryParse('${l.sowingMonth}-01') ?? DateTime.now(), l.crop)!))}',
+                        style: jakarta(11, color: AppColors.muted)),
+                  if (l.expectedKg > 0)
+                    Text('${fcfa(l.expectedKg, unit: false)} kg prévus',
                         style: jakarta(11, color: AppColors.muted)),
                 ]),
               ]),

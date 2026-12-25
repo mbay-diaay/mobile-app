@@ -216,7 +216,7 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
                   Expanded(
                     child: _ActionTile(
                       icon: Symbols.calendar_month_rounded,
-                      title: 'Campagnes',
+                      title: 'prod.me.planCrops'.tr,
                       onTap: () => Get.toNamed(Routes.producerCampaigns),
                     ),
                   ),

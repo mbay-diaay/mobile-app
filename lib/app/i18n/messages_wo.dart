@@ -80,7 +80,7 @@ const Map<String, String> brouillonsWo = {
   'prod.home.hello': 'Nanga def',
   'prod.home.online': 'Ci ligne',
   'prod.home.space': 'Sa bérab',
-  'prod.home.spaceSub': 'Say tool, campagne, te lu SCOOP laaj.',
+  'prod.home.spaceSub': 'Say tool, jamono bi dox, te lu SCOOP laaj.',
   'prod.home.correction': 'Laaj correction',
   'prod.home.correctionSub': 'Joxal juum bi ci sa fiche',
   'prod.home.salesPaid': 'F yu ñu jot',
@@ -134,8 +134,8 @@ const Map<String, String> brouillonsWo = {
   'prod.plot.declared': 'Joxe nañu',
   'prod.plot.openCal': 'Buubal ngir calendrier',
   'prod.calendar': 'Calendrier',
-  'prod.calendarLead': 'Campagne bi ñu ngi ci.',
-  'prod.calendar.campaign': 'Campagne 2025-2026',
+  'prod.calendarLead': 'Jamono bi ñu ngi ci.',
+  'prod.calendar.campaign': 'Jamono 2025-2026',
   'prod.calendar.ops': 'Opérations',
   'prod.calendarEmpty': 'Amul opération bu ñu planifié.',
   'prod.cal.done': 'Def nañu',
@@ -267,7 +267,7 @@ const Map<String, String> brouillonsWo = {
   'offline.type.crop': 'Gàncax',
   'offline.type.plan': 'Palaŋ',
   'offline.type.dossier': 'Dosie',
-  'offline.type.campaign': 'Kàmpaañ',
+  'offline.type.campaign': 'Jamono',
   'offline.type.record': 'Kayit',
   'offline.type.other': 'Bind',
   'offline.type.commerce': 'Njaay',
@@ -277,7 +277,7 @@ const Map<String, String> brouillonsWo = {
   'offline.label.plotValidate': 'Tolluwaay dëggal',
   'offline.label.plotUpdate': 'Tool soppi',
   'offline.label.cropsSync': 'Gàncax yuñu wax',
-  'offline.campaignNameTaken': 'Am nga ba noppi kàmpaañ bu am tur woowu.',
+  'offline.campaignNameTaken': 'Am nga ba noppi jamono bu am tur woowu.',
   'offline.alreadyExistsUnsure':
       'Serveur bi am na bind bu jege. Mu ngi feeñ, duñu ko yónnee boppam.',
   'offline.alreadyReceived': 'Serveur bi jot na ko.',
@@ -480,7 +480,7 @@ const Map<String, String> brouillonsWo = {
   'prod.money.expense': 'Njëg',
   'prod.money.date': 'Bes',
   'prod.money.crop': 'Culture',
-  'prod.money.campaign': 'Campagne',
+  'prod.money.campaign': 'Jamono',
   'prod.money.plot': 'Tool',
   'prod.money.enteredBy': 'Bind na ko',
   'prod.money.byMe': 'Man',
@@ -521,6 +521,8 @@ const Map<String, String> brouillonsWo = {
   'prod.money.creditGranted': 'Jox',
   'prod.money.creditRepaid': 'Fay na',
   'prod.money.creditLeft': 'Li des',
+  'prod.money.creditInterest': 'Intérêts: @amount',
+  'prod.money.creditInterestMissing': 'Serveur bi joxewul intérêts yi.',
 
   // Parcelles / campagnes
   'prod.plots.title': 'Samay tool',
@@ -548,6 +550,24 @@ const Map<String, String> brouillonsWo = {
   'prod.campaigns.accountSub': 'Njég, jaay ak marge',
   'prod.campaigns.revenue': 'Jaay',
   'prod.campaigns.margin': 'Marge',
+  'prod.campaigns.revenueHintAll':
+      'Jaay yi ñu bind, yu ñu bàyyiwul, ci gën yépp ak jamono yépp.',
+  'prod.campaigns.revenueHintCrop':
+      'Jaay yi ñu bind ci @crop, yu ñu bàyyiwul, ci jamono yépp.',
+  'prod.campaigns.created': 'Jamono soso na',
+  'prod.campaigns.createdStarted': 'Jamono soso na te tambali na',
+  'prod.campaigns.createdNotStarted':
+      'Jamono soso na, waaye tambaligul. Dinañu jéema tambaliwaat.',
+  'prod.campaigns.nameRefused':
+      'Tur jamono woowu nanguwuñu ko. Jamono bi desul.',
+  'prod.survey.planCrop': 'Tëral meññeef mi',
+  'prod.harvest.unknownDuration':
+      'Xamunu nanu ñaata weer la meññeef mii di am : bésu góob duñu ko jox.',
+  'prod.money.expenseLinkedPlot':
+      'Boole nañu ko ak tool @plot. Bind nañu ko ci sa total yi.',
+  'prod.preview.period': 'Jamono',
+  'prod.preview.periodRange': 'Jamono 2025-2026',
+  'prod.me.planCrops': 'Tëral samay meññeef',
 };
 
 /// WO = FR (fallback lisible) + relues + brouillons. Aucun tiret / pseudo.

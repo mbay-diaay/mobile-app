@@ -55,6 +55,9 @@ class _ExpenseFormViewState extends State<ExpenseFormView> {
   final _label = TextEditingController();
   bool _busy = false;
   String? _error;
+  late final Map _args = (Get.arguments as Map?) ?? const {};
+  late final String _plotCode = '${_args['plotCode'] ?? ''}'.trim();
+  late final String _plotId = '${_args['plotId'] ?? ''}'.trim();
 
   @override
   void dispose() {
@@ -90,6 +93,8 @@ class _ExpenseFormViewState extends State<ExpenseFormView> {
             : _label.text.trim(),
         'amountFcfa': _value,
         'expenseDate': isoDay(_date),
+        if (_plotCode.isNotEmpty) 'plotCode': _plotCode,
+        if (_plotId.isNotEmpty) 'plotId': _plotId,
       });
       HapticFeedback.mediumImpact();
       Get.back();
@@ -111,8 +116,15 @@ class _ExpenseFormViewState extends State<ExpenseFormView> {
   @override
   Widget build(BuildContext context) => SpaceFormScaffold(
         title: 'Noter une charge',
-        sub: 'Enregistrée tout de suite dans vos totaux.',
+        sub: _plotCode.isEmpty
+            ? 'Enregistrée tout de suite dans vos totaux.'
+            : 'prod.money.expenseLinkedPlot'.trParams({'plot': _plotCode}),
         fields: [
+          if (_plotCode.isNotEmpty) ...[
+            FormCaption('prod.money.plot'.tr),
+            Text(_plotCode, style: jakarta(15, weight: FontWeight.w800)),
+            const SizedBox(height: 8),
+          ],
           const FormCaption('Combien ?'),
           _AmountField(controller: _amount, onChanged: () => setState(() {})),
           const FormCaption('Pour quoi ?'),

@@ -109,6 +109,7 @@ class SessionService extends GetxService {
     // Dernier nombre de personnes à compléter : affiché tout de suite au lancement.
     _savedTodoCount = _prefs.getInt(_kTodoCount) ?? 0;
     todoCount.value = _savedTodoCount;
+    _nextPlot = _prefs.getInt(_kPlotSeq) ?? 35;
     await _loadIdMap();
     await loadOfflinePolicy();
     activated.value = _prefs.getBool(_kActivated) ?? false;
@@ -839,6 +840,7 @@ class SessionService extends GetxService {
 
   int _nextProducer = 20;
   int _nextPlot = 35;
+  static const _kPlotSeq = 'plot_seq';
 
   /// Permissions du technicien (copie de `GET /me`), pour les gardes UI.
   final permissions = <String>[].obs;
@@ -1752,10 +1754,10 @@ class SessionService extends GetxService {
     final list = plots[owner.code] ?? const <Plot>[];
     plots[owner.code] = [
       for (final pl in list)
-        pl.code == plot.code ? pl.copyWith(label: name, areaHa: areaHa) : pl
+        samePlot(pl, plot) ? pl.copyWith(label: name, areaHa: areaHa) : pl
     ];
     final updated =
-        plots[owner.code]?.firstWhereOrNull((pl) => pl.code == plot.code);
+        plots[owner.code]?.firstWhereOrNull((pl) => samePlot(pl, plot));
     if (updated != null) {
       await persistLocalPlot(owner, updated,
           syncStatus: updated.remoteId == null ? 'pending' : 'pending');
@@ -1800,7 +1802,7 @@ class SessionService extends GetxService {
   Future<void> deletePlot(Producer owner, Plot plot) async {
     plots[owner.code] = [
       for (final pl in plots[owner.code] ?? const <Plot>[])
-        if (pl.code != plot.code) pl
+        if (!samePlot(pl, plot)) pl
     ];
     cropPlans.remove(plot.code);
     if (Get.isRegistered<AppDatabase>()) {
@@ -1884,7 +1886,15 @@ class SessionService extends GetxService {
         areaHa: pl.areaHa,
         lat: pl.lat,
         lng: pl.lng,
-        label: pl.label);
+        label: pl.label,
+        origin: pl.origin);
+  }
+
+  /// Même parcelle : identifiant local, puis id serveur. Le code seul ne suffit pas.
+  bool samePlot(Plot a, Plot b) {
+    if (a.localId == b.localId) return true;
+    if (a.remoteId != null && a.remoteId == b.remoteId) return true;
+    return false;
   }
 
   /// Copie de travail des cultures d'une parcelle pour une saison.
@@ -1892,7 +1902,56 @@ class SessionService extends GetxService {
         for (final c in cropPlans[plotCode]?[season] ?? const <Crop>[]) c.copy()
       ];
 
-  String nextPlotCode() => 'PA-${(_nextPlot++).toString().padLeft(4, '0')}';
+  /// Code d'affichage qui ne recule jamais (base locale, mémoire, serveur).
+  String nextPlotCode() {
+    _bumpPlotSeqFromKnownCodes();
+    final code = 'PA-${(_nextPlot++).toString().padLeft(4, '0')}';
+    unawaited(_prefs.setInt(_kPlotSeq, _nextPlot));
+    return code;
+  }
+
+  /// Identifiant local stable d'une nouvelle parcelle (indépendant du code).
+  String newPlotClientId() => const Uuid().v4();
+
+  void _bumpPlotSeqFromKnownCodes() {
+    var max = _nextPlot - 1;
+    void consider(String code) {
+      final m = RegExp(r'^PA-(\d+)$').firstMatch(code.trim());
+      if (m == null) return;
+      final n = int.tryParse(m[1]!) ?? 0;
+      if (n > max) max = n;
+    }
+
+    for (final list in plots.values) {
+      for (final p in list) {
+        consider(p.code);
+      }
+    }
+    if (max + 1 > _nextPlot) _nextPlot = max + 1;
+  }
+
+  Future<void> bumpPlotSeqFromStore() async {
+    _bumpPlotSeqFromKnownCodes();
+    if (!Get.isRegistered<AppDatabase>()) {
+      await _prefs.setInt(_kPlotSeq, _nextPlot);
+      return;
+    }
+    try {
+      final rows =
+          await Get.find<AppDatabase>().allPlots(tenantId: _activeTenantId);
+      var max = _nextPlot - 1;
+      for (final r in rows) {
+        final m = RegExp(r'^PA-(\d+)$').firstMatch(r.code.trim());
+        if (m == null) continue;
+        final n = int.tryParse(m[1]!) ?? 0;
+        if (n > max) max = n;
+      }
+      if (max + 1 > _nextPlot) _nextPlot = max + 1;
+      await _prefs.setInt(_kPlotSeq, _nextPlot);
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.bumpPlotSeqFromStore] $e');
+    }
+  }
 
   /// Lit les parcelles via `GET /plots?producerId=` (OpenAPI prod) et hydrate
   /// les cultures depuis `PlotDto.crops`. Lève une [ApiException] en cas d'échec.
@@ -1929,14 +1988,15 @@ class SessionService extends GetxService {
       for (final pl in localPending)
         if (pl.remoteId != null) pl.remoteId!: pl
     };
-    final pendingByCode = {for (final pl in localPending) pl.code: pl};
+    final pendingByLocal = {for (final pl in localPending) pl.localId: pl};
     final server = <Plot>[];
     for (final j in items) {
       final m = j as Map<String, dynamic>;
       final plot = _plotFromApi(m);
+      // Fusion par identifiant (remoteId, puis clientId). Le code seul ne suffit pas.
       final local =
           (plot.remoteId != null ? pendingByRemote[plot.remoteId] : null) ??
-              pendingByCode[plot.code];
+              pendingByLocal[plot.localId];
       if (local != null) {
         server.add(_withCrops(local));
         continue;
@@ -1952,12 +2012,12 @@ class SessionService extends GetxService {
       for (final pl in server)
         if (pl.remoteId != null) pl.remoteId!
     };
-    final serverCodes = {for (final pl in server) pl.code};
+    final serverLocalIds = {for (final pl in server) pl.localId};
     final merged = [
       ...server,
       for (final pl in localPending)
         if ((pl.remoteId == null || !serverIds.contains(pl.remoteId)) &&
-            !serverCodes.contains(pl.code))
+            !serverLocalIds.contains(pl.localId))
           _withCrops(pl),
     ];
     plots[p.code] = merged;
@@ -2051,7 +2111,7 @@ class SessionService extends GetxService {
       final pendingIds = await _pendingPlotClientIds();
       for (final e in byOwner.entries) {
         final existing = plots[e.key] ?? const <Plot>[];
-        final localByCode = {for (final pl in e.value) pl.code: pl};
+        final localById = {for (final pl in e.value) pl.localId: pl};
         final localByRemote = {
           for (final pl in e.value)
             if (pl.remoteId != null) pl.remoteId!: pl
@@ -2061,28 +2121,31 @@ class SessionService extends GetxService {
             () {
               final loc =
                   (pl.remoteId != null ? localByRemote[pl.remoteId] : null) ??
-                      localByCode[pl.code];
+                      localById[pl.localId];
               if (loc != null &&
                   (pendingIds.contains(loc.localId) ||
                       pendingIds.contains(loc.code))) {
                 return _withCrops(loc);
               }
-              return pl;
+              return loc != null && pl.origin == 'server'
+                  ? _withCrops(loc)
+                  : pl;
             }()
         ];
-        final existingCodes = {for (final p in overlaid) p.code};
+        final existingIds = {for (final p in overlaid) p.localId};
         final existingRemote = {
           for (final p in overlaid)
             if (p.remoteId != null) p.remoteId!
         };
         final extras = [
           for (final pl in e.value)
-            if (!existingCodes.contains(pl.code) &&
+            if (!existingIds.contains(pl.localId) &&
                 (pl.remoteId == null || !existingRemote.contains(pl.remoteId)))
               _withCrops(pl)
         ];
         plots[e.key] = [...extras, ...overlaid];
       }
+      await bumpPlotSeqFromStore();
       refreshTodoCount();
       debugPrint('[SESSION] hydrateLocalPlots owners=${byOwner.length}');
     } catch (e) {
@@ -2374,6 +2437,19 @@ class SessionService extends GetxService {
     return cleaned;
   }
 
+  /// Anciennes copies serveur (statut Enregistrée, code = clientId) restent serveur.
+  String _originOf(LocalPlot r) {
+    if (r.origin == 'server') return 'server';
+    if (r.ownerClientId == 'MOI' &&
+        r.status == 'Enregistrée' &&
+        r.syncStatus == 'synced' &&
+        r.clientId == r.code &&
+        (r.contourJson.isEmpty || r.contourJson == '[]')) {
+      return 'server';
+    }
+    return r.origin.isEmpty ? 'local' : r.origin;
+  }
+
   Plot _plotFromLocal(LocalPlot r) {
     return Plot(
       r.code,
@@ -2388,6 +2464,7 @@ class SessionService extends GetxService {
       lat: r.lat,
       lng: r.lng,
       label: r.label,
+      origin: _originOf(r),
     );
   }
 
@@ -2427,6 +2504,7 @@ class SessionService extends GetxService {
         statusInk: drift.Value(plot.statusInk.toARGB32()),
         crops: drift.Value(plot.crops),
         label: drift.Value(plot.label),
+        origin: drift.Value(plot.origin),
         syncStatus: drift.Value(syncStatus),
         tenantId: drift.Value(_activeTenantId ?? ''),
         accountId: drift.Value(
@@ -2450,38 +2528,50 @@ class SessionService extends GetxService {
       tint: AppColors.lime,
       code: 'MOI',
     );
+    final rows = await Get.find<AppDatabase>().plotsForOwner('MOI',
+        tenantId: _activeTenantId,
+        accountId: producerAccountId,
+        includeUnassigned: true);
     for (final m in items) {
       final remoteId = '${m['id'] ?? ''}';
       if (remoteId.isEmpty) continue;
       final code = '${m['code'] ?? remoteId}';
-      final existing = await Get.find<AppDatabase>()
-          .plotByClientIdForAccount(code, accountId: producerAccountId);
-      final byRemote = existing ??
-          (await Get.find<AppDatabase>().plotsForOwner('MOI',
-                  tenantId: _activeTenantId,
-                  accountId: producerAccountId,
-                  includeUnassigned: true))
-              .where((r) => r.remoteId == remoteId)
-              .firstOrNull;
+      final byRemote = rows.where((r) => r.remoteId == remoteId).firstOrNull;
       if (byRemote != null && byRemote.syncStatus != 'synced') continue;
+      final localSurvey = byRemote != null && _originOf(byRemote) != 'server';
       final area = m['areaHa'] ?? m['declaredAreaHa'] ?? m['cultivatedAreaHa'];
       final ha = area is num ? area.toDouble() : double.tryParse('$area') ?? 0;
+      final kept = localSurvey ? byRemote : null;
       final plot = Plot(
-        byRemote?.code ?? code,
+        kept?.code ?? byRemote?.code ?? code,
         ha <= 0 ? '' : '${ha.toStringAsFixed(2)} ha',
-        '',
-        'Enregistrée',
-        AppColors.sage,
-        AppColors.forest,
+        kept?.crops ?? byRemote?.crops ?? '',
+        kept != null
+            ? (kept.status.isEmpty ? 'Relevée' : kept.status)
+            : 'Enregistrée',
+        kept != null
+            ? Color(kept.statusBg == 0
+                ? AppColors.blueSoft.toARGB32()
+                : kept.statusBg)
+            : AppColors.sage,
+        kept != null
+            ? Color(kept.statusInk == 0
+                ? AppColors.blueInk.toARGB32()
+                : kept.statusInk)
+            : AppColors.forest,
         remoteId: remoteId,
-        clientId: byRemote?.clientId ?? code,
+        clientId: byRemote?.clientId ?? 'srv:$remoteId',
         areaHa: ha,
+        lat: byRemote?.lat,
+        lng: byRemote?.lng,
         label: '${m['landmark'] ?? ''}'.trim().isEmpty
-            ? null
+            ? byRemote?.label
             : '${m['landmark']}'.trim(),
+        origin: localSurvey ? 'local' : 'server',
       );
       await persistLocalPlot(owner, plot, syncStatus: 'synced');
     }
+    await bumpPlotSeqFromStore();
     await hydrateLocalPlots();
   }
 
@@ -2541,10 +2631,12 @@ class SessionService extends GetxService {
       validated ? AppColors.lime : AppColors.amberSoft,
       validated ? AppColors.forest : AppColors.amberInk,
       remoteId: plotId,
+      clientId: plotId,
       areaHa: ha,
       lat: lat,
       lng: lng,
       label: landmark.isEmpty ? code : landmark,
+      origin: 'server',
     );
   }
 
@@ -2602,8 +2694,9 @@ class SessionService extends GetxService {
   /// Renvoie l’id serveur ou null (parcelle déjà sur le téléphone).
   Future<String?> sendPlot(Producer owner, Plot plot,
       {List<List<double>>? contour}) async {
-    final stored =
-        plot.clientId == null ? plot.copyWith(clientId: plot.code) : plot;
+    final stored = plot.clientId == null
+        ? plot.copyWith(clientId: newPlotClientId(), origin: 'local')
+        : plot.copyWith(origin: plot.origin == 'server' ? 'server' : 'local');
     await persistLocalPlot(owner, stored,
         contour: contour, syncStatus: 'pending');
 
@@ -2718,13 +2811,14 @@ class SessionService extends GetxService {
 
   /// Ajoute la parcelle à la fiche (mémoire). Drift déjà fait dans [sendPlot].
   Future<void> addPlot(Producer owner, Plot plot, double area) async {
-    final stored =
-        plot.clientId == null ? plot.copyWith(clientId: plot.code) : plot;
+    final stored = plot.clientId == null
+        ? plot.copyWith(clientId: newPlotClientId(), origin: 'local')
+        : plot;
     final existing = plots[owner.code] ?? const <Plot>[];
     plots[owner.code] = [
       stored,
       for (final p in existing)
-        if (p.localId != stored.localId && p.code != stored.code) p
+        if (!samePlot(p, stored)) p
     ];
     surveyedToday.value++;
     if (stored.remoteId == null) {
@@ -2743,7 +2837,7 @@ class SessionService extends GetxService {
     );
     plots[owner.code] = [
       for (final other in plotsOf(owner))
-        other.code == plot.code ? updated : other
+        samePlot(other, plot) ? updated : other
     ];
     await persistLocalPlot(owner, updated, syncStatus: 'pending');
 

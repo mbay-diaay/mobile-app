@@ -1908,6 +1908,13 @@ class $LocalPlotsTable extends LocalPlots
       type: DriftSqlType.string,
       requiredDuringInsert: false,
       defaultValue: const Constant(''));
+  static const VerificationMeta _originMeta = const VerificationMeta('origin');
+  @override
+  late final GeneratedColumn<String> origin = GeneratedColumn<String>(
+      'origin', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('local'));
   @override
   List<GeneratedColumn> get $columns => [
         clientId,
@@ -1927,7 +1934,8 @@ class $LocalPlotsTable extends LocalPlots
         syncStatus,
         tenantId,
         updatedAt,
-        accountId
+        accountId,
+        origin
       ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -2027,6 +2035,10 @@ class $LocalPlotsTable extends LocalPlots
       context.handle(_accountIdMeta,
           accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
     }
+    if (data.containsKey('origin')) {
+      context.handle(_originMeta,
+          origin.isAcceptableOrUnknown(data['origin']!, _originMeta));
+    }
     return context;
   }
 
@@ -2072,6 +2084,8 @@ class $LocalPlotsTable extends LocalPlots
           .read(DriftSqlType.dateTime, data['${effectivePrefix}updated_at'])!,
       accountId: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
+      origin: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}origin'])!,
     );
   }
 
@@ -2104,6 +2118,9 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
 
   /// Compte producteur (parcelles `MOI`). Vide = technicien / legacy.
   final String accountId;
+
+  /// `local` = relevée sur ce téléphone ; `server` = déjà enregistrée (coop / technicien).
+  final String origin;
   const LocalPlot(
       {required this.clientId,
       required this.ownerClientId,
@@ -2122,7 +2139,8 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
       required this.syncStatus,
       required this.tenantId,
       required this.updatedAt,
-      required this.accountId});
+      required this.accountId,
+      required this.origin});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -2154,6 +2172,7 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
     map['tenant_id'] = Variable<String>(tenantId);
     map['updated_at'] = Variable<DateTime>(updatedAt);
     map['account_id'] = Variable<String>(accountId);
+    map['origin'] = Variable<String>(origin);
     return map;
   }
 
@@ -2182,6 +2201,7 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
       tenantId: Value(tenantId),
       updatedAt: Value(updatedAt),
       accountId: Value(accountId),
+      origin: Value(origin),
     );
   }
 
@@ -2207,6 +2227,7 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
       tenantId: serializer.fromJson<String>(json['tenantId']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
       accountId: serializer.fromJson<String>(json['accountId']),
+      origin: serializer.fromJson<String>(json['origin']),
     );
   }
   @override
@@ -2231,6 +2252,7 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
       'tenantId': serializer.toJson<String>(tenantId),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
       'accountId': serializer.toJson<String>(accountId),
+      'origin': serializer.toJson<String>(origin),
     };
   }
 
@@ -2252,7 +2274,8 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
           String? syncStatus,
           String? tenantId,
           DateTime? updatedAt,
-          String? accountId}) =>
+          String? accountId,
+          String? origin}) =>
       LocalPlot(
         clientId: clientId ?? this.clientId,
         ownerClientId: ownerClientId ?? this.ownerClientId,
@@ -2273,6 +2296,7 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
         tenantId: tenantId ?? this.tenantId,
         updatedAt: updatedAt ?? this.updatedAt,
         accountId: accountId ?? this.accountId,
+        origin: origin ?? this.origin,
       );
   LocalPlot copyWithCompanion(LocalPlotsCompanion data) {
     return LocalPlot(
@@ -2300,6 +2324,7 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
       tenantId: data.tenantId.present ? data.tenantId.value : this.tenantId,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
       accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      origin: data.origin.present ? data.origin.value : this.origin,
     );
   }
 
@@ -2323,7 +2348,8 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
           ..write('syncStatus: $syncStatus, ')
           ..write('tenantId: $tenantId, ')
           ..write('updatedAt: $updatedAt, ')
-          ..write('accountId: $accountId')
+          ..write('accountId: $accountId, ')
+          ..write('origin: $origin')
           ..write(')'))
         .toString();
   }
@@ -2347,7 +2373,8 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
       syncStatus,
       tenantId,
       updatedAt,
-      accountId);
+      accountId,
+      origin);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -2369,7 +2396,8 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
           other.syncStatus == this.syncStatus &&
           other.tenantId == this.tenantId &&
           other.updatedAt == this.updatedAt &&
-          other.accountId == this.accountId);
+          other.accountId == this.accountId &&
+          other.origin == this.origin);
 }
 
 class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
@@ -2391,6 +2419,7 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
   final Value<String> tenantId;
   final Value<DateTime> updatedAt;
   final Value<String> accountId;
+  final Value<String> origin;
   final Value<int> rowid;
   const LocalPlotsCompanion({
     this.clientId = const Value.absent(),
@@ -2411,6 +2440,7 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
     this.tenantId = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.accountId = const Value.absent(),
+    this.origin = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   LocalPlotsCompanion.insert({
@@ -2432,6 +2462,7 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
     this.tenantId = const Value.absent(),
     required DateTime updatedAt,
     this.accountId = const Value.absent(),
+    this.origin = const Value.absent(),
     this.rowid = const Value.absent(),
   })  : clientId = Value(clientId),
         ownerClientId = Value(ownerClientId),
@@ -2456,6 +2487,7 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
     Expression<String>? tenantId,
     Expression<DateTime>? updatedAt,
     Expression<String>? accountId,
+    Expression<String>? origin,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -2477,6 +2509,7 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
       if (tenantId != null) 'tenant_id': tenantId,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (accountId != null) 'account_id': accountId,
+      if (origin != null) 'origin': origin,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -2500,6 +2533,7 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
       Value<String>? tenantId,
       Value<DateTime>? updatedAt,
       Value<String>? accountId,
+      Value<String>? origin,
       Value<int>? rowid}) {
     return LocalPlotsCompanion(
       clientId: clientId ?? this.clientId,
@@ -2520,6 +2554,7 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
       tenantId: tenantId ?? this.tenantId,
       updatedAt: updatedAt ?? this.updatedAt,
       accountId: accountId ?? this.accountId,
+      origin: origin ?? this.origin,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -2581,6 +2616,9 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
     if (accountId.present) {
       map['account_id'] = Variable<String>(accountId.value);
     }
+    if (origin.present) {
+      map['origin'] = Variable<String>(origin.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -2608,6 +2646,7 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
           ..write('tenantId: $tenantId, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('accountId: $accountId, ')
+          ..write('origin: $origin, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -3934,6 +3973,7 @@ typedef $$LocalPlotsTableCreateCompanionBuilder = LocalPlotsCompanion Function({
   Value<String> tenantId,
   required DateTime updatedAt,
   Value<String> accountId,
+  Value<String> origin,
   Value<int> rowid,
 });
 typedef $$LocalPlotsTableUpdateCompanionBuilder = LocalPlotsCompanion Function({
@@ -3955,6 +3995,7 @@ typedef $$LocalPlotsTableUpdateCompanionBuilder = LocalPlotsCompanion Function({
   Value<String> tenantId,
   Value<DateTime> updatedAt,
   Value<String> accountId,
+  Value<String> origin,
   Value<int> rowid,
 });
 
@@ -4020,6 +4061,9 @@ class $$LocalPlotsTableFilterComposer
 
   ColumnFilters<String> get accountId => $composableBuilder(
       column: $table.accountId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get origin => $composableBuilder(
+      column: $table.origin, builder: (column) => ColumnFilters(column));
 }
 
 class $$LocalPlotsTableOrderingComposer
@@ -4086,6 +4130,9 @@ class $$LocalPlotsTableOrderingComposer
 
   ColumnOrderings<String> get accountId => $composableBuilder(
       column: $table.accountId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get origin => $composableBuilder(
+      column: $table.origin, builder: (column) => ColumnOrderings(column));
 }
 
 class $$LocalPlotsTableAnnotationComposer
@@ -4150,6 +4197,9 @@ class $$LocalPlotsTableAnnotationComposer
 
   GeneratedColumn<String> get accountId =>
       $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<String> get origin =>
+      $composableBuilder(column: $table.origin, builder: (column) => column);
 }
 
 class $$LocalPlotsTableTableManager extends RootTableManager<
@@ -4193,6 +4243,7 @@ class $$LocalPlotsTableTableManager extends RootTableManager<
             Value<String> tenantId = const Value.absent(),
             Value<DateTime> updatedAt = const Value.absent(),
             Value<String> accountId = const Value.absent(),
+            Value<String> origin = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               LocalPlotsCompanion(
@@ -4214,6 +4265,7 @@ class $$LocalPlotsTableTableManager extends RootTableManager<
             tenantId: tenantId,
             updatedAt: updatedAt,
             accountId: accountId,
+            origin: origin,
             rowid: rowid,
           ),
           createCompanionCallback: ({
@@ -4235,6 +4287,7 @@ class $$LocalPlotsTableTableManager extends RootTableManager<
             Value<String> tenantId = const Value.absent(),
             required DateTime updatedAt,
             Value<String> accountId = const Value.absent(),
+            Value<String> origin = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               LocalPlotsCompanion.insert(
@@ -4256,6 +4309,7 @@ class $$LocalPlotsTableTableManager extends RootTableManager<
             tenantId: tenantId,
             updatedAt: updatedAt,
             accountId: accountId,
+            origin: origin,
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0

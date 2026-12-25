@@ -60,6 +60,8 @@ class SuccessView extends StatelessWidget {
     final sub = args['sub'] as String? ?? '';
     final cta = args['cta'] as String? ?? "Retour à l'accueil";
     final route = args['route'] as String?;
+    final extraCta = args['extraCta'] as String?;
+    final extraRoute = args['extraRoute'] as String?;
     // Auth / inscription : masquer « Retour à l'accueil » (pas encore de shell).
     final showHome = args['showHome'] as bool? ?? true;
     final groups = (args['groups'] as List?)?.cast<SuccessGroup>() ??
@@ -130,6 +132,20 @@ class SuccessView extends StatelessWidget {
                         : Get.offNamed(route, arguments: args['args']),
                   ),
                 ),
+                if (extraRoute != null && extraCta != null) ...[
+                  const SizedBox(height: 12),
+                  FadeSlideIn(
+                    delay: const Duration(milliseconds: 800),
+                    child: FlatButton(
+                      label: extraCta,
+                      bg: Colors.transparent,
+                      fg: Colors.white,
+                      border: AppColors.white(.3),
+                      onTap: () => Get.offNamed(extraRoute,
+                          arguments: args['extraArgs']),
+                    ),
+                  ),
+                ],
                 if (route != null && showHome) ...[
                   const SizedBox(height: 12),
                   FadeSlideIn(

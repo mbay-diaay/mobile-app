@@ -156,7 +156,17 @@ class Credit {
       : id = _str(j['id']),
         purpose = _str(j['purpose'] ?? j['label'] ?? j['product']),
         amount = _int(j['amountFcfa'] ?? j['amount']),
-        ratePct = _dbl(j['ratePct']),
+        ratePct = _dbl(j['ratePct'] ?? j['interestRate'] ?? j['taux']),
+        rateProvided = j['rateProvided'] == true ||
+            j.containsKey('ratePct') ||
+            j.containsKey('interestRate') ||
+            j.containsKey('taux'),
+        interestFcfa = j.containsKey('interestFcfa')
+            ? _int(j['interestFcfa'])
+            : (j.containsKey('interestsFcfa')
+                ? _int(j['interestsFcfa'])
+                : (j.containsKey('interest') ? _int(j['interest']) : null)),
+        dueProvided = j['dueProvided'] == true || j.containsKey('totalDueFcfa'),
         totalDue = _int(j['totalDueFcfa'] ?? j['amountFcfa'] ?? j['amount']),
         repaid = _int(j['repaidFcfa'] ?? j['repaid']),
         grantedAt = _str(j['grantedAt']),
@@ -174,10 +184,20 @@ class Credit {
   final String id, purpose, grantedAt, nextDueAt, status;
   final int amount, totalDue, repaid;
   final double ratePct;
+  final bool rateProvided, dueProvided;
+  final int? interestFcfa;
   final List<(String, int)> schedule;
 
   int get remaining => (totalDue - repaid).clamp(0, totalDue);
   double get progress => totalDue <= 0 ? 1 : (repaid / totalDue).clamp(0, 1);
+
+  /// Intérêts fournis par l'API, sinon déduits de total dû moins capital.
+  int? get interests {
+    if (interestFcfa != null) return interestFcfa;
+    if (dueProvided && totalDue >= amount) return totalDue - amount;
+    if (rateProvided) return (amount * ratePct / 100).round();
+    return null;
+  }
 }
 
 class PlanLine {
@@ -1035,13 +1055,14 @@ class ProducerSpace extends GetxController {
       final created = await _api.createCampaign(
           name: name, startDate: startDate, endDate: endDate);
       final id = '${created['id'] ?? ''}';
+      var started = !startNow;
       if (startNow && id.isNotEmpty) {
         try {
           await _api.patchCampaignStatus(id, 'en cours');
+          started = true;
         } on ApiException catch (e) {
-          if (!e.isNetwork) {
-            debugPrint('[ProducerSpace] statut campagne : ${e.debugLine}');
-          }
+          started = false;
+          debugPrint('[ProducerSpace] statut campagne : ${e.debugLine}');
         }
       }
       final i = campaigns.indexWhere((x) => x.id == localId);
@@ -1052,7 +1073,7 @@ class ProducerSpace extends GetxController {
           'endDate': endDate,
           ...created,
           'kind': created['kind'] ?? 'personnelle',
-          if (startNow) 'status': 'en cours',
+          'status': started ? 'en cours' : (created['status'] ?? 'planifiée'),
         });
       }
       if (Get.isRegistered<SessionService>() && id.isNotEmpty) {
@@ -1060,6 +1081,19 @@ class ProducerSpace extends GetxController {
       }
       if (Get.isRegistered<OutboxService>()) {
         await Get.find<OutboxService>().markSent(localId);
+      }
+      if (startNow && !started && id.isNotEmpty) {
+        if (Get.isRegistered<OutboxService>()) {
+          await Get.find<OutboxService>().enqueueOrReplace(
+            clientMutationId: 'me-campaign-status:$id',
+            entity: 'me_campaign',
+            operation: 'status',
+            payload: {
+              'id': id,
+              'body': {'status': 'en cours'},
+            },
+          );
+        }
       }
       await _persistSnapshotNow();
       return campaigns.firstWhere((x) => x.id == id || x.id == localId);
@@ -1069,14 +1103,38 @@ class ProducerSpace extends GetxController {
         try {
           await load();
         } catch (_) {}
-        rethrow;
+        final same = campaigns.firstWhereOrNull((x) =>
+            !x.id.startsWith('local:') &&
+            x.personal &&
+            x.name.trim().toLowerCase() == name.trim().toLowerCase() &&
+            _day(x.startDate) == _day(startDate) &&
+            _day(x.endDate) == _day(endDate));
+        if (same != null) {
+          await reconcileCampaign(localId, {
+            'id': same.id,
+            'name': same.name,
+            'startDate': same.startDate,
+            'endDate': same.endDate,
+            'status': same.status,
+            'kind': 'personnelle',
+          });
+          if (Get.isRegistered<OutboxService>()) {
+            await Get.find<OutboxService>().markSent(localId);
+          }
+          return same;
+        }
       }
-      campaigns.removeWhere((x) => x.id == localId);
-      await _persistSnapshotNow();
-      if (Get.isRegistered<AppDatabase>()) {
-        await Get.find<AppDatabase>().cancelPendingContaining(localId);
-      }
+      await dropRejectedCampaign(localId);
       rethrow;
+    }
+  }
+
+  /// Retire une période refusée de l'écran et de la file.
+  Future<void> dropRejectedCampaign(String localId) async {
+    campaigns.removeWhere((x) => x.id == localId);
+    await _persistSnapshotNow();
+    if (Get.isRegistered<AppDatabase>()) {
+      await Get.find<AppDatabase>().cancelPendingContaining(localId);
     }
   }
 
@@ -1362,7 +1420,10 @@ class ProducerSpace extends GetxController {
                   'purpose': c.purpose,
                   'amountFcfa': c.amount,
                   'ratePct': c.ratePct,
+                  'rateProvided': c.rateProvided,
                   'totalDueFcfa': c.totalDue,
+                  'dueProvided': c.dueProvided,
+                  if (c.interestFcfa != null) 'interestFcfa': c.interestFcfa,
                   'repaidFcfa': c.repaid,
                   'grantedAt': c.grantedAt,
                   'nextDueAt': c.nextDueAt,

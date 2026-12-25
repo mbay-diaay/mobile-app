@@ -637,8 +637,12 @@ void main() {
     Get.find<NetworkService>().online.value = false;
     await session.restoreProducerSpace();
     expect(
-        MyPlots.list()
+        MyPlots.registered()
             .any((p) => p.remoteId == 'plot-srv' || p.code == 'PA-SRV'),
         isTrue);
+    expect(
+        MyPlots.list()
+            .any((p) => p.remoteId == 'plot-srv' || p.code == 'PA-SRV'),
+        isFalse);
   });
 }

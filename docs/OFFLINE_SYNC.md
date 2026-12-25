@@ -10,7 +10,7 @@ connectivity_plus ──► NetworkService.online
         │                    ├── OutboxService.flush() (retour réseau + boot + Sync UI)
         │                    └── SyncController / chip « Hors ligne »
         ▼
-AppDatabase (Drift, mbay_diaay_tech) : schéma v6, fichier SQLite non chiffré
+AppDatabase (Drift, mbay_diaay_tech) : schéma v7, fichier SQLite non chiffré
   ├── local_producers   : fiches créées / hydratées / archivées / éditées localement
   ├── local_plots       : parcelles + contourJson (GPS), syncStatus pending|synced
   │                       clé {clientId, accountId} ; accountId vide = technicien

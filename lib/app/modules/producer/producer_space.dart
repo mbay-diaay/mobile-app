@@ -163,8 +163,8 @@ class ProducerSpaceView extends StatelessWidget {
                       icon: Symbols.square_foot_rounded,
                     ),
                     const SizedBox(width: 8),
-                    const _Kpi(
-                      label: 'Campagne',
+                    _Kpi(
+                      label: 'prod.preview.period'.tr,
                       value: '25-26',
                       icon: Symbols.calendar_month_rounded,
                       small: true,
@@ -490,7 +490,7 @@ class _Calendar extends StatelessWidget {
           border: Border.all(color: AppColors.sage),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Campagne 2025-2026',
+          Text('prod.preview.periodRange'.tr,
               style:
                   jakarta(12, weight: FontWeight.w700, color: AppColors.muted)),
           const SizedBox(height: 10),

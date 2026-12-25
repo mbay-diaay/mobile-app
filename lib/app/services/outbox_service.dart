@@ -380,6 +380,10 @@ class OutboxService extends GetxService {
             ok++;
             continue;
           }
+          if (await _dropRefusedCampaign(entry, e)) {
+            lastError.value = 'prod.campaigns.nameRefused'.tr;
+            continue;
+          }
           final msg = _readableFlushError(entry, e);
           final missingRoute = OutboxRetry.isMissingWriteRoute(
                   entry.entity, msg) ||
@@ -457,6 +461,36 @@ class OutboxService extends GetxService {
       }
     }
     return n;
+  }
+
+  /// Période refusée par le serveur : on la retire de l'écran et de la file.
+  Future<bool> _dropRefusedCampaign(OutboxEntry entry, Object e) async {
+    if (entry.entity != 'me_campaign' || entry.operation != 'create') {
+      return false;
+    }
+    if (e is! ApiException || e.isNetwork) return false;
+    final refused = e.status == 400 ||
+        e.status == 409 ||
+        e.status == 422 ||
+        e.code == 'VALIDATION' ||
+        e.code == 'VALIDATION_ERROR' ||
+        e.code == 'CAMPAIGN_EXISTS' ||
+        e.code == 'BAD_REQUEST';
+    if (!refused) return false;
+    try {
+      final payload = jsonDecode(entry.payloadJson) as Map<String, dynamic>;
+      final localId = payload['localId'] as String?;
+      if (localId == null || localId.isEmpty) return false;
+      if (Get.isRegistered<ProducerSpace>()) {
+        await Get.find<ProducerSpace>().dropRejectedCampaign(localId);
+      } else {
+        await _db.cancelPendingContaining(localId);
+      }
+      return true;
+    } catch (err) {
+      debugPrint('[ERROR][OutboxService.dropRefusedCampaign] $err');
+      return false;
+    }
   }
 
   bool _looksAlreadyReceived(Object e) {
@@ -1003,8 +1037,21 @@ class OutboxService extends GetxService {
         Get.find<SessionService>().reconcileLocalId(localId, id);
       }
       if (payload['startNow'] == true && id != null) {
-        await _client
-            .patch('/me/campaigns/$id/status', body: {'status': 'en cours'});
+        try {
+          await _client
+              .patch('/me/campaigns/$id/status', body: {'status': 'en cours'});
+        } catch (e) {
+          await enqueueOrReplace(
+            clientMutationId: 'me-campaign-status:$id',
+            entity: 'me_campaign',
+            operation: 'status',
+            payload: {
+              'id': id,
+              'body': {'status': 'en cours'},
+            },
+          );
+          debugPrint('[Outbox] démarrage période reporté : $e');
+        }
       }
       return;
     }

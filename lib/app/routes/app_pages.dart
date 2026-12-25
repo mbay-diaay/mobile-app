@@ -28,6 +28,7 @@ import '../modules/account/edit_profile.dart';
 import '../modules/account/legal.dart';
 import '../modules/producer_space/dossier_page.dart';
 import '../modules/producer_space/money_forms.dart';
+import '../modules/producer_space/plan_form.dart';
 import '../modules/producer_space/producer_shell.dart';
 import '../modules/account/my_fiche.dart';
 import '../modules/shell/shell.dart';
@@ -102,6 +103,12 @@ abstract final class AppPages {
       binding: ProducerShellBinding(),
       transition: Transition.fadeIn,
       transitionDuration: Motion.medium,
+    ),
+    GetPage(
+      name: Routes.producerPlanForm,
+      page: () => const PlanFormView(),
+      transition: Transition.cupertino,
+      transitionDuration: Motion.page,
     ),
     GetPage(
       name: Routes.producerExpenseNew,

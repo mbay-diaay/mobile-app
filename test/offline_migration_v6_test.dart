@@ -421,7 +421,7 @@ void main() {
     _createV5(file.path);
 
     final db = await _openMigrated(file);
-    expect(db.schemaVersion, 6);
+    expect(db.schemaVersion, 7);
 
     final producers = await db.allProducers(tenantId: 'scoop-1');
     expect(producers, hasLength(1));
@@ -607,7 +607,7 @@ void main() {
     final file = File('${dir.path}/mbay.sqlite');
     _createV4(file.path);
     final db = await _openMigrated(file);
-    expect(db.schemaVersion, 6);
+    expect(db.schemaVersion, 7);
     final producers = await db.allProducers(tenantId: 'scoop-1');
     expect(producers.single.code, 'PR-4');
     final plots = await db.allPlots(tenantId: 'scoop-1', accountId: '');
@@ -621,7 +621,7 @@ void main() {
     final file = File('${dir.path}/mbay.sqlite');
     _createV3(file.path);
     final db = await _openMigrated(file);
-    expect(db.schemaVersion, 6);
+    expect(db.schemaVersion, 7);
     expect((await db.allProducers(tenantId: 'scoop-1')).single.code, 'PR-3');
     expect(await db.allPlots(tenantId: 'scoop-1'), isEmpty);
   });

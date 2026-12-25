@@ -156,7 +156,8 @@ class Plot {
       this.areaHa = 0,
       this.lat,
       this.lng,
-      this.label});
+      this.label,
+      this.origin = 'local'});
   final String code;
   final String area;
   final String crops;
@@ -180,6 +181,10 @@ class Plot {
   final String? label;
   String get title => label ?? code;
 
+  /// `local` : relevée ici. `server` : déjà enregistrée à la coopérative.
+  final String origin;
+  bool get surveyedHere => origin != 'server';
+
   Plot withRemoteId(String id) =>
       Plot(code, area, crops, status, statusBg, statusInk,
           remoteId: id,
@@ -187,7 +192,8 @@ class Plot {
           areaHa: areaHa,
           lat: lat,
           lng: lng,
-          label: label);
+          label: label,
+          origin: origin);
 
   Plot copyWith({
     String? area,
@@ -201,6 +207,7 @@ class Plot {
     double? lat,
     double? lng,
     String? label,
+    String? origin,
   }) =>
       Plot(
         code,
@@ -215,6 +222,7 @@ class Plot {
         lat: lat ?? this.lat,
         lng: lng ?? this.lng,
         label: label ?? this.label,
+        origin: origin ?? this.origin,
       );
 }
 

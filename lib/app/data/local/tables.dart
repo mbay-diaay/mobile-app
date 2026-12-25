@@ -72,6 +72,9 @@ class LocalPlots extends Table {
   /// Compte producteur (parcelles `MOI`). Vide = technicien / legacy.
   TextColumn get accountId => text().withDefault(const Constant(''))();
 
+  /// `local` = relevée sur ce téléphone ; `server` = déjà enregistrée (coop / technicien).
+  TextColumn get origin => text().withDefault(const Constant('local'))();
+
   @override
   Set<Column> get primaryKey => {clientId, accountId};
 }

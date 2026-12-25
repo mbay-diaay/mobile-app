@@ -1,9 +1,9 @@
 // Durées semis vers récolte, et date de récolte proposée.
 
-/// Durée type en mois, selon la culture (3 mois si inconnue).
-int harvestMonthsForCrop(String crop) {
+/// Durée type en mois, selon la culture. `null` si la durée est inconnue.
+int? harvestMonthsForCrop(String crop) {
   final n = crop.trim().toLowerCase();
-  if (n.isEmpty) return 3;
+  if (n.isEmpty) return null;
   const table = <String, int>{
     'oignon': 4,
     'tomate': 3,
@@ -31,7 +31,7 @@ int harvestMonthsForCrop(String crop) {
   for (final e in table.entries) {
     if (n.contains(e.key)) return e.value;
   }
-  return 3;
+  return null;
 }
 
 /// Ajoute [months] mois calendaires, en gardant le dernier jour du mois si besoin.
@@ -44,8 +44,12 @@ DateTime addCalendarMonths(DateTime d, int months) {
 }
 
 /// Date de récolte proposée : date de semis + durée de production de la culture.
-DateTime estimateHarvestDate(DateTime sowing, String crop) =>
-    addCalendarMonths(sowing, harvestMonthsForCrop(crop));
+/// `null` si la durée de la culture n'est pas connue.
+DateTime? estimateHarvestDate(DateTime sowing, String crop) {
+  final months = harvestMonthsForCrop(crop);
+  if (months == null) return null;
+  return addCalendarMonths(sowing, months);
+}
 
 String isoDayCycle(DateTime d) =>
     '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';

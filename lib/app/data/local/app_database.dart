@@ -28,7 +28,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -65,6 +65,9 @@ class AppDatabase extends _$AppDatabase {
               await m.addColumn(localCropPlans, localCropPlans.accountId);
               await _recreateLocalCropPlansV6();
             }
+          }
+          if (from < 7 && from >= 4) {
+            await m.addColumn(localPlots, localPlots.origin);
           }
         },
       );

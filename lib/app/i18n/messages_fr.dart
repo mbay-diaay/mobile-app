@@ -143,7 +143,7 @@ const Map<String, String> messagesFr = {
   'prod.home.online': 'En ligne',
   'prod.home.space': 'Votre espace',
   'prod.home.spaceSub':
-      'Ici : vos parcelles, la campagne en cours, et ce que votre SCOOP attend de vous.',
+      'Ici : vos parcelles, la période en cours, et ce que votre SCOOP attend de vous.',
   'prod.home.correction': 'Demander une correction',
   'prod.home.correctionSub': 'Signaler une erreur sur votre fiche',
   'prod.home.salesPaid': 'F encaissés',
@@ -200,8 +200,8 @@ const Map<String, String> messagesFr = {
   'prod.plot.declared': 'Déclarée',
   'prod.plot.openCal': 'Glissez pour le calendrier cultural',
   'prod.calendar': 'Calendrier',
-  'prod.calendarLead': 'Repères de la campagne en cours.',
-  'prod.calendar.campaign': 'Campagne 2025-2026',
+  'prod.calendarLead': 'Repères de la période en cours.',
+  'prod.calendar.campaign': 'Période 2025-2026',
   'prod.calendar.ops': 'Opérations',
   'prod.calendarEmpty':
       'Pas encore d’opérations planifiées. Elles arriveront avec le plan cultural de votre SCOOP.',
@@ -312,7 +312,7 @@ const Map<String, String> messagesFr = {
   'offline.type.crop': 'Culture',
   'offline.type.plan': 'Plan',
   'offline.type.dossier': 'Dossier',
-  'offline.type.campaign': 'Campagne',
+  'offline.type.campaign': 'Période',
   'offline.type.record': 'Fiche',
   'offline.type.other': 'Saisie',
   'offline.type.commerce': 'Commerce',
@@ -322,7 +322,7 @@ const Map<String, String> messagesFr = {
   'offline.label.plotValidate': 'Géométrie validée',
   'offline.label.plotUpdate': 'Parcelle modifiée',
   'offline.label.cropsSync': 'Cultures déclarées',
-  'offline.campaignNameTaken': 'Une campagne personnelle porte déjà ce nom.',
+  'offline.campaignNameTaken': 'Une période personnelle porte déjà ce nom.',
   'offline.alreadyExistsUnsure':
       'Le serveur a déjà une saisie proche. Elle reste visible, sans nouvel envoi automatique.',
   'offline.alreadyReceived': 'Déjà reçue par le serveur.',
@@ -520,7 +520,7 @@ const Map<String, String> messagesFr = {
   'prod.money.expense': 'Charge',
   'prod.money.date': 'Date',
   'prod.money.crop': 'Culture',
-  'prod.money.campaign': 'Campagne',
+  'prod.money.campaign': 'Période',
   'prod.money.plot': 'Parcelle',
   'prod.money.enteredBy': 'Saisie par',
   'prod.money.byMe': 'Moi',
@@ -562,6 +562,9 @@ const Map<String, String> messagesFr = {
   'prod.money.creditGranted': 'Accordé',
   'prod.money.creditRepaid': 'Remboursé',
   'prod.money.creditLeft': 'Reste à payer',
+  'prod.money.creditInterest': 'Intérêts : @amount',
+  'prod.money.creditInterestMissing':
+      'Les intérêts ne sont pas fournis par le serveur.',
 
   // Parcelles / campagnes chrome
   'prod.plots.title': 'Mes parcelles',
@@ -589,4 +592,22 @@ const Map<String, String> messagesFr = {
   'prod.campaigns.accountSub': 'Charges, recettes et marge',
   'prod.campaigns.revenue': 'Recettes',
   'prod.campaigns.margin': 'Marge',
+  'prod.campaigns.revenueHintAll':
+      'Les recettes comptent les ventes saisies, hors ventes refusées, pour toutes les cultures et toutes les périodes.',
+  'prod.campaigns.revenueHintCrop':
+      'Les recettes comptent les ventes saisies de @crop, hors ventes refusées, pour toutes les périodes.',
+  'prod.campaigns.created': 'Période créée',
+  'prod.campaigns.createdStarted': 'Période créée et démarrée',
+  'prod.campaigns.createdNotStarted':
+      'Période créée, mais pas encore démarrée. Le démarrage sera réessayé.',
+  'prod.campaigns.nameRefused':
+      'Ce nom de période a été refusé. La période n\'a pas été gardée.',
+  'prod.survey.planCrop': 'Planifier la culture',
+  'prod.harvest.unknownDuration':
+      'Durée de production inconnue pour cette culture : aucune date de récolte n\'est proposée.',
+  'prod.money.expenseLinkedPlot':
+      'Reliée à la parcelle @plot. Enregistrée tout de suite dans vos totaux.',
+  'prod.preview.period': 'Période',
+  'prod.preview.periodRange': 'Période 2025-2026',
+  'prod.me.planCrops': 'Planifier mes cultures',
 };

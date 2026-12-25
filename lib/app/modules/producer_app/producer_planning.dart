@@ -39,7 +39,7 @@ class ProducerCampaignsPage extends StatefulWidget {
 class _ProducerCampaignsPageState extends State<ProducerCampaignsPage> {
   final items = <Map<String, dynamic>>[].obs;
   final error = RxnString();
-  final name = TextEditingController(text: 'Ma campagne');
+  final name = TextEditingController(text: 'Ma période');
   final start = TextEditingController(text: _today());
   final end = TextEditingController(text: _inMonths(6));
 
@@ -144,7 +144,7 @@ class _ProducerCampaignsPageState extends State<ProducerCampaignsPage> {
                 if (error.value != null)
                   Text(error.value!, style: jakarta(13, color: AppColors.coral))
                 else if (items.isEmpty)
-                  Text('Aucune campagne.',
+                  Text('Aucune période.',
                       style: jakarta(13, color: AppColors.muted))
                 else
                   for (final e in items)
@@ -153,7 +153,7 @@ class _ProducerCampaignsPageState extends State<ProducerCampaignsPage> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '${e['name'] ?? e['id'] ?? 'Campagne'}',
+                              '${e['name'] ?? e['id'] ?? 'Période'}',
                               style: jakarta(14, weight: FontWeight.w800),
                             ),
                             Text(
@@ -208,7 +208,7 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
   final expected = TextEditingController();
   DateTime sowingDate = DateTime.now();
 
-  DateTime get harvestEstimate => estimateHarvestDate(sowingDate, crop.value);
+  DateTime? get harvestEstimate => estimateHarvestDate(sowingDate, crop.value);
 
   @override
   void initState() {
@@ -243,7 +243,7 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
     final kg = int.tryParse(expected.text.replaceAll(' ', '')) ?? 0;
     final cropName = crop.value.trim();
     if (campaign.text.trim().isEmpty || cropName.isEmpty || ha <= 0) {
-      showToast('Campagne, culture et surface requis',
+      showToast('Période, culture et surface requis',
           icon: Symbols.error_rounded);
       return;
     }
@@ -265,7 +265,9 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
       expected.clear();
       await _load();
       showToast(
-        'Plan enregistré · récolte estimée ${formatProducerDate(harvestEstimate)}',
+        harvestEstimate == null
+            ? 'Plan enregistré'
+            : 'Plan enregistré, récolte estimée ${formatProducerDate(harvestEstimate!)}',
         icon: Symbols.check_circle_rounded,
       );
     } on ApiException catch (e) {
@@ -316,7 +318,7 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
                         TextField(
                             controller: campaign,
                             decoration:
-                                producerFieldDecoration('Campagne (nom)')),
+                                producerFieldDecoration('Période (nom)')),
                         const SizedBox(height: 8),
                         Obx(() => ProducerCropPicker(
                               value: crop.value,
@@ -361,7 +363,9 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
                                   Text(
                                     crop.value.trim().isEmpty
                                         ? 'Choisissez d’abord une culture'
-                                        : '${formatProducerDate(harvestEstimate)} · +${harvestMonthsForCrop(crop.value)} mois',
+                                        : harvestEstimate == null
+                                            ? 'Durée inconnue : pas de date de récolte proposée'
+                                            : '${formatProducerDate(harvestEstimate!)} , +${harvestMonthsForCrop(crop.value)} mois',
                                     style: jakarta(14, weight: FontWeight.w800),
                                   ),
                                 ],
@@ -417,7 +421,7 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
 
   Widget _planCard(Map<String, dynamic> e) {
     final campaignName =
-        '${e['campaign'] ?? e['campaignName'] ?? 'Campagne'}'.trim();
+        '${e['campaign'] ?? e['campaignName'] ?? 'Période'}'.trim();
     final status = '${e['status'] ?? ''}'.trim();
     final lines = e['lines'];
     final crops = <String>[];
@@ -547,13 +551,13 @@ class _ProducerStatsPageState extends State<ProducerStatsPage> {
                     ),
                     const SizedBox(height: 14),
                     _StatsScopeCard(
-                      title: 'Campagnes coopérative',
+                      title: 'Périodes coopérative',
                       accent: AppColors.forest,
                       data: coop,
                     ),
                     const SizedBox(height: 12),
                     _StatsScopeCard(
-                      title: 'Campagnes personnelles',
+                      title: 'Périodes personnelles',
                       accent: AppColors.lime,
                       darkText: true,
                       data: persoMerged,
@@ -730,7 +734,7 @@ class _StatsScopeCard extends StatelessWidget {
         ]),
         const SizedBox(height: 10),
         Text(
-          '${_fmtNum(campaigns)} campagne(s) · ${_fmtNum(plans)} plan(s)',
+          '${_fmtNum(campaigns)} période(s), ${_fmtNum(plans)} plan(s)',
           style: jakarta(12, color: muted),
         ),
       ]),

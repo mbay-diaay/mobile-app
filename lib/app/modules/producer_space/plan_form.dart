@@ -189,8 +189,18 @@ class _PlanFormViewState extends State<PlanFormView> {
             phone: false));
       }
     }
+    for (final p in MyPlots.registered()) {
+      final key = p.remoteId ?? p.localId;
+      if (!seen.add(key)) continue;
+      out.add(_PlotOpt(
+          key: key,
+          serverId: p.remoteId,
+          title: p.title,
+          ha: p.areaHa,
+          phone: false));
+    }
     for (final p in MyPlots.list()) {
-      final key = p.remoteId ?? 'local:${p.code}';
+      final key = p.remoteId ?? 'local:${p.localId}';
       if (!seen.add(key)) continue;
       out.add(_PlotOpt(
           key: key,
@@ -216,18 +226,18 @@ class _PlanFormViewState extends State<PlanFormView> {
     try {
       if (appOffline) {
         if (!mounted) return;
-        final local = MyPlots.list();
+        final cached = MyPlots.registered();
         setState(() {
-          _plotsFromCache = local.isNotEmpty;
-          _plotsNeverLoaded = local.isEmpty;
+          _plotsFromCache = cached.isNotEmpty || MyPlots.list().isNotEmpty;
+          _plotsNeverLoaded = cached.isEmpty && MyPlots.list().isEmpty;
           serverPlots = [
-            for (final p in local)
+            for (final p in cached)
               _PlotOpt(
                 key: p.remoteId ?? p.localId,
                 serverId: p.remoteId,
                 title: p.title,
                 ha: p.areaHa,
-                phone: true,
+                phone: false,
               ),
           ];
         });
@@ -257,18 +267,18 @@ class _PlanFormViewState extends State<PlanFormView> {
       });
     } catch (_) {
       if (!mounted) return;
-      final local = MyPlots.list();
+      final cached = MyPlots.registered();
       setState(() {
-        _plotsFromCache = local.isNotEmpty;
-        _plotsNeverLoaded = local.isEmpty;
+        _plotsFromCache = cached.isNotEmpty || MyPlots.list().isNotEmpty;
+        _plotsNeverLoaded = cached.isEmpty && MyPlots.list().isEmpty;
         serverPlots = [
-          for (final p in local)
+          for (final p in cached)
             _PlotOpt(
               key: p.remoteId ?? p.localId,
               serverId: p.remoteId,
               title: p.title,
               ha: p.areaHa,
-              phone: true,
+              phone: false,
             ),
         ];
       });
@@ -870,7 +880,15 @@ class _PlanFormViewState extends State<PlanFormView> {
                       ),
                     ),
                     Text(
-                        '${_ha(l.areaHa)} ha${l.sowingDate.isNotEmpty ? ', ${_day(l.sowingDate)}' : l.sowingMonth.isEmpty ? '' : ', ${_month(l.sowingMonth)}'}',
+                        [
+                          '${_ha(l.areaHa)} ha',
+                          if (l.sowingDate.isNotEmpty)
+                            _day(l.sowingDate)
+                          else if (l.sowingMonth.isNotEmpty)
+                            _month(l.sowingMonth),
+                          if (l.expectedKg != null)
+                            '${fcfa(l.expectedKg!, unit: false)} kg prévus',
+                        ].join(', '),
                         style: jakarta(13, color: AppColors.inkSoft)),
                   ]),
                 ),
@@ -1349,6 +1367,8 @@ class _LineRow extends StatelessWidget {
                       if (l.plotTitle.isNotEmpty) _cap(l.plotTitle),
                       '${_ha(l.areaHa)} ha',
                       l.sowingLabel,
+                      if (l.expectedKg != null)
+                        '${fcfa(l.expectedKg!, unit: false)} kg prévus',
                     ].join(uiSep),
                     style: jakarta(12.5, color: AppColors.inkSoft)),
                 if (l.plotKey.isEmpty)
@@ -1921,6 +1941,18 @@ class _LineSheetState extends State<_LineSheet> {
               DateTime.now();
           final months = harvestMonthsForCrop(name);
           final harvest = estimateHarvestDate(sowing, name);
+          if (months == null || harvest == null) {
+            return Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.sage,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text('prod.harvest.unknownDuration'.tr,
+                  style: jakarta(13, color: AppColors.inkSoft, height: 1.35)),
+            );
+          }
           return Container(
             width: double.infinity,
             padding: const EdgeInsets.all(12),
