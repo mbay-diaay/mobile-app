@@ -344,6 +344,44 @@ void main() {
     await _finish(tester, db);
   });
 
+  testWidgets(
+      'listes vides déjà lues ne redemandent pas une reconnexion hors ligne',
+      (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    final api = _FakeApi();
+    await _boot(api, db);
+    await _loginProducer();
+    final space = ProducerSpace();
+    space.loadedOnce.value = true;
+    space.lastLoad.value = DateTime(2026, 12, 25);
+    Get.put(space);
+
+    await tester.pumpWidget(_app(const ProducerCampaignsPage()));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('Aucune période.'), findsOneWidget);
+    expect(find.textContaining('Aucune lecture'), findsNothing);
+
+    await tester.pumpWidget(_app(const ProducerPlansPage()));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(find.textContaining('Aucune lecture'), findsNothing);
+
+    await tester.pumpWidget(_app(const ProducerStatsPage()));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.textContaining('Aucune lecture'), findsNothing);
+
+    await tester.pumpWidget(_app(const ProducerPlotsMapPage()));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(find.textContaining('Pas encore de GPS'), findsWidgets);
+    expect(find.textContaining('Aucune lecture'), findsNothing);
+    expect(api.calls, isEmpty);
+
+    await _finish(tester, db);
+  });
+
   test('sélecteur de culture hors ligne lit les plans locaux', () async {
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(db.close);

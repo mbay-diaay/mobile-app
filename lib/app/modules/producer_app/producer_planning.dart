@@ -60,7 +60,12 @@ class _ProducerCampaignsPageState extends State<ProducerCampaignsPage> {
 
   Future<bool> _applyLocalCampaigns() async {
     final space = await _space();
-    if (space.campaigns.isEmpty) return false;
+    if (space.campaigns.isEmpty) {
+      if (!space.hasReadableData) return false;
+      items.clear();
+      error.value = null;
+      return true;
+    }
     items.assignAll([
       for (final c in space.campaigns)
         {
@@ -268,7 +273,12 @@ class _ProducerPlansPageState extends State<ProducerPlansPage> {
         ? Get.find<ProducerSpace>()
         : Get.put(ProducerSpace());
     if (!space.loadedOnce.value) await space.load();
-    if (space.plans.isEmpty) return false;
+    if (space.plans.isEmpty) {
+      if (!space.hasReadableData) return false;
+      items.clear();
+      error.value = null;
+      return true;
+    }
     items.assignAll([
       for (final p in space.plans)
         {
@@ -584,7 +594,18 @@ class _ProducerStatsPageState extends State<ProducerStatsPage> {
         ? Get.find<ProducerSpace>()
         : Get.put(ProducerSpace());
     if (!space.loadedOnce.value) await space.load();
-    if (space.plans.isEmpty && space.campaigns.isEmpty) return null;
+    if (space.plans.isEmpty && space.campaigns.isEmpty) {
+      if (!space.hasReadableData) return null;
+      return {
+        'personnelle': {
+          'areaHa': 0,
+          'expectedKg': 0,
+          'plans': 0,
+          'campaigns': 0,
+          'byCrop': <Map<String, dynamic>>[],
+        },
+      };
+    }
     final byCrop = <String, List<double>>{};
     var area = 0.0;
     var kg = 0.0;

@@ -141,9 +141,9 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 | `loadFiche` / statut dossier | Snapshot si hors ligne ou GET en échec ; pending `me_producer` non écrasé |
 | Corrections | `POST /me/corrections` en file `me_correction` ; `sent` si l’envoi direct réussit |
 | Profil et préférences | `PATCH /me` et `PUT /users/me/preferences` en file `http` ; hors ligne, le profil déjà chargé reste affiché |
-| Anciennes pages périodes / plans | Création, statut et plan passent par `ProducerSpace` ; hors ligne la liste relit le snapshot local |
-| Carte des parcelles | Hors ligne ou GET en échec : centroïdes Drift `MOI` déjà connus |
-| Finances, cultures, statistiques | Hors ligne : snapshot `ProducerSpace` (charges, ventes, plans) |
+| Anciennes pages périodes / plans | Création, statut et plan passent par `ProducerSpace` ; hors ligne la liste relit le snapshot local. Une liste déjà lue et vide affiche « Aucune période » ou « Aucun plan », pas une demande de reconnexion |
+| Carte des parcelles | Hors ligne ou GET en échec : centroïdes Drift `MOI` déjà connus. Si les données producteur ont déjà été lues et qu’aucune parcelle n’a de GPS, la carte dit « Pas encore de GPS » |
+| Finances, cultures, statistiques | Hors ligne : snapshot `ProducerSpace` (charges, ventes, plans). Des statistiques déjà lues et vides restent à zéro |
 | Fiche culture | Hors ligne : charges, ventes et plan du snapshot, filtrés sur la culture |
 | Sélecteur de culture | Hors ligne : cultures des plans locaux, sinon catalogue |
 | Périmètre technicien | Cache `tech_perimeter` ; jamais lu : `offline.neverLoaded` |
@@ -228,6 +228,13 @@ Recette automatisée, réseau simulé hors ligne, API factice locale :
 2. `flutter test` → suite complète verte.
 3. `flutter test test/offline_journeys_test.dart test/offline_recette_fixes_test.dart test/offline_sync_hardening_test.dart test/offline_tech_files_test.dart test/offline_crop_outbox_test.dart test/offline_old_pages_test.dart test/offline_migration_v6_test.dart` → parcours hors ligne verts : file, cold start, flush, changement de compte, finances, carte, fiche culture, périodes, plans, périmètre.
 
-La recette à l’écran, Profil › « Réseau (simulation) », reste celle décrite ci-dessus. Elle n’a pas été rejouée sur la session macOS déjà ouverte, pour ne pas écraser les données locales d’un compte réel.
+Recette à l’écran, 25 déc. 2026, navigateur local contre une API factice `127.0.0.1:4010` (pas la production, pas la session macOS déjà ouverte) :
+
+1. Producteur local connecté en ligne : charge 1 500 F visible sur Accueil, Finance et Cultures.
+2. Profil › « Réseau (simulation) » : les mêmes 1 500 F restent visibles hors ligne.
+3. Charge 800 F saisie hors ligne : total 2 300 F, bandeau « 1 saisie en attente », toast « Gardé sur le téléphone ».
+4. Rechargement de la page : les deux charges restent ; le retour réseau envoie la charge de 800 F.
+5. Technicien local : PIN, annuaire, carte, À compléter et périmètre lisibles en ligne puis hors ligne. Le périmètre relit Coop Recette depuis le cache.
+6. Après correctif : périodes, plans, statistiques et carte hors ligne, déjà lus à vide, n’affichent plus « Aucune lecture n’a encore été faite ».
 
 Voir aussi : `docs/ETAT_PROJET.md`, `docs/STORE_ET_ALDRICH.md`, `docs/INTEGRATION_API.md`.
