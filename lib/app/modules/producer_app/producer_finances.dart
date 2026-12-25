@@ -7,7 +7,9 @@ import '../../core/app_text.dart';
 import '../../data/producer_catalog.dart';
 import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
+import '../../services/offline.dart';
 import '../../services/producer_me_service.dart';
+import '../producer_space/space_data.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/layout.dart';
@@ -85,6 +87,15 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
       error = null;
     });
     try {
+      if (appOffline) {
+        if (await _applyLocalMoney()) return;
+        if (!mounted) return;
+        setState(() {
+          loading = false;
+          error = 'offline.neverLoaded'.tr;
+        });
+        return;
+      }
       final svc = Get.isRegistered<ProducerMeService>()
           ? Get.find<ProducerMeService>()
           : Get.put(ProducerMeService(), permanent: true);
@@ -102,6 +113,17 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
       try {
         saleItems = await svc.sales().timeout(const Duration(seconds: 12));
       } catch (_) {}
+      if (summary == null && expenseItems.isEmpty && saleItems.isEmpty) {
+        if (await _applyLocalMoney()) return;
+        if (!mounted) return;
+        setState(() {
+          loading = false;
+          error = appOffline
+              ? 'offline.neverLoaded'.tr
+              : 'Impossible de charger vos finances (délai ou réseau).';
+        });
+        return;
+      }
 
       final fromSummaryValidated =
           (summary?['salesValidatedTotal'] as num?)?.round() ?? 0;
@@ -132,18 +154,76 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
         loading = false;
       });
     } on ApiException catch (ex) {
+      if (await _applyLocalMoney()) return;
       if (!mounted) return;
       setState(() {
         error = ex.userMessage;
         loading = false;
       });
     } catch (_) {
+      if (await _applyLocalMoney()) return;
       if (!mounted) return;
       setState(() {
         error = 'Impossible de charger vos finances (délai ou réseau).';
         loading = false;
       });
     }
+  }
+
+  Future<bool> _applyLocalMoney() async {
+    final space = Get.isRegistered<ProducerSpace>()
+        ? Get.find<ProducerSpace>()
+        : Get.put(ProducerSpace());
+    if (!space.loadedOnce.value) await space.load();
+    if (space.expenses.isEmpty && space.sales.isEmpty) return false;
+    final expenseItems = [
+      for (final e in space.expenses)
+        {
+          'id': e.id,
+          'crop': e.crop,
+          'campaign': e.campaign,
+          'category': e.category,
+          'label': e.label,
+          'amountFcfa': e.amount,
+          'expenseDate': e.date,
+        },
+    ];
+    final saleItems = [
+      for (final s in space.sales)
+        {
+          'id': s.id,
+          'crop': s.crop,
+          'campaign': s.campaign,
+          'quantityKg': s.quantityKg,
+          'pricePerKgFcfa': s.pricePerKg,
+          'totalFcfa': s.total,
+          'saleDate': s.date,
+          'validationStatus': switch (s.state) {
+            SaleState.validated => 'validée',
+            SaleState.refused => 'refusée',
+            SaleState.pending => 'à valider',
+          },
+        },
+    ];
+    final aggregated = _aggregateByCrop(expenseItems, saleItems);
+    var v = 0, p = 0, e = 0;
+    for (final r in aggregated) {
+      v += r.revenueValidatedFcfa;
+      p += r.revenuePendingFcfa;
+      e += r.expensesFcfa;
+    }
+    if (!mounted) return true;
+    setState(() {
+      validated = space.salesPaid.value > 0 ? space.salesPaid.value : v;
+      pending = space.salesPending.value > 0 ? space.salesPending.value : p;
+      expenses = space.expensesTotal.value > 0 ? space.expensesTotal.value : e;
+      byCrop = aggregated;
+      expenseLines = _expenseLinesOf(expenseItems);
+      saleLines = _saleLinesOf(saleItems);
+      error = null;
+      loading = false;
+    });
+    return true;
   }
 
   List<_MoneyLine> _expenseLinesOf(List<Map<String, dynamic>> items) {

@@ -7,7 +7,9 @@ import '../../core/app_text.dart';
 import '../../data/producer_catalog.dart';
 import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
+import '../../services/offline.dart';
 import '../../services/producer_me_service.dart';
+import '../producer_space/space_data.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/layout.dart';
@@ -67,12 +69,15 @@ class _ProducerCropsListPageState extends State<ProducerCropsListPage> {
           : Get.put(ProducerMeService(), permanent: true);
       List<Map<String, dynamic>> plans = const [];
       Map<String, dynamic>? stats;
-      try {
-        plans = await svc.plans().timeout(const Duration(seconds: 12));
-      } catch (_) {}
-      try {
-        stats = await svc.stats().timeout(const Duration(seconds: 12));
-      } catch (_) {}
+      if (!appOffline) {
+        try {
+          plans = await svc.plans().timeout(const Duration(seconds: 12));
+        } catch (_) {}
+        try {
+          stats = await svc.stats().timeout(const Duration(seconds: 12));
+        } catch (_) {}
+      }
+      if (plans.isEmpty) plans = await _localPlans();
       final built = _fromPlans(plans);
       if (!mounted) return;
       setState(() {
@@ -84,18 +89,40 @@ class _ProducerCropsListPageState extends State<ProducerCropsListPage> {
         loading = false;
       });
     } on ApiException catch (e) {
+      final local = _fromPlans(await _localPlans());
       if (!mounted) return;
       setState(() {
-        error = e.userMessage;
+        items = local;
+        error = local.isEmpty ? e.userMessage : null;
         loading = false;
       });
     } catch (_) {
+      final local = _fromPlans(await _localPlans());
       if (!mounted) return;
       setState(() {
-        error = 'Impossible de charger les cultures (délai dépassé ou réseau).';
+        items = local;
+        error = local.isEmpty
+            ? 'Impossible de charger les cultures (délai dépassé ou réseau).'
+            : null;
         loading = false;
       });
     }
+  }
+
+  Future<List<Map<String, dynamic>>> _localPlans() async {
+    final space = Get.isRegistered<ProducerSpace>()
+        ? Get.find<ProducerSpace>()
+        : Get.put(ProducerSpace());
+    if (!space.loadedOnce.value) await space.load();
+    return [
+      for (final p in space.plans)
+        {
+          'id': p.id,
+          'campaign': p.campaign,
+          'status': p.status,
+          'lines': [for (final l in p.lines) l.raw],
+        },
+    ];
   }
 
   List<_CropListItem> _fromPlans(List<Map<String, dynamic>> plans) {

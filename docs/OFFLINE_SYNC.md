@@ -117,7 +117,7 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 | Corrections | Outbox `correction/create` ; entrée `sent` si le POST direct réussit |
 | « À compléter » | Dérivé des fiches / parcelles / cultures déjà en mémoire + Drift |
 | Carte | GET `/plots` ; en échec (même en ligne) repli Drift / mémoire ; hors ligne : centroïdes locaux |
-| Hubs (dossiers, alertes, prix, opérations, agro, aide plan) | Cache de la dernière lecture ; hors ligne affichage du cache ; jamais lu : état vide explicite |
+| Hubs (dossiers, alertes, prix, opérations, agro, aide plan, périmètre) | Cache de la dernière lecture ; hors ligne affichage du cache ; jamais lu : état vide explicite |
 | Détail dossier technicien | Cache de la dernière lecture (`tech_dossier_{id}`) ; hors ligne : cache + `offline.cacheHint` |
 | Compteur fiches incomplètes | Cache `tech_incomplete` à la dernière lecture |
 | Écritures hubs (prix, opérations, photos d’opération, dossiers, pièces, campagnes / plans assistés) | Local-first + outbox `http` (routes présentes au contrat mobile). Les fichiers sont copiés avant la mise en file |
@@ -142,6 +142,9 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 | Corrections | `POST /me/corrections` en file `me_correction` ; `sent` si l’envoi direct réussit |
 | Profil et préférences | `PATCH /me` et `PUT /users/me/preferences` en file `http` ; hors ligne, le profil déjà chargé reste affiché |
 | Anciennes pages périodes / plans | Création, statut et plan passent par `ProducerSpace` ; hors ligne la liste relit le snapshot local |
+| Carte des parcelles | Hors ligne ou GET en échec : centroïdes Drift `MOI` déjà connus |
+| Finances, cultures, statistiques | Hors ligne : snapshot `ProducerSpace` (charges, ventes, plans) |
+| Périmètre technicien | Cache `tech_perimeter` ; jamais lu : `offline.neverLoaded` |
 
 ### Encore fragile ou dépendant de l’API
 

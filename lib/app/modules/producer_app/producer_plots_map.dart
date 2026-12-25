@@ -11,8 +11,10 @@ import '../../core/app_text.dart';
 import '../../data/producer_catalog.dart';
 import '../../data/producer_seed.dart';
 import '../../services/api_client.dart';
+import '../../services/offline.dart';
 import '../../services/producer_me_service.dart';
 import '../../services/session_service.dart';
+import '../producer_space/my_plots.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/app_map.dart';
 import '../../widgets/empty_state.dart';
@@ -80,26 +82,62 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
       ready = false;
       points = const [];
     });
+    if (appOffline) {
+      await _showLocalPlots(gen);
+      return;
+    }
     try {
       await _loadApi(gen).timeout(_bootDeadline);
     } on TimeoutException {
       if (!mounted || gen != _bootGen) return;
+      if (points.isEmpty) {
+        await _showLocalPlots(gen);
+        return;
+      }
       setState(() {
         loading = false;
         ready = true;
-        if (points.isEmpty) {
-          error =
-              'Pas encore de GPS. Le technicien doit relever vos parcelles.';
-        }
       });
     } catch (_) {
+      if (!mounted || gen != _bootGen) return;
+      if (points.isEmpty) {
+        await _showLocalPlots(gen);
+        return;
+      }
+      setState(() {
+        loading = false;
+        ready = true;
+      });
+    }
+  }
+
+  Future<void> _showLocalPlots(int gen) async {
+    if (!Get.isRegistered<SessionService>()) {
       if (!mounted || gen != _bootGen) return;
       setState(() {
         loading = false;
         ready = true;
-        if (points.isEmpty) {
-          error = 'Impossible de charger la carte (délai dépassé ou réseau).';
-        }
+        error = 'offline.neverLoaded'.tr;
+      });
+      return;
+    }
+    await Get.find<SessionService>().restoreProducerSpace();
+    if (!mounted || gen != _bootGen) return;
+    final local = <ProducerPlotMapPoint>[
+      for (final p in Get.find<SessionService>().plotsOf(MyPlots.owner()))
+        if (p.lat != null && p.lng != null)
+          ProducerPlotMapPoint(
+            code: p.code,
+            label: p.title,
+            lat: p.lat!,
+            lng: p.lng!,
+            ha: p.areaHa,
+          ),
+    ];
+    _showPoints(local, seed: false);
+    if (local.isEmpty && mounted) {
+      setState(() {
+        error = 'offline.neverLoaded'.tr;
       });
     }
   }
@@ -192,20 +230,13 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) => _fitAll());
     } on ApiException catch (e) {
       if (!mounted || gen != _bootGen) return;
-      setState(() {
-        error = e.userMessage;
-        loading = false;
-        ready = true;
-        points = const [];
-      });
+      await _showLocalPlots(gen);
+      if (mounted && points.isEmpty) {
+        setState(() => error = e.userMessage);
+      }
     } catch (_) {
       if (!mounted || gen != _bootGen) return;
-      setState(() {
-        error = 'Impossible de charger la carte (délai dépassé ou réseau).';
-        loading = false;
-        ready = true;
-        points = const [];
-      });
+      await _showLocalPlots(gen);
     }
   }
 
