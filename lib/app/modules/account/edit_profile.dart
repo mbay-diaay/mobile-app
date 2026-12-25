@@ -13,6 +13,8 @@ import '../../routes/app_routes.dart';
 import '../../services/account_service.dart';
 import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
+import '../../services/offline.dart';
+import '../../services/outbox_service.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/auth_form.dart'
@@ -199,22 +201,59 @@ class _EditProfileViewState extends State<EditProfileView> {
       _error = null;
     });
     try {
-      await Get.find<AccountService>().patchMe({
+      final body = <String, dynamic>{
         'name': _fullName,
         if (_phone.text.trim().isNotEmpty) 'phone': PhoneSn.forApi(_phone.text),
         if (_sex == 'F' || _sex == 'H') 'sex': _sex,
         if ((_birthAge ?? _age) != null) 'age': _birthAge ?? _age,
-      });
+      };
+      const mutationId = 'profile-patch';
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().enqueueOrReplace(
+          clientMutationId: mutationId,
+          entity: 'http',
+          operation: 'patch',
+          payload: {'method': 'PATCH', 'path': '/me', 'body': body},
+        );
+      }
+      final session = Get.find<SessionService>();
+      final current = session.profile.value;
+      if (current != null) {
+        await session.saveProfile(AuthUser(
+          id: current.id,
+          email: current.email,
+          name: _fullName,
+          role: current.role,
+          scoopId: current.scoopId,
+          scoopName: current.scoopName,
+          permissions: current.permissions,
+          phone: body['phone'] as String? ?? current.phone,
+          sex: body['sex'] as String? ?? current.sex,
+          age: body['age'] as int? ?? current.age,
+        ));
+      }
       final birth = _birth;
       if (birth != null) {
-        await Get.find<SessionService>().saveBirthDate(birth);
+        await session.saveBirthDate(birth);
       }
-      // Relit /me : le profil affiché et sa copie chiffrée sont à jour.
-      await Get.find<SessionService>().loadProfile();
+      var kept = appOffline;
+      if (!kept) {
+        try {
+          await Get.find<AccountService>().patchMe(body);
+          if (Get.isRegistered<OutboxService>()) {
+            await Get.find<OutboxService>().markSent(mutationId);
+          }
+          await session.loadProfile();
+        } on ApiException catch (e) {
+          if (!e.isNetwork) rethrow;
+          kept = true;
+        }
+      }
       HapticFeedback.mediumImpact();
       if (!mounted) return;
       Get.back();
-      showToast('Profil mis à jour', icon: Symbols.check_circle_rounded);
+      showToast(kept ? 'offline.kept'.tr : 'Profil mis à jour',
+          icon: Symbols.check_circle_rounded);
     } on ApiException catch (e) {
       if (mounted) {
         setState(() {

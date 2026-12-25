@@ -1512,6 +1512,42 @@ class ProducerSpace extends GetxController {
     }
   }
 
+  /// Supprime une période planifiée. Hors ligne, elle disparaît tout de suite
+  /// et l'envoi part au retour du réseau.
+  Future<void> deleteCampaign(Campaign c) async {
+    campaigns.removeWhere((x) => x.id == c.id);
+    await _persistSnapshotNow();
+    if (!Get.isRegistered<OutboxService>()) return;
+    final outbox = Get.find<OutboxService>();
+    if (c.id.startsWith('local:')) {
+      await outbox.markSent(c.id);
+      return;
+    }
+    final mutationId = 'me-campaign-del:${c.id}';
+    await outbox.enqueueOrReplace(
+      clientMutationId: mutationId,
+      entity: 'me_campaign',
+      operation: 'delete',
+      payload: {'id': c.id},
+    );
+    if (appOffline) {
+      _retryOutboxSoon();
+      return;
+    }
+    if (await outbox.mutationHeldForAccount(mutationId)) return;
+    try {
+      await _api.deleteCampaign(c.id);
+      await outbox.markSent(mutationId);
+    } on ApiException catch (e) {
+      if (!e.isNetwork) {
+        campaigns.add(c);
+        await _persistSnapshotNow();
+        rethrow;
+      }
+      _retryOutboxSoon();
+    }
+  }
+
   /// Persiste une campagne (y compris encore `local:`) dans le snapshot.
   Future<void> persistCampaigns() => _persistSnapshotNow();
 

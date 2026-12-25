@@ -210,16 +210,25 @@ class _TechAssistPlanPageState extends State<TechAssistPlanPage> {
                     'startDate': start,
                     'endDate': end,
                   };
-                  if (appOffline) {
-                    await _queueHttp(
-                      mutationId: 'assist-camp:${const Uuid().v4()}',
-                      method: 'POST',
-                      path: '/agronomy/campaigns',
-                      body: body,
+                  final mutationId = 'assist-camp:${const Uuid().v4()}';
+                  if (Get.isRegistered<OutboxService>()) {
+                    await Get.find<OutboxService>().enqueueOrReplace(
+                      clientMutationId: mutationId,
+                      entity: 'http',
+                      operation: 'post',
+                      payload: {
+                        'method': 'POST',
+                        'path': '/agronomy/campaigns',
+                        'body': body,
+                      },
                     );
+                  }
+                  if (appOffline) {
+                    showToast('offline.kept'.tr,
+                        icon: Symbols.cloud_off_rounded);
                     Get.back(result: {
                       ...body,
-                      'id': 'local:${const Uuid().v4()}',
+                      'id': 'local:$mutationId',
                       'status': 'planifiée',
                     });
                     return;
@@ -231,8 +240,21 @@ class _TechAssistPlanPageState extends State<TechAssistPlanPage> {
                       startDate: start,
                       endDate: end,
                     );
+                    if (Get.isRegistered<OutboxService>()) {
+                      await Get.find<OutboxService>().markSent(mutationId);
+                    }
                     Get.back(result: c);
                   } on ApiException catch (e) {
+                    if (e.isNetwork) {
+                      showToast('offline.kept'.tr,
+                          icon: Symbols.cloud_off_rounded);
+                      Get.back(result: {
+                        ...body,
+                        'id': 'local:$mutationId',
+                        'status': 'planifiée',
+                      });
+                      return;
+                    }
                     _toastError(e);
                   }
                 },
