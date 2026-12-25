@@ -3314,7 +3314,7 @@ class SessionService extends GetxService {
         'me_campaign' => 'campaign',
         'me_producer' || 'me_piece' || 'producer' => 'record',
         'commerce' => 'commerce',
-        'correction' => 'correction',
+        'correction' || 'me_correction' => 'correction',
         _ => 'other',
       };
 

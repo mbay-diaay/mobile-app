@@ -6,6 +6,9 @@ import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../services/account_service.dart';
 import '../../services/api_client.dart';
+import '../../services/offline.dart';
+import '../../services/outbox_service.dart';
+import '../../services/session_service.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
 
@@ -59,30 +62,71 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
         settings = await _acc.publicSettings();
       } catch (_) {}
     } on ApiException catch (e) {
-      error = e.userMessage;
+      final me = Get.isRegistered<SessionService>()
+          ? Get.find<SessionService>().profile.value
+          : null;
+      if (me != null) {
+        final parts = me.name.trim().split(RegExp(r'\s+'));
+        first.text = parts.isEmpty ? '' : parts.first;
+        last.text = parts.length < 2 ? '' : parts.sublist(1).join(' ');
+        phone.text = me.phone ?? '';
+        sex.value = me.sex ?? '';
+        error = null;
+      } else {
+        error = e.userMessage;
+      }
     } finally {
       if (mounted) setState(() => loading = false);
     }
   }
 
   Future<void> _save() async {
+    final body = <String, dynamic>{
+      if (first.text.trim().isNotEmpty) 'firstName': first.text.trim(),
+      if (last.text.trim().isNotEmpty) 'lastName': last.text.trim(),
+      if (phone.text.trim().isNotEmpty) 'phone': phone.text.trim(),
+      if (sex.value == 'F' || sex.value == 'H') 'sex': sex.value,
+    };
+    final prefBody = prefs != null
+        ? {...prefs!, 'locale': prefs!['locale'] ?? 'fr'}
+        : {'locale': 'fr'};
     try {
-      await _acc.patchMe({
-        if (first.text.trim().isNotEmpty) 'firstName': first.text.trim(),
-        if (last.text.trim().isNotEmpty) 'lastName': last.text.trim(),
-        if (phone.text.trim().isNotEmpty) 'phone': phone.text.trim(),
-        if (sex.value == 'F' || sex.value == 'H') 'sex': sex.value,
-      });
-      if (prefs != null) {
-        await _acc.putPreferences({
-          ...prefs!,
-          'locale': prefs!['locale'] ?? 'fr',
-        });
-      } else {
-        await _acc.putPreferences({'locale': 'fr'});
+      if (Get.isRegistered<OutboxService>()) {
+        final outbox = Get.find<OutboxService>();
+        await outbox.enqueueOrReplace(
+          clientMutationId: 'profile-patch',
+          entity: 'http',
+          operation: 'patch',
+          payload: {'method': 'PATCH', 'path': '/me', 'body': body},
+        );
+        await outbox.enqueueOrReplace(
+          clientMutationId: 'profile-prefs',
+          entity: 'http',
+          operation: 'put',
+          payload: {
+            'method': 'PUT',
+            'path': '/users/me/preferences',
+            'body': prefBody,
+          },
+        );
       }
-      showToast('Profil enregistré', icon: Symbols.check_circle_rounded);
-      await _load();
+      var kept = appOffline;
+      if (!kept) {
+        try {
+          await _acc.patchMe(body);
+          await _acc.putPreferences(prefBody);
+          if (Get.isRegistered<OutboxService>()) {
+            await Get.find<OutboxService>().markSent('profile-patch');
+            await Get.find<OutboxService>().markSent('profile-prefs');
+          }
+        } on ApiException catch (e) {
+          if (!e.isNetwork) rethrow;
+          kept = true;
+        }
+      }
+      showToast(kept ? 'offline.kept'.tr : 'Profil enregistré',
+          icon: Symbols.check_circle_rounded);
+      if (!kept) await _load();
     } on ApiException catch (e) {
       showToast(e.userMessage, icon: Symbols.error_rounded);
     }

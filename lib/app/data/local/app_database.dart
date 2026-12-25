@@ -439,6 +439,7 @@ FROM local_crop_plans''');
     'me_producer',
     'me_piece',
     'dossier',
+    'me_correction',
   };
 
   Map<String, dynamic>? _payloadMap(String payloadJson) {
@@ -453,7 +454,8 @@ FROM local_crop_plans''');
   bool _isOwnProfilePatch(OutboxEntry e) {
     if (e.entity != 'http') return false;
     final m = _payloadMap(e.payloadJson);
-    return '${m?['path'] ?? ''}' == '/me';
+    final path = '${m?['path'] ?? ''}';
+    return path == '/me' || path == '/users/me/preferences';
   }
 
   /// Mutation producteur : `/me/*`, dossier d'adhésion, parcelle ou cultures MOI.
