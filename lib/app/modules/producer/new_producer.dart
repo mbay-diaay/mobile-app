@@ -519,6 +519,9 @@ class NewProducerController extends GetxController {
     if (producersApi.canReachServer) {
       Map<String, dynamic>? remote;
       try {
+        if (outboxMutationId != null && Get.isRegistered<OutboxService>()) {
+          await Get.find<OutboxService>().noteSendAttempted(outboxMutationId);
+        }
         remote = await createDraft();
       } on ApiException catch (e) {
         if (!(e.isNetwork || e.code == 'NETWORK')) {

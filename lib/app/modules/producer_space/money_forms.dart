@@ -294,10 +294,13 @@ class _SaleFormViewState extends State<SaleFormView> {
       });
       HapticFeedback.mediumImpact();
       Get.back();
+      final keptOnPhone = _space.sales.any(
+          (s) => s.id.startsWith('local:') && s.state != SaleState.refused);
+      final offline = Get.isRegistered<NetworkService>() &&
+          !Get.find<NetworkService>().online.value;
       showToast(
-          Get.isRegistered<NetworkService>() &&
-                  !Get.find<NetworkService>().online.value
-              ? 'offline.kept'.tr
+          offline || keptOnPhone
+              ? 'Gardée sur le téléphone, envoi dès que possible'
               : 'Vente envoyée à votre coopérative pour validation',
           icon: Symbols.check_circle_rounded);
     } on ApiException catch (e) {

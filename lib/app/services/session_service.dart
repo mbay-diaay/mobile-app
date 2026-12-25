@@ -1143,7 +1143,7 @@ class SessionService extends GetxService {
                 row.remoteId!.isNotEmpty &&
                 p.remoteId == row.remoteId) ||
             (row.isNew &&
-                _sameProducerIdentity(
+                _sameProducerLink(
                     p,
                     Producer(
                       initials: '',
@@ -1153,9 +1153,11 @@ class SessionService extends GetxService {
                       tint: p.tint,
                       code: row.code,
                       phone: row.phone,
+                      sex: row.sex.isEmpty ? '—' : row.sex,
+                      remoteId: row.remoteId,
                     ))));
-        // Après validation, le code et l'id changent : le nom + téléphone
-        // (même masqué) suffisent à reconnaître la fiche officielle.
+        // Après validation, le code et l'id changent : dossier si le serveur
+        // l'indique, sinon nom + village + sexe + âge + téléphone. Jamais le nom seul.
         if (idx < 0) {
           final probe = Producer(
             initials: '',
@@ -1165,10 +1167,12 @@ class SessionService extends GetxService {
             tint: AppColors.forest,
             code: row.code,
             phone: row.phone,
+            sex: row.sex.isEmpty ? '—' : row.sex,
+            remoteId: row.remoteId,
           );
           final hits = [
             for (var i = 0; i < producers.length; i++)
-              if (_sameProducerIdentity(producers[i], probe)) i
+              if (_sameProducerLink(producers[i], probe)) i
           ];
           if (hits.length == 1) idx = hits.single;
         }
@@ -1449,9 +1453,12 @@ class SessionService extends GetxService {
       if (server.any((s) =>
           s.code == p.code ||
           ((s.remoteId ?? '').isNotEmpty && s.remoteId == id) ||
-          _sameProducerIdentity(p, s))) {
+          _linkedByDossier(p, s))) {
         return false;
       }
+      final identityHits =
+          server.where((s) => _sameProducerIdentity(p, s)).length;
+      if (identityHits == 1) return false;
       // Fiche déjà envoyée (dossier) : la garder tant que l'annuaire
       // officiel ne l'a pas encore reconnue.
       return p.isNew || id.isNotEmpty;
@@ -1483,7 +1490,7 @@ class SessionService extends GetxService {
                       (x) =>
                           x != null &&
                           x.code != p.code &&
-                          _sameProducerIdentity(x, p),
+                          _uniqueOfficialLink(x, server) == p,
                       orElse: () => null,
                     ),
             p),
@@ -1492,8 +1499,7 @@ class SessionService extends GetxService {
       Producer? official;
       for (final s in producers) {
         if (s.code == old.code) continue;
-        if (_sameProducerIdentity(old, s) ||
-            ((old.remoteId ?? '').isNotEmpty && old.remoteId == s.remoteId)) {
+        if (_uniqueOfficialLink(old, producers) == s) {
           official = s;
           break;
         }
@@ -1514,14 +1520,66 @@ class SessionService extends GetxService {
   bool _phoneMasked(String phone) =>
       phone.contains('•') || phone.contains('*') || phone.contains('·');
 
-  /// Téléphone complet, ou masqué (`77 •• •• 33`) : préfixe et suffixe visibles.
-  bool _phonesCompatible(String a, String b) {
-    if (a == '—' || b == '—' || a.trim().isEmpty || b.trim().isEmpty) {
+  bool _fieldKnown(String value) {
+    final s = value.trim();
+    return s.isNotEmpty && s != '—';
+  }
+
+  /// Relie seulement si le serveur indique le dossier d'origine de la fiche.
+  bool _linkedByDossier(Producer local, Producer official) {
+    final localIds = {
+      if ((local.remoteId ?? '').trim().isNotEmpty) local.remoteId!.trim(),
+      if ((local.dossierId ?? '').trim().isNotEmpty) local.dossierId!.trim(),
+    };
+    if (localIds.isEmpty) return false;
+    final officialDossier = (official.dossierId ?? '').trim();
+    if (officialDossier.isNotEmpty && localIds.contains(officialDossier)) {
       return true;
+    }
+    return false;
+  }
+
+  /// Fiche officielle unique : id, dossier indiqué, sinon identité stricte.
+  Producer? _uniqueOfficialLink(Producer local, Iterable<Producer> server) {
+    Producer? byId;
+    for (final s in server) {
+      if (s.code == local.code) return s;
+      final id = (local.remoteId ?? '').trim();
+      if (id.isNotEmpty &&
+          ((s.remoteId ?? '').trim() == id ||
+              (s.dossierId ?? '').trim() == id)) {
+        if (byId != null && byId.code != s.code) return null;
+        byId = s;
+      }
+    }
+    if (byId != null) return byId;
+    final dossierHits = [
+      for (final s in server)
+        if (_linkedByDossier(local, s)) s
+    ];
+    if (dossierHits.length == 1) return dossierHits.single;
+    if (dossierHits.length > 1) return null;
+    final hits = [
+      for (final s in server)
+        if (_sameProducerIdentity(local, s)) s
+    ];
+    if (hits.length == 1) return hits.single;
+    return null;
+  }
+
+  bool _sameProducerLink(Producer a, Producer b) =>
+      _uniqueOfficialLink(a, [b]) != null ||
+      _uniqueOfficialLink(b, [a]) != null;
+
+  /// Téléphone complet, ou masqué (`77 •• •• 33`) : préfixe et suffixe visibles.
+  /// Un téléphone vide n'est jamais une preuve d'identité.
+  bool _phonesCompatible(String a, String b) {
+    if (!_fieldKnown(a) || !_fieldKnown(b)) {
+      return false;
     }
     final phoneA = a.replaceAll(RegExp(r'\D'), '');
     final phoneB = b.replaceAll(RegExp(r'\D'), '');
-    if (phoneA.isEmpty || phoneB.isEmpty) return true;
+    if (phoneA.isEmpty || phoneB.isEmpty) return false;
     if (phoneA.length >= 8 &&
         phoneB.length >= 8 &&
         (phoneA.endsWith(phoneB) || phoneB.endsWith(phoneA))) {
@@ -1546,7 +1604,20 @@ class SessionService extends GetxService {
     final sameName =
         a.name.trim().toLowerCase() == b.name.trim().toLowerCase() &&
             a.name.trim().isNotEmpty;
-    return sameName && _phonesCompatible(a.phone, b.phone);
+    if (!sameName) return false;
+    if (!_fieldKnown(a.village) ||
+        !_fieldKnown(b.village) ||
+        a.village.trim().toLowerCase() != b.village.trim().toLowerCase()) {
+      return false;
+    }
+    if (_fieldKnown(a.sex) &&
+        _fieldKnown(b.sex) &&
+        a.sex.trim().toLowerCase() != b.sex.trim().toLowerCase()) {
+      return false;
+    }
+    if (!_fieldKnown(a.sex) || !_fieldKnown(b.sex)) return false;
+    if (a.age <= 0 || b.age <= 0 || a.age != b.age) return false;
+    return _phonesCompatible(a.phone, b.phone);
   }
 
   void _movePlotsMemory(String from, String to) {
@@ -3106,6 +3177,9 @@ class SessionService extends GetxService {
         await Get.find<AppDatabase>().setPlotSyncStatus(
             stored.localId, 'syncing',
             accountId: plotAccount);
+      }
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().noteSendAttempted(mutationId);
       }
       final data = await Get.find<ApiClient>()
           .post(path, body: isOwn ? plotBodyForApi(body) : body);

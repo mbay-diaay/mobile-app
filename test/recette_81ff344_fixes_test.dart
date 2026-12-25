@@ -423,6 +423,7 @@ void main() {
       village: 'Mboro',
       org: 'Coop',
       sex: 'Femme',
+      age: 34,
       phone: '771112233',
       queueRemote: false,
     );
@@ -457,10 +458,11 @@ void main() {
       initials: 'KS',
       name: 'Khady Sow',
       village: 'Mboro',
-      age: 0,
+      age: 34,
       tint: AppColors.forest,
       code: 'PR-0106',
       phone: '77 •• •• 33',
+      sex: 'Femme',
       remoteId: 'prod-106',
     );
     session.applyServerProducers([official]);

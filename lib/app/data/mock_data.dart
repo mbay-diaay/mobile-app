@@ -19,6 +19,7 @@ class Producer {
     this.createdAt,
     this.archived = false,
     this.remoteId,
+    this.dossierId,
     this.status,
     this.scoop,
     this.updatedAt,
@@ -51,6 +52,9 @@ class Producer {
   /// Identifiant côté API (null tant que la fiche n'a pas été envoyée).
   final String? remoteId;
 
+  /// Dossier d'origine, seulement si le serveur l'indique sur la fiche.
+  final String? dossierId;
+
   /// Statut (« recensé », « membre »…), SCOOP de rattachement et date de
   /// dernière modification (renseignés quand la fiche vient de l'API).
   final String? status;
@@ -75,6 +79,7 @@ class Producer {
     String? code,
     bool? isNew,
     String? remoteId,
+    String? dossierId,
     DateTime? createdAt,
     String? status,
     String? scoop,
@@ -97,6 +102,7 @@ class Producer {
         createdAt: createdAt ?? this.createdAt,
         archived: archived ?? this.archived,
         remoteId: remoteId ?? this.remoteId,
+        dossierId: dossierId ?? this.dossierId,
         status: status ?? this.status,
         scoop: scoop ?? this.scoop,
         updatedAt: updatedAt ?? this.updatedAt,

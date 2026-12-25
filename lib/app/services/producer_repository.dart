@@ -320,6 +320,8 @@ class ProducerRepository extends GetxService {
       org: org.isEmpty ? '—' : org,
       createdAt: DateTime.tryParse((j['createdAt'] ?? '').toString()),
       remoteId: j['id']?.toString(),
+      // Uniquement si le serveur relie déjà la fiche à son dossier.
+      dossierId: _str(j['dossierId']),
       status: _str(j['status']),
       scoop: scoopName.isEmpty ? null : scoopName,
       updatedAt: DateTime.tryParse((j['updatedAt'] ?? '').toString()),

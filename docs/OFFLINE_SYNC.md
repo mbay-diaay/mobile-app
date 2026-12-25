@@ -158,7 +158,7 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 | **Write API plots/crops** | Le serveur peut refuser ou ignorer `contour`. Mutations restent locales / outbox |
 | **Cultures producteur** | Pas de `POST /me/crops` : file `WAIT:`, dépendance Aldrich |
 | **Commerce API technicien** | Route `/commerce/entries` souvent 404 : reste en file |
-| **Idempotence serveur** | Le corps envoyé au serveur ne contient pas `clientMutationId` (`OwnPlotDto` ne l’accepte pas). L’identifiant reste local, dans la file. Si la réponse se perd, un nouvel essai peut créer la parcelle deux fois. Le client évite le rejeu d’un succès déjà confirmé en marquant `sent` |
+| **Idempotence serveur** | Dépendance Aldrich : le contrat actuel n’accepte pas `clientMutationId` sur les charges, ventes, périodes, plans, parcelles et dossiers. Tant que ce n’est pas le cas, avant tout renvoi après une réponse perdue l’app relit la liste. Une correspondance unique est prise comme déjà reçue. Une correspondance incertaine n’est pas renvoyée : l’état reste visible (`offline.alreadyExistsUnsure`). |
 | **Photos d’opération et pièces de dossier technicien** | Copie locale, file `http` avec `filePath`, envoi au retour du réseau. Une pièce gardée hors ligne reste visible sur le dossier |
 | **Carte** | Pas de tuiles Niayes empaquetées (voir décision ci-dessous) |
 | **SQLCipher** | Non activé (voir décision ci-dessous) |

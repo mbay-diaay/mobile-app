@@ -1000,6 +1000,9 @@ class ProducerSpace extends GetxController {
       return;
     }
     try {
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().noteSendAttempted(localId);
+      }
       final created =
           await _api.createExpense(ownExpenseBody(body, plotId: plotId));
       final i = expenses.indexWhere((e) => e.id == localId);
@@ -1184,6 +1187,9 @@ class ProducerSpace extends GetxController {
       return;
     }
     try {
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().noteSendAttempted(localId);
+      }
       final created = await _api.createSale(payload);
       final i = sales.indexWhere((s) => s.id == localId);
       if (i >= 0) sales[i] = Sale.fromJson(created);
@@ -1355,6 +1361,9 @@ class ProducerSpace extends GetxController {
       return c;
     }
     try {
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().noteSendAttempted(localId);
+      }
       final created = await _api.createCampaign(
           name: name, startDate: startDate, endDate: endDate);
       final id = '${created['id'] ?? ''}';
@@ -1595,6 +1604,9 @@ class ProducerSpace extends GetxController {
     }
     try {
       if (isCreate) {
+        if (Get.isRegistered<OutboxService>()) {
+          await Get.find<OutboxService>().noteSendAttempted('me-plan:$localId');
+        }
         final created = await _api.createPlan({
           if (campaignId != null && campaignId.isNotEmpty)
             'campaignId': campaignId,
