@@ -613,9 +613,11 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
 
   String get _status => _s(_d?['status']);
 
-  bool get _cniUnknown =>
-      _fromCache ||
-      !(_draft.containsKey('cni') && _s(_draft['cni']).isNotEmpty);
+  bool get _cniFromPhone => _fromCache;
+
+  bool get _cniComplete => isCompleteCni(_draft['cni']);
+
+  bool get _cniUnknown => _cniFromPhone || !_cniComplete;
 
   Future<void> _edit() async {
     final draft = _draft;
@@ -630,7 +632,10 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
       'village': ('Village', TextEditingController(text: _s(draft['village']))),
       'cni': (
         'N° CNI',
-        TextEditingController(text: cniUnknown ? '' : _s(draft['cni']))
+        TextEditingController(
+            text: cniUnknown || !isCompleteCni(draft['cni'])
+                ? ''
+                : _s(draft['cni']))
       ),
       'age': ('Âge', TextEditingController(text: _s(draft['age']))),
     };
@@ -642,8 +647,8 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
           _Field(
             label: e.value.$1,
             controller: e.value.$2,
-            hint: e.key == 'cni' && cniUnknown
-                ? 'N° CNI non affiché hors ligne'
+            hint: e.key == 'cni' && !_cniComplete
+                ? cniFormHint(fromPhone: _cniFromPhone)
                 : null,
             keyboard: e.key == 'age'
                 ? TextInputType.number
@@ -673,13 +678,15 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
               mutationId: 'dossier-edit:${widget.id}',
               method: 'PUT',
               path: '/dossiers/${widget.id}',
-              body: {'draft': next},
+              body: {
+                'draft': next,
+                'firstName': _s(draft['firstName']),
+                'lastName': _s(draft['lastName']),
+              },
             );
             if (!sent) return;
             if (appOffline && _d != null) {
-              final cached = Map<String, dynamic>.from(next)
-                ..remove('_cniUnknown')
-                ..remove('_cniCleared');
+              final cached = applyDossierEditLocally(draft, next);
               _d = {..._d!, 'draft': cached};
               await ReadCache.save(
                   'tech_dossier_${widget.id}',
@@ -978,8 +985,10 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
               _kv(
                   Symbols.id_card_rounded,
                   'N° CNI',
-                  _cniUnknown
-                      ? 'N° CNI non affiché hors ligne'
+                  !_cniComplete
+                      ? (_cniFromPhone || _s(draft['cni']).isEmpty
+                          ? cniFicheMissingLabel(fromPhone: _cniFromPhone)
+                          : _cniLabel(draft['cni']))
                       : _cniLabel(draft['cni'])),
               _kv(Symbols.group_add_rounded, 'Membre à créer',
                   draft['createMember'] == true ? 'Oui' : 'Non',

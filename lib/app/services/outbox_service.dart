@@ -1489,9 +1489,7 @@ class OutboxService extends GetxService {
     }
     payload['dossierId'] = id;
     await updatePayload(entry.clientMutationId, payload);
-    if (localId != null && Get.isRegistered<SessionService>()) {
-      Get.find<SessionService>().reconcileLocalId(localId, id);
-    }
+    _linkProducerFiche(payload, id);
     return _LostLookup.found;
   }
 
@@ -2498,6 +2496,9 @@ class OutboxService extends GetxService {
       OutboxEntry entry, Map<String, dynamic> payload) async {
     final svc = Get.find<ProducersService>();
     var dossierId = payload['dossierId']?.toString();
+    if (dossierId != null && dossierId.isNotEmpty) {
+      _linkProducerFiche(payload, dossierId);
+    }
     if (dossierId == null || dossierId.isEmpty) {
       final created = await svc.create(
         firstName: payload['firstName'] as String? ??
@@ -2795,6 +2796,18 @@ class OutboxService extends GetxService {
     await _afterWrite();
   }
 
+  /// Relie la fiche locale au dossier serveur (photos depuis la fiche).
+  void _linkProducerFiche(Map<String, dynamic> payload, String id) {
+    if (id.isEmpty || !Get.isRegistered<SessionService>()) return;
+    final session = Get.find<SessionService>();
+    final localId =
+        payload['localId'] as String? ?? payload['clientCode'] as String?;
+    if (localId != null && localId.isNotEmpty) {
+      session.reconcileLocalId(localId, id);
+    }
+    session.reconcileProducerCreate(payload: payload, remoteId: id);
+  }
+
   /// Le technicien reconnaît le dossier retrouvé : photos puis soumission.
   Future<void> confirmFoundDossier(String clientMutationId) async {
     final existing = await _db.outboxByMutationId(clientMutationId);
@@ -2808,11 +2821,7 @@ class OutboxService extends GetxService {
     payload['dossierId'] = id;
     payload.remove(_kFoundDossier);
     await updatePayload(clientMutationId, payload);
-    final localId =
-        payload['localId'] as String? ?? payload['clientCode'] as String?;
-    if (localId != null && Get.isRegistered<SessionService>()) {
-      Get.find<SessionService>().reconcileLocalId(localId, id);
-    }
+    _linkProducerFiche(payload, id);
     await _db.markOutbox(existing.id,
         status: 'pending', attempts: 0, clearNextAttempt: true);
     await _afterWrite();

@@ -33,41 +33,98 @@ Map<String, dynamic> draftFromPutBody(Object? body) {
 
 String _digits(dynamic v) => '$v'.replaceAll(RegExp(r'\D'), '');
 
-/// Construit le brouillon à enregistrer depuis le formulaire dossier.
+/// N° complet : 13 chiffres, sans masque (`*`, `•`, lettres…).
+bool isCompleteCni(dynamic v) {
+  final raw = '${v ?? ''}'.trim();
+  if (raw.isEmpty) return false;
+  if (RegExp(r'[*•·xX]').hasMatch(raw)) return false;
+  return _digits(raw).length == 13;
+}
+
+/// Masqué ou trop court : jamais à renvoyer au serveur.
+bool isUnknownCni(dynamic v) {
+  final raw = '${v ?? ''}'.trim();
+  if (raw.isEmpty) return true;
+  return !isCompleteCni(raw);
+}
+
+/// Texte du champ CNI : hors ligne seulement si les données viennent du téléphone.
+String cniFormHint({required bool fromPhone}) =>
+    fromPhone ? 'N° CNI non affiché hors ligne' : '13 chiffres';
+
+/// Libellé fiche : « — » en ligne sans numéro, texte hors ligne seulement depuis le téléphone.
+String cniFicheMissingLabel({required bool fromPhone}) =>
+    fromPhone ? 'N° CNI non affiché hors ligne' : '—';
+
+bool _sameDraftValue(String key, dynamic a, dynamic b) {
+  if (a == b) return true;
+  if (key == 'phone') {
+    return _digits(a) == _digits(b);
+  }
+  if (a is num && b is num) return a == b;
+  final as = '${a ?? ''}'.trim();
+  final bs = '${b ?? ''}'.trim();
+  if (as == bs) return true;
+  final an = num.tryParse(as);
+  final bn = num.tryParse(bs);
+  return an != null && bn != null && an == bn;
+}
+
+/// Construit le brouillon à enregistrer : seulement les champs modifiés.
+/// Une CNI masquée ou incomplète est traitée comme inconnue, jamais renvoyée.
 Map<String, dynamic> buildDossierEditDraft({
   required Map<String, dynamic> draft,
   required Map<String, dynamic> typed,
   required bool cniUnknown,
 }) {
-  final next = <String, dynamic>{
-    ...draft,
-    ...typed,
-  };
-  next.remove('_cniUnknown');
-  next.remove('_cniCleared');
-  final typedCni = _digits(typed['cni']);
-  final knownCni = _digits(draft['cni']);
-  if (cniUnknown) {
-    if (typedCni.isEmpty) {
-      next.remove('cni');
-      next['_cniUnknown'] = true;
-    } else {
-      next['cni'] = typedCni;
+  final next = <String, dynamic>{};
+  for (final e in typed.entries) {
+    if (e.key == 'cni' || e.key.startsWith('_')) continue;
+    if (!_sameDraftValue(e.key, draft[e.key], e.value)) {
+      next[e.key] = e.value;
     }
-  } else if (typedCni.isEmpty && knownCni.isNotEmpty) {
+  }
+  final typedCni = _digits(typed['cni']);
+  final unknown = cniUnknown || isUnknownCni(draft['cni']);
+  if (unknown) {
+    if (isCompleteCni(typedCni)) {
+      next['cni'] = typedCni;
+    } else {
+      next['_cniUnknown'] = true;
+    }
+  } else if (typedCni.isEmpty) {
     next['cni'] = '';
     next['_cniCleared'] = true;
-  } else if (typedCni.isEmpty) {
-    next.remove('cni');
-    next['_cniUnknown'] = true;
-  } else {
-    next['cni'] = typedCni;
+  } else if (typedCni != _digits(draft['cni'])) {
+    if (isCompleteCni(typedCni)) {
+      next['cni'] = typedCni;
+    } else {
+      next['_cniUnknown'] = true;
+    }
+  }
+  return next;
+}
+
+/// Applique une modification partielle sur le brouillon local (affichage).
+Map<String, dynamic> applyDossierEditLocally(
+  Map<String, dynamic> current,
+  Map<String, dynamic> changed,
+) {
+  final next = <String, dynamic>{...current};
+  for (final e in changed.entries) {
+    if (e.key.startsWith('_')) continue;
+    if (e.key == 'cni' &&
+        isUnknownCni(e.value) &&
+        '${e.value ?? ''}'.isNotEmpty) {
+      continue;
+    }
+    next[e.key] = e.value;
   }
   return next;
 }
 
 /// Relit le dossier puis fusionne. Une CNI vide n'écrase le serveur
-/// que si [_cniCleared] est vrai.
+/// que si [_cniCleared] est vrai. Une CNI masquée n'est jamais renvoyée.
 Future<Map<String, dynamic>> mergeDossierDraftForPut(
   ApiClient client,
   String id,
@@ -84,14 +141,14 @@ Future<Map<String, dynamic>> mergeDossierDraftForPut(
     if (e.key == 'cni') continue;
     next[e.key] = e.value;
   }
-  final queuedCni = _digits(queued['cni']);
-  if (queuedCni.isNotEmpty) {
-    next['cni'] = queuedCni;
+  final queuedCni = queued['cni'];
+  if (isCompleteCni(queuedCni)) {
+    next['cni'] = _digits(queuedCni);
   } else if (cleared) {
     next['cni'] = '';
   } else {
     final serverCni = serverDraft['cni'];
-    if (_digits(serverCni).isNotEmpty) {
+    if (isCompleteCni(serverCni)) {
       next['cni'] = serverCni;
     } else {
       next.remove('cni');

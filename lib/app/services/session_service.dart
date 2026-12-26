@@ -17,6 +17,7 @@ import '../data/local/app_database.dart';
 import '../data/local/crop_plan_codec.dart';
 import 'api_client.dart';
 import 'auth_service.dart';
+import 'dossier_put.dart';
 import 'network_service.dart';
 import 'offline.dart';
 import 'outbox_service.dart';
@@ -4180,6 +4181,29 @@ class SessionService extends GetxService {
   Future<String> _readableOutboxLabel(AppDatabase db, OutboxEntry e) async {
     final payload = _payloadOf(e);
     final body = _bodyOf(payload);
+    if (e.entity == 'http') {
+      final method = '${payload['method'] ?? e.operation}';
+      final path = '${payload['path'] ?? ''}';
+      if (isDossierDraftPut(method, path)) {
+        final draft = draftFromPutBody(payload['body']);
+        var detail =
+            '${payload['firstName'] ?? body['firstName'] ?? draft['firstName'] ?? ''} ${payload['lastName'] ?? body['lastName'] ?? draft['lastName'] ?? ''}'
+                .trim();
+        if (detail.isEmpty) {
+          final id = dossierIdFromPutPath(path);
+          if (id != null) {
+            final cached = await ReadCache.load('tech_dossier_$id');
+            if (cached is Map && cached['dossier'] is Map) {
+              final d = cached['dossier'] as Map;
+              final dft = d['draft'] is Map ? d['draft'] as Map : d;
+              detail =
+                  '${dft['firstName'] ?? ''} ${dft['lastName'] ?? ''}'.trim();
+            }
+          }
+        }
+        return detail.isEmpty ? 'Dossier' : 'Dossier · $detail';
+      }
+    }
     final type = _outboxTypeLabel(e);
     String detail = '';
     switch (e.entity) {
@@ -4229,7 +4253,9 @@ class SessionService extends GetxService {
         detail = '${body['campaign'] ?? payload['campaign'] ?? ''}'.trim();
       case 'dossier':
         final draft = payload['draft'];
-        if (draft is Map) {
+        detail =
+            '${payload['firstName'] ?? ''} ${payload['lastName'] ?? ''}'.trim();
+        if (detail.isEmpty && draft is Map) {
           detail =
               '${draft['firstName'] ?? ''} ${draft['lastName'] ?? ''}'.trim();
         }

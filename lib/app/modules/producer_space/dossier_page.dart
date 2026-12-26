@@ -256,6 +256,9 @@ class _DossierController extends GetxController {
   String scoopId = '';
   Map<String, dynamic> me = const {};
 
+  /// Données relues depuis le téléphone (hors ligne ou échec réseau).
+  final fromPhone = false.obs;
+
   Dossier? get current => items.isEmpty ? null : items.first;
 
   @override
@@ -269,6 +272,7 @@ class _DossierController extends GetxController {
     error.value = null;
     if (appOffline) {
       await _restoreLocal();
+      fromPhone.value = true;
       loading.value = false;
       return;
     }
@@ -324,9 +328,11 @@ class _DossierController extends GetxController {
           debugPrint('[ERROR][DossierController.orgs] $e');
         }
       }
+      fromPhone.value = false;
       await _persistLocal();
     } on ApiException catch (e) {
       final ok = await _restoreLocal();
+      fromPhone.value = ok;
       if (!ok) error.value = e.userMessage;
     } finally {
       loading.value = false;
@@ -505,7 +511,7 @@ class _DossierController extends GetxController {
     final c = current;
     try {
       if (c != null && c.editable) {
-        c.raw['draft'] = draft;
+        c.raw['draft'] = applyDossierEditLocally(c.draft, draft);
         items.refresh();
         await _persistLocal();
         if (Get.isRegistered<OutboxService>()) {
@@ -513,7 +519,13 @@ class _DossierController extends GetxController {
             clientMutationId: 'dossier-update:${c.id}',
             entity: 'dossier',
             operation: 'update',
-            payload: {'dossierId': c.id, 'draft': draft},
+            payload: {
+              'dossierId': c.id,
+              'draft': draft,
+              'firstName':
+                  '${c.draft['firstName'] ?? draft['firstName'] ?? ''}',
+              'lastName': '${c.draft['lastName'] ?? draft['lastName'] ?? ''}',
+            },
           );
         }
         if (!appOffline &&
@@ -761,6 +773,7 @@ class MyDossierView extends StatelessWidget {
                           d: d,
                           orgName: c.orgName,
                           docs: c.pieceCount,
+                          fromPhone: c.fromPhone.value,
                           onEdit: d.editable ? () => _openForm(c) : null,
                         ),
                       ),
@@ -1050,9 +1063,11 @@ class _InfoPanel extends StatelessWidget {
       {required this.d,
       required this.orgName,
       required this.docs,
+      required this.fromPhone,
       this.onEdit});
   final Dossier d;
   final int docs;
+  final bool fromPhone;
   final String Function(String id) orgName;
   final VoidCallback? onEdit;
 
@@ -1087,7 +1102,9 @@ class _InfoPanel extends StatelessWidget {
       (
         Symbols.id_card_rounded,
         'CNI',
-        cni.length > 4 ? '•••• ${cni.substring(cni.length - 4)}' : cni
+        cni.isEmpty
+            ? cniFicheMissingLabel(fromPhone: fromPhone)
+            : (cni.length > 4 ? '•••• ${cni.substring(cni.length - 4)}' : cni)
       ),
       (Symbols.location_on_rounded, 'Village', d.field('village')),
       (
@@ -1540,7 +1557,8 @@ class _DossierFormState extends State<_DossierForm> {
       text: '${init['phone'] ?? ''}'.isEmpty
           ? ''
           : PhoneSn.format('${init['phone']}'));
-  late final cni = TextEditingController(text: '${init['cni'] ?? ''}');
+  late final cni = TextEditingController(
+      text: isCompleteCni(init['cni']) ? '${init['cni']}' : '');
   late final village = TextEditingController(text: '${init['village'] ?? ''}');
   late final age = TextEditingController(
       text: init['age'] is num ? '${(init['age'] as num).round()}' : '');
@@ -1652,12 +1670,11 @@ class _DossierFormState extends State<_DossierForm> {
       'createMember': createMember,
     };
     final editing = widget.controller.current?.editable == true;
-    final originalCni = '${init['cni'] ?? ''}'.replaceAll(RegExp(r'\D'), '');
     final ok = await widget.controller.save(editing
         ? buildDossierEditDraft(
             draft: init,
             typed: typed,
-            cniUnknown: originalCni.isEmpty,
+            cniUnknown: !isCompleteCni(init['cni']),
           )
         : typed);
     if (ok) {
@@ -1785,9 +1802,9 @@ class _DossierFormState extends State<_DossierForm> {
         FormInputBox(
           controller: cni,
           label: 'N° de carte d\'identité (CNI)',
-          hint: '${init['cni'] ?? ''}'.trim().isEmpty
-              ? 'N° CNI non affiché hors ligne'
-              : '13 chiffres',
+          hint: isCompleteCni(init['cni'])
+              ? '13 chiffres'
+              : cniFormHint(fromPhone: widget.controller.fromPhone.value),
           monoFont: true,
           error: bad == 'cni',
           keyboard: TextInputType.number,
