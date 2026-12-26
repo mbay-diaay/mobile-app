@@ -68,6 +68,7 @@ class OutboxService extends GetxService {
   static const _kSendAttempted = '_sendAttempted';
   static const _kKnownBefore = '_knownBeforeIds';
   static const _kKnownBeforeUnknown = '_knownBeforeUnknown';
+  static const _kListSkipRead = '_listSkipRead';
   static const _kPostAttempted = '_postAttempted';
 
   /// Compte producteur courant, vide pour le technicien.
@@ -246,8 +247,9 @@ class OutboxService extends GetxService {
       final payload = jsonDecode(existing.payloadJson) as Map<String, dynamic>;
       payload[_kSendAttempted] = true;
       payload.putIfAbsent(_kPostAttempted, () => false);
-      // Relire tant que la liste d'avant l'envoi n'a pas pu être prise.
-      if (payload[_kKnownBefore] is! List) {
+      // Relire tant que le POST n'est pas parti. Après un envoi sans liste,
+      // une lecture plus tardive ne doit pas devenir la « liste d'avant ».
+      if (payload[_kKnownBefore] is! List && payload[_kPostAttempted] != true) {
         await _captureKnownBefore(existing, payload);
       }
       await updatePayload(clientMutationId, payload);
@@ -256,17 +258,30 @@ class OutboxService extends GetxService {
     }
   }
 
-  /// La liste d'avant le premier envoi est connue : on peut poster.
+  /// Premier envoi possible : liste d'avant lue, ou liste refusée (403/404).
+  /// Une panne (réseau, 5xx, 408, 429) laisse l'envoi en attente.
   Future<bool> knownBeforeReady(String clientMutationId) async {
     try {
       final existing = await _db.outboxByMutationId(clientMutationId);
       if (existing == null) return false;
       final payload = jsonDecode(existing.payloadJson) as Map<String, dynamic>;
-      return payload[_kKnownBefore] is List;
+      return _canPostCreate(payload);
     } catch (e) {
       debugPrint('[ERROR][OutboxService.knownBeforeReady] $e');
       return false;
     }
+  }
+
+  bool _canPostCreate(Map<String, dynamic> payload) =>
+      payload[_kKnownBefore] is List || payload[_kListSkipRead] == true;
+
+  /// 403 / 404 sur la liste : le premier envoi part quand même.
+  bool _listDeniedForCreate(Object e) {
+    if (e is! ApiException || e.isRetryable) return false;
+    return e.status == 403 ||
+        e.status == 404 ||
+        e.code == 'FORBIDDEN' ||
+        e.code == 'NOT_FOUND';
   }
 
   /// Le POST est parti : un prochain essai relit avant de renvoyer.
@@ -296,8 +311,14 @@ class OutboxService extends GetxService {
     try {
       payload[_kKnownBefore] = await _remoteIdsFor(entry.entity, payload);
       payload.remove(_kKnownBeforeUnknown);
+      payload.remove(_kListSkipRead);
     } catch (e) {
       payload[_kKnownBeforeUnknown] = true;
+      if (_listDeniedForCreate(e)) {
+        payload[_kListSkipRead] = true;
+      } else {
+        payload.remove(_kListSkipRead);
+      }
       debugPrint('[Outbox] liste avant envoi illisible : $e');
     }
   }
@@ -1084,6 +1105,7 @@ class OutboxService extends GetxService {
           c
     ];
     if (matches.isEmpty) return _LostLookup.absent;
+    if (before == null) return _LostLookup.unsure;
     if (matches.length != 1) return _LostLookup.unsure;
     final id = '${matches.first['id'] ?? ''}';
     if (id.isEmpty || localId == null) return _LostLookup.unsure;
@@ -1114,6 +1136,7 @@ class OutboxService extends GetxService {
           p
     ];
     if (matches.isEmpty) return _LostLookup.absent;
+    if (before == null) return _LostLookup.unsure;
     if (matches.length != 1) return _LostLookup.unsure;
     final id = '${matches.first['id'] ?? ''}';
     if (id.isEmpty || localId == null) return _LostLookup.unsure;
@@ -1182,9 +1205,9 @@ class OutboxService extends GetxService {
           row
     ];
     if (matches.isEmpty) return _LostLookup.absent;
-    // Sans liste d'avant ni repère, une égalité de surface ne suffit pas
-    // à rapprocher ni à bloquer : on renvoie plutôt que de coller à l'ancienne.
-    if (before == null && !hasIdentity) return _LostLookup.absent;
+    // Sans liste d'avant, une ressemblance ne suffit pas à rattacher
+    // ni à renvoyer : la saisie reste visible.
+    if (before == null) return _LostLookup.unsure;
     if (matches.length != 1) return _LostLookup.unsure;
     final id = '${matches.first['id'] ?? ''}';
     if (id.isEmpty) return _LostLookup.unsure;
@@ -1230,6 +1253,7 @@ class OutboxService extends GetxService {
           row
     ];
     if (matches.isEmpty) return _LostLookup.absent;
+    if (before == null) return _LostLookup.unsure;
     if (matches.length != 1) return _LostLookup.unsure;
     final id = '${matches.first['id'] ?? ''}';
     if (id.isEmpty) return _LostLookup.unsure;
@@ -1238,7 +1262,7 @@ class OutboxService extends GetxService {
     if (localId != null && Get.isRegistered<SessionService>()) {
       Get.find<SessionService>().reconcileLocalId(localId, id);
     }
-    return _LostLookup.absent;
+    return _LostLookup.found;
   }
 
   /// Relit `GET /dossiers` après une réponse perdue, avant de recréer.
@@ -1459,14 +1483,26 @@ class OutboxService extends GetxService {
           live.remove(_kAccount);
           live['_plotAccount'] = entry.accountId;
         }
-        if (_knownBeforeOf(live) == null) {
+        if (!_canPostCreate(live)) {
           throw StateError('WAIT: Liste serveur pas encore lisible');
         }
         final posted = live.containsKey(_kPostAttempted)
             ? live[_kPostAttempted] == true
             : attempted;
+        final beforeUnknown = _knownBeforeOf(live) == null;
         if (posted) {
-          final outcome = await _lookupLostCreate(entry, live);
+          _LostLookup outcome;
+          try {
+            outcome = await _lookupLostCreate(entry, live);
+          } on ApiException catch (e) {
+            if (e.isRetryable) rethrow;
+            // Envoi parti sans liste, et la liste reste illisible :
+            // ne pas renvoyer tout seul, garder la saisie visible.
+            if (beforeUnknown && _listDeniedForCreate(e)) {
+              throw StateError('WAIT: ${'offline.alreadyExistsUnsure'.tr}');
+            }
+            rethrow;
+          }
           if (outcome == _LostLookup.found) {
             await _finishLostCreate(entry, live);
             return;
