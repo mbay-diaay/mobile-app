@@ -2493,8 +2493,20 @@ class SessionService extends GetxService {
           : await Get.find<AppDatabase>()
               .allPlots(tenantId: _activeTenantId, accountId: '');
       if (rows.isEmpty) return;
+      final localRemote = {
+        for (final r in rows)
+          if (r.origin != 'server' &&
+              r.remoteId != null &&
+              r.remoteId!.isNotEmpty)
+            r.remoteId!
+      };
       final byOwner = <String, List<Plot>>{};
       for (final r in rows) {
+        if (r.origin == 'server' &&
+            r.remoteId != null &&
+            localRemote.contains(r.remoteId)) {
+          continue;
+        }
         (byOwner[r.ownerClientId] ??= []).add(_plotFromLocal(r));
       }
       final pendingIds = await _pendingPlotClientIds();
@@ -2979,14 +2991,31 @@ class SessionService extends GetxService {
                     0.0001)
               other
         ];
-        if (pending.length == 1 && unmatchedSameArea.length == 1) {
-          claimedLocal.add(pending.first.clientId);
+        final landmark = '${m['landmark'] ?? ''}'.trim();
+        final pendingByMark = [
+          for (final r in pending)
+            if (landmark.isNotEmpty &&
+                (landmark == r.code || landmark == (r.label ?? '')))
+              r
+        ];
+        LocalPlot? chosen;
+        if (pendingByMark.length == 1) {
+          chosen = pendingByMark.first;
+        } else if (pending.length == 1 && unmatchedSameArea.length == 1) {
+          // Surface unique parmi les ids apparus depuis l'envoi, pas une ancienne.
+          final before = await _knownBeforePlotIds(pending.first.clientId);
+          if (before != null && !before.contains(remoteId)) {
+            chosen = pending.first;
+          }
+        }
+        if (chosen != null) {
+          claimedLocal.add(chosen.clientId);
           await Get.find<AppDatabase>().markPlotSent(
-            pending.first.clientId,
+            chosen.clientId,
             remoteId,
-            accountId: pending.first.accountId,
+            accountId: chosen.accountId,
           );
-          byRemote = pending.first;
+          byRemote = chosen;
         }
       }
       final justMerged =
@@ -3068,6 +3097,26 @@ class SessionService extends GetxService {
     return ids;
   }
 
+  /// Ids déjà sur le serveur avant le premier envoi de ce relevé.
+  Future<List<String>?> _knownBeforePlotIds(String clientId) async {
+    if (!Get.isRegistered<AppDatabase>()) return null;
+    try {
+      for (final e in await Get.find<AppDatabase>().unfinishedOutbox()) {
+        if (e.entity != 'plot' || e.operation != 'create') continue;
+        final payload = jsonDecode(e.payloadJson);
+        if (payload is! Map) continue;
+        if ('${payload['clientId'] ?? ''}' != clientId) continue;
+        if (payload['_knownBeforeUnknown'] == true) return null;
+        final raw = payload['_knownBeforeIds'];
+        if (raw is List) return [for (final x in raw) '$x'];
+        return null;
+      }
+    } catch (e) {
+      debugPrint('[ERROR][SessionService._knownBeforePlotIds] $e');
+    }
+    return null;
+  }
+
   /// Après flush outbox plot : rattache `remoteId` Drift + mémoire.
   void reconcilePlotCreate({
     required String clientId,
@@ -3089,7 +3138,8 @@ class SessionService extends GetxService {
       if (i < 0) continue;
       final updated = list[i].withRemoteId(remoteId);
       plots[entry.key] = [
-        for (var k = 0; k < list.length; k++) k == i ? updated : list[k]
+        for (var k = 0; k < list.length; k++)
+          if (k == i) updated else if (list[k].remoteId != remoteId) list[k]
       ];
       pending.removeWhere((x) =>
           x.label.contains(list[i].code) && x.label.startsWith('Parcelle'));
@@ -3257,7 +3307,15 @@ class SessionService extends GetxService {
             accountId: plotAccount);
       }
       if (Get.isRegistered<OutboxService>()) {
-        await Get.find<OutboxService>().noteSendAttempted(mutationId);
+        final outbox = Get.find<OutboxService>();
+        await outbox.noteSendAttempted(mutationId);
+        if (!await outbox.knownBeforeReady(mutationId)) {
+          lastSyncError.value =
+              'Pas de réseau : la parcelle est gardée sur le téléphone.';
+          outbox.retryAfterPanne();
+          return null;
+        }
+        await outbox.notePostAttempted(mutationId);
       }
       final data = await Get.find<ApiClient>()
           .post(path, body: isOwn ? plotBodyForApi(body) : body);
@@ -3283,6 +3341,9 @@ class SessionService extends GetxService {
               : e.userMessage;
       if (!e.isRetryable && e.code != 'NOT_FOUND' && e.code != 'NETWORK') {
         rethrow;
+      }
+      if (Get.isRegistered<OutboxService>()) {
+        Get.find<OutboxService>().retryAfterPanne();
       }
       return null;
     }

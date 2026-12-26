@@ -68,6 +68,7 @@ class OutboxService extends GetxService {
   static const _kSendAttempted = '_sendAttempted';
   static const _kKnownBefore = '_knownBeforeIds';
   static const _kKnownBeforeUnknown = '_knownBeforeUnknown';
+  static const _kPostAttempted = '_postAttempted';
 
   /// Compte producteur courant, vide pour le technicien.
   String get _accountId {
@@ -243,12 +244,10 @@ class OutboxService extends GetxService {
       if (existing == null) return;
       if (existing.status == 'sent' || existing.status == 'skipped') return;
       final payload = jsonDecode(existing.payloadJson) as Map<String, dynamic>;
-      final already = payload[_kSendAttempted] == true;
-      final hasSnap = payload[_kKnownBefore] is List ||
-          payload[_kKnownBeforeUnknown] == true;
-      if (already && hasSnap) return;
       payload[_kSendAttempted] = true;
-      if (!hasSnap) {
+      payload.putIfAbsent(_kPostAttempted, () => false);
+      // Relire tant que la liste d'avant l'envoi n'a pas pu être prise.
+      if (payload[_kKnownBefore] is! List) {
         await _captureKnownBefore(existing, payload);
       }
       await updatePayload(clientMutationId, payload);
@@ -256,6 +255,37 @@ class OutboxService extends GetxService {
       debugPrint('[ERROR][OutboxService.noteSendAttempted] $e');
     }
   }
+
+  /// La liste d'avant le premier envoi est connue : on peut poster.
+  Future<bool> knownBeforeReady(String clientMutationId) async {
+    try {
+      final existing = await _db.outboxByMutationId(clientMutationId);
+      if (existing == null) return false;
+      final payload = jsonDecode(existing.payloadJson) as Map<String, dynamic>;
+      return payload[_kKnownBefore] is List;
+    } catch (e) {
+      debugPrint('[ERROR][OutboxService.knownBeforeReady] $e');
+      return false;
+    }
+  }
+
+  /// Le POST est parti : un prochain essai relit avant de renvoyer.
+  Future<void> notePostAttempted(String clientMutationId) async {
+    try {
+      final existing = await _db.outboxByMutationId(clientMutationId);
+      if (existing == null) return;
+      if (existing.status == 'sent' || existing.status == 'skipped') return;
+      final payload = jsonDecode(existing.payloadJson) as Map<String, dynamic>;
+      if (payload[_kPostAttempted] == true) return;
+      payload[_kPostAttempted] = true;
+      await updatePayload(clientMutationId, payload);
+    } catch (e) {
+      debugPrint('[ERROR][OutboxService.notePostAttempted] $e');
+    }
+  }
+
+  /// Envoi direct raté (panne) : relancer la file sans redémarrer l'app.
+  void retryAfterPanne() => scheduleRetrySoon();
 
   Future<void> _captureKnownBefore(
       OutboxEntry entry, Map<String, dynamic> payload) async {
@@ -725,9 +755,7 @@ class OutboxService extends GetxService {
     return m.contains('CAMPAIGN_EXISTS') ||
         m.contains('PLAN_EXISTS') ||
         m.contains(' 409') ||
-        m.contains('(409') ||
-        raw.contains('alreadyExistsUnsure') ||
-        raw.contains('offline.alreadyExistsUnsure'.tr);
+        m.contains('(409');
   }
 
   String _readableFlushError(OutboxEntry entry, Object e) {
@@ -910,11 +938,15 @@ class OutboxService extends GetxService {
     final path = entity == 'me_sale' ? '/me/sales' : '/me/expenses';
     final remote =
         _asItems(await _client.get(path, query: {'page': 1, 'limit': 100}));
+    final before = _knownBeforeOf(payload);
+    final claimed = _claimedMoneyIds(localId);
     final matches = [
       for (final row in remote)
-        if (_sameMoney(entity, body, row)) row
+        if (_sameMoney(entity, body, row) &&
+            _isCandidateRemote('${row['id'] ?? ''}', before, claimed))
+          row
     ];
-    if (matches.length != 1) return false;
+    if (before == null || matches.length != 1) return false;
     final id = '${matches.first['id'] ?? ''}';
     if (id.isEmpty) return false;
     if (Get.isRegistered<SessionService>()) {
@@ -1126,6 +1158,10 @@ class OutboxService extends GetxService {
     final before = _knownBeforeOf(payload);
     if (area == null) return _LostLookup.absent;
     final sentName = '${body['name'] ?? ''}'.trim();
+    final sentLandmark = '${body['landmark'] ?? ''}'.trim();
+    final sentContour = body['contour'];
+    final hasIdentity =
+        sentName.isNotEmpty || sentLandmark.isNotEmpty || sentContour is List;
     final matches = [
       for (final row in remote)
         if (_isCandidateRemote('${row['id'] ?? ''}', before, claimed) &&
@@ -1135,11 +1171,20 @@ class OutboxService extends GetxService {
                         area)
                     .abs() <
                 0.0001 &&
-            _plotNameFits(sentName, row, beforeKnown: before != null))
+            _plotRowFits(
+              sentName: sentName,
+              sentLandmark: sentLandmark,
+              sentContour: sentContour,
+              row: row,
+              beforeKnown: before != null,
+              hasIdentity: hasIdentity,
+            ))
           row
     ];
     if (matches.isEmpty) return _LostLookup.absent;
-    if (before == null && sentName.isEmpty) return _LostLookup.unsure;
+    // Sans liste d'avant ni repère, une égalité de surface ne suffit pas
+    // à rapprocher ni à bloquer : on renvoie plutôt que de coller à l'ancienne.
+    if (before == null && !hasIdentity) return _LostLookup.absent;
     if (matches.length != 1) return _LostLookup.unsure;
     final id = '${matches.first['id'] ?? ''}';
     if (id.isEmpty) return _LostLookup.unsure;
@@ -1251,10 +1296,50 @@ class OutboxService extends GetxService {
     return claimed;
   }
 
+  /// Le nom ou le repère envoyé distingue deux relevés de même surface.
+  bool _plotRowFits({
+    required String sentName,
+    required String sentLandmark,
+    required Object? sentContour,
+    required Map<String, dynamic> row,
+    required bool beforeKnown,
+    required bool hasIdentity,
+  }) {
+    if (_contourFits(sentContour, row['contour'])) return true;
+    final landmark = '${row['landmark'] ?? ''}'.trim().toLowerCase();
+    if (sentLandmark.isNotEmpty &&
+        landmark.isNotEmpty &&
+        landmark == sentLandmark.toLowerCase()) {
+      return true;
+    }
+    if (sentName.isNotEmpty) {
+      return _plotNameFits(sentName, row, beforeKnown: beforeKnown);
+    }
+    // Surface seule : seulement une parcelle apparue après la liste d'avant.
+    return !hasIdentity && beforeKnown;
+  }
+
+  bool _contourFits(Object? sent, Object? remote) {
+    if (sent is! List || remote is! List) return false;
+    if (sent.length < 3 || sent.length != remote.length) return false;
+    for (var i = 0; i < sent.length; i++) {
+      final a = sent[i];
+      final b = remote[i];
+      if (a is! List || b is! List || a.length < 2 || b.length < 2) {
+        return false;
+      }
+      if ((a[0] as num).toDouble() != (b[0] as num).toDouble() ||
+          (a[1] as num).toDouble() != (b[1] as num).toDouble()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /// Le nom envoyé (« Parcelle PA-0038 ») distingue deux relevés de même surface.
   bool _plotNameFits(String sentName, Map<String, dynamic> row,
       {required bool beforeKnown}) {
-    if (sentName.isEmpty) return true;
+    if (sentName.isEmpty) return false;
     final sent = sentName.trim().toLowerCase();
     final remoteName = '${row['name'] ?? ''}'.trim().toLowerCase();
     final landmark = '${row['landmark'] ?? ''}'.trim().toLowerCase();
@@ -1363,22 +1448,41 @@ class OutboxService extends GetxService {
         (entry.lastError ?? '').trim().isNotEmpty;
     payload['_plotAccount'] = entry.accountId;
     await _client.inTenant(tenant, () async {
-      if (attempted &&
-          _lostCreateEntities.contains(entry.entity) &&
-          entry.operation == 'create') {
-        final outcome = await _lookupLostCreate(entry, payload);
-        if (outcome == _LostLookup.found) {
-          await _finishLostCreate(entry, payload);
-          return;
+      var live = payload;
+      if (entry.operation == 'create' &&
+          _lostCreateEntities.contains(entry.entity)) {
+        await noteSendAttempted(entry.clientMutationId);
+        final fresh = await _db.outboxByMutationId(entry.clientMutationId);
+        if (fresh != null) {
+          live = jsonDecode(fresh.payloadJson) as Map<String, dynamic>;
+          live.remove(_kTenant);
+          live.remove(_kAccount);
+          live['_plotAccount'] = entry.accountId;
         }
-        if (outcome == _LostLookup.unsure) {
-          throw StateError('WAIT: ${'offline.alreadyExistsUnsure'.tr}');
+        if (_knownBeforeOf(live) == null) {
+          throw StateError('WAIT: Liste serveur pas encore lisible');
         }
+        final posted = live.containsKey(_kPostAttempted)
+            ? live[_kPostAttempted] == true
+            : attempted;
+        if (posted) {
+          final outcome = await _lookupLostCreate(entry, live);
+          if (outcome == _LostLookup.found) {
+            await _finishLostCreate(entry, live);
+            return;
+          }
+          if (outcome == _LostLookup.unsure) {
+            throw StateError('WAIT: ${'offline.alreadyExistsUnsure'.tr}');
+          }
+        }
+        await notePostAttempted(entry.clientMutationId);
+        await _send(entry, live);
+        return;
       }
       if (entry.operation == 'create') {
         await noteSendAttempted(entry.clientMutationId);
       }
-      await _send(entry, payload);
+      await _send(entry, live);
     });
   }
 

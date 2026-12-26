@@ -564,7 +564,10 @@ class ProducerSpace extends GetxController {
       ];
       final keepCamps = [
         for (final c in campaigns)
-          if (c.id.startsWith('local:') || pendingLocal.contains(c.id)) c
+          if (c.id.startsWith('local:') ||
+              pendingLocal.contains(c.id) ||
+              pendingLocal.contains('me-campaign-status:${c.id}'))
+            c
       ];
       final s = await _api.summary();
       notLinked.value = false;
@@ -582,7 +585,10 @@ class ProducerSpace extends GetxController {
       expenses.removeWhere((e) => keepExp.any((k) => k.id == e.id));
       sales.removeWhere((s) => keepSales.any((k) => k.id == s.id));
       plans.removeWhere((p) => keepPlans.any((k) => k.id == p.id));
-      campaigns.removeWhere((c) => keepCamps.any((k) => k.id == c.id));
+      campaigns.removeWhere((c) => keepCamps.any((k) =>
+          k.id == c.id ||
+          (Get.isRegistered<SessionService>() &&
+              Get.find<SessionService>().remoteIdOf(k.id) == c.id)));
       expenses.insertAll(0, keepExp);
       sales.insertAll(0, keepSales);
       plans.insertAll(0, keepPlans);
@@ -1025,9 +1031,7 @@ class ProducerSpace extends GetxController {
       return;
     }
     try {
-      if (Get.isRegistered<OutboxService>()) {
-        await Get.find<OutboxService>().noteSendAttempted(localId);
-      }
+      if (!await _readyToPost(localId)) return;
       final created =
           await _api.createExpense(ownExpenseBody(body, plotId: plotId));
       final i = expenses.indexWhere((e) => e.id == localId);
@@ -1050,7 +1054,10 @@ class ProducerSpace extends GetxController {
       await _persistSnapshotNow();
       clearExpenseRefusal();
     } on ApiException catch (e) {
-      if (e.isRetryable || e.code == 'NOT_FOUND') return;
+      if (e.isRetryable || e.code == 'NOT_FOUND') {
+        _retryOutboxSoon();
+        return;
+      }
       await dropRejectedExpense(localId, reason: e.userMessage);
       rethrow;
     }
@@ -1212,12 +1219,14 @@ class ProducerSpace extends GetxController {
       return;
     }
     try {
-      if (Get.isRegistered<OutboxService>()) {
-        await Get.find<OutboxService>().noteSendAttempted(localId);
-      }
+      if (!await _readyToPost(localId)) return;
       final created = await _api.createSale(payload);
       final i = sales.indexWhere((s) => s.id == localId);
       if (i >= 0) sales[i] = Sale.fromJson(created);
+      if (Get.isRegistered<SessionService>()) {
+        Get.find<SessionService>()
+            .reconcileLocalId(localId, '${created['id'] ?? ''}');
+      }
       if (Get.isRegistered<OutboxService>()) {
         await Get.find<OutboxService>().markSent(localId);
       }
@@ -1226,7 +1235,10 @@ class ProducerSpace extends GetxController {
       clearSaleRefusal();
       await _persistSnapshotNow();
     } on ApiException catch (e) {
-      if (e.isRetryable || e.code == 'NOT_FOUND') return;
+      if (e.isRetryable || e.code == 'NOT_FOUND') {
+        _retryOutboxSoon();
+        return;
+      }
       await dropRejectedSale(localId, reason: e.userMessage);
       rethrow;
     }
@@ -1386,9 +1398,7 @@ class ProducerSpace extends GetxController {
       return c;
     }
     try {
-      if (Get.isRegistered<OutboxService>()) {
-        await Get.find<OutboxService>().noteSendAttempted(localId);
-      }
+      if (!await _readyToPost(localId)) return c;
       final created = await _api.createCampaign(
           name: name, startDate: startDate, endDate: endDate);
       final id = '${created['id'] ?? ''}';
@@ -1444,7 +1454,10 @@ class ProducerSpace extends GetxController {
       final ready = campaigns.firstWhere((x) => x.id == id || x.id == localId);
       return ready;
     } on ApiException catch (e) {
-      if (e.isRetryable) return c;
+      if (e.isRetryable) {
+        _retryOutboxSoon();
+        return c;
+      }
       if (e.code == 'CAMPAIGN_EXISTS' || e.status == 409) {
         try {
           await load();
@@ -1629,9 +1642,7 @@ class ProducerSpace extends GetxController {
     }
     try {
       if (isCreate) {
-        if (Get.isRegistered<OutboxService>()) {
-          await Get.find<OutboxService>().noteSendAttempted('me-plan:$localId');
-        }
+        if (!await _readyToPost('me-plan:$localId')) return;
         final created = await _api.createPlan({
           if (campaignId != null && campaignId.isNotEmpty)
             'campaignId': campaignId,
@@ -1660,6 +1671,7 @@ class ProducerSpace extends GetxController {
     } on ApiException catch (e) {
       if (e.code == 'PLAN_EXISTS') rethrow;
       if (!e.isRetryable) rethrow;
+      _retryOutboxSoon();
     }
   }
 
@@ -1803,6 +1815,19 @@ class ProducerSpace extends GetxController {
   void _retryOutboxSoon() {
     if (!Get.isRegistered<OutboxService>()) return;
     Get.find<OutboxService>().scheduleRetrySoon();
+  }
+
+  /// Relit la liste serveur avant le POST. Sans cette liste, on n'envoie pas.
+  Future<bool> _readyToPost(String mutationId) async {
+    if (!Get.isRegistered<OutboxService>()) return true;
+    final outbox = Get.find<OutboxService>();
+    await outbox.noteSendAttempted(mutationId);
+    if (await outbox.knownBeforeReady(mutationId)) {
+      await outbox.notePostAttempted(mutationId);
+      return true;
+    }
+    outbox.retryAfterPanne();
+    return false;
   }
 
   Future<void> patchFicheLocal(Map<String, dynamic> body) async {
