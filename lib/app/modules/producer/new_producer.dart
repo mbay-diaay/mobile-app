@@ -29,6 +29,19 @@ import '../../widgets/retry.dart';
 import '../../widgets/senegal_flag.dart';
 import '../producer_space/money_forms.dart' show FormChoice, SlashDateFormatter;
 
+/// Libellé réseau de la création : « En ligne » seulement si le serveur répond.
+String producerCreateNetworkLabel({
+  required bool netOnline,
+  required bool? serverReachable,
+}) {
+  final waiting = netOnline && serverReachable == null;
+  final online = netOnline && serverReachable == true;
+  if (waiting) return 'Vérification du serveur · statut « recensé »';
+  if (online) return 'En ligne · statut « recensé »';
+  if (netOnline) return 'Serveur injoignable · statut « recensé »';
+  return 'Sans réseau · statut « recensé »';
+}
+
 /// 11 · Nouveau producteur, et 12 · suggestion de doublon (panneau qui monte).
 ///
 /// Avec une fiche en argument, le même formulaire sert à la **modifier** : champs
@@ -537,36 +550,33 @@ class NewProducerController extends GetxController {
         }
         remote = await createDraft();
       } on ApiException catch (e) {
-        if (!e.isRetryable) {
-          if (e.isRetryable &&
-              outboxMutationId != null &&
-              Get.isRegistered<OutboxService>()) {
-            remote = await Get.find<OutboxService>().recoverLostDossier(
-              firstName: firstName,
-              lastName: lastName,
-              village: village.value,
-              phone: phone.text,
-              mutationId: outboxMutationId,
-            );
+        if (e.isRetryable &&
+            outboxMutationId != null &&
+            Get.isRegistered<OutboxService>()) {
+          remote = await Get.find<OutboxService>().recoverLostDossier(
+            firstName: firstName,
+            lastName: lastName,
+            village: village.value,
+            phone: phone.text,
+            mutationId: outboxMutationId,
+          );
+          if (remote == null) {
+            Get.find<OutboxService>().retryAfterPanne();
           }
-          final created = remote != null
-              ? true
-              : await runWithRetry(() async {
-                  if (outboxMutationId != null &&
-                      Get.isRegistered<OutboxService>()) {
-                    remote = await Get.find<OutboxService>().recoverLostDossier(
-                      firstName: firstName,
-                      lastName: lastName,
-                      village: village.value,
-                      phone: phone.text,
-                      mutationId: outboxMutationId,
-                    );
-                    if (remote != null) return;
-                  }
-                  remote = await createDraft();
-                },
-                  title: 'Dossier non enregistré',
-                  acceptNetworkAsSuccess: true);
+        } else if (!e.isRetryable) {
+          final created = await runWithRetry(() async {
+            if (outboxMutationId != null && Get.isRegistered<OutboxService>()) {
+              remote = await Get.find<OutboxService>().recoverLostDossier(
+                firstName: firstName,
+                lastName: lastName,
+                village: village.value,
+                phone: phone.text,
+                mutationId: outboxMutationId,
+              );
+              if (remote != null) return;
+            }
+            remote = await createDraft();
+          }, title: 'Dossier non enregistré', acceptNetworkAsSuccess: true);
           if (!created && remote == null) {
             saving.value = false;
             Get.offNamed(Routes.success, arguments: {
@@ -580,7 +590,7 @@ class NewProducerController extends GetxController {
             return;
           }
         }
-        // NETWORK : outbox déjà en file — succès local.
+        // Panne : outbox déjà en file — succès local, reprise sans fermer l'app.
       }
       if (remote != null) {
         synced = true;
@@ -615,13 +625,6 @@ class NewProducerController extends GetxController {
               acceptNetworkAsSuccess: false);
           if (!sent) {
             photoFailed = true;
-            if (Get.isRegistered<OutboxService>()) {
-              await Get.find<OutboxService>().enqueueGeneric(
-                entity: 'dossier_document',
-                operation: 'upload',
-                payload: {'dossierId': serverId, 'path': path, 'kind': kind},
-              );
-            }
           }
         }
         if (serverId != null) {
@@ -641,6 +644,19 @@ class NewProducerController extends GetxController {
           } else {
             try {
               producerId = await producersApi.submit(serverId);
+              if (outboxMutationId != null &&
+                  Get.isRegistered<OutboxService>()) {
+                await Get.find<OutboxService>()
+                    .updatePayload(outboxMutationId, {
+                  ...createPayload,
+                  'dossierId': serverId,
+                  'submitted': true,
+                  if (frontPath != null) 'cniFrontPath': frontPath,
+                  if (backPath != null) 'cniBackPath': backPath,
+                  if (portraitPath != null) 'portraitPath': portraitPath,
+                  if (terrainPath != null) 'terrainPath': terrainPath,
+                });
+              }
               await markOutboxSent();
             } on ApiException catch (e) {
               submitProblem = e.userMessage;
@@ -758,16 +774,12 @@ class NewProducerView extends GetView<NewProducerController> {
                         : Obx(() {
                             final online = net.online.value &&
                                 controller.serverReachable.value == true;
-                            final waiting = net.online.value &&
-                                controller.serverReachable.value == null;
                             return Chip2(
-                              label: waiting
-                                  ? 'Vérification du serveur · statut « recensé »'
-                                  : (online
-                                      ? 'En ligne · statut « recensé »'
-                                      : (net.online.value
-                                          ? 'Serveur injoignable · statut « recensé »'
-                                          : 'Sans réseau · statut « recensé »')),
+                              label: producerCreateNetworkLabel(
+                                netOnline: net.online.value,
+                                serverReachable:
+                                    controller.serverReachable.value,
+                              ),
                               icon: online
                                   ? Symbols.wifi_rounded
                                   : Symbols.wifi_off_rounded,

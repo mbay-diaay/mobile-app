@@ -560,6 +560,11 @@ class ProducerDetailController extends GetxController {
       if (Get.isRegistered<OutboxService>()) {
         stored = await Get.find<OutboxService>()
             .persistCniPhoto(path, side: front ? 'front' : 'back');
+        await Get.find<OutboxService>().replaceProducerCreatePhoto(
+          clientCode: p.value.code,
+          side: front ? 'cniFrontPath' : 'cniBackPath',
+          path: stored,
+        );
         await Get.find<OutboxService>().enqueueOrReplace(
           clientMutationId:
               'producer-piece:${p.value.code}:${front ? 'front' : 'back'}',

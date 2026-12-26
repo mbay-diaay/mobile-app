@@ -198,7 +198,9 @@ class _ProfileTabState extends State<ProfileTab> {
             Get.find<NetworkService>().online.value;
         if (!online) {
           showToast('prod.logoutNoNetwork'.tr, icon: Symbols.cloud_off_rounded);
-        } else if (Get.isRegistered<OutboxService>()) {
+          return;
+        }
+        if (Get.isRegistered<OutboxService>()) {
           await Get.find<OutboxService>().flush();
         }
         unsent = await _unsentCount();

@@ -149,9 +149,20 @@ class SyncIssue {
 }
 
 class PendingItem {
-  const PendingItem(this.icon, this.label);
+  const PendingItem(
+    this.icon,
+    this.label, {
+    this.mutationId,
+    this.unsure = false,
+    this.photoIssue = false,
+    this.clientCode,
+  });
   final IconData icon;
   final String label;
+  final String? mutationId;
+  final bool unsure;
+  final bool photoIssue;
+  final String? clientCode;
 }
 
 class Plot {
@@ -255,9 +266,13 @@ class Crop {
   /// Identifiant côté API (null tant que la culture n'est pas envoyée).
   String? remoteId;
 
+  /// Année de la saison déclarée (ne suit pas le 1er janvier).
+  int? seasonYear;
+
   Crop copy() => Crop(short, name, variety, tint, ink, bar, share,
       quantity: quantity, unit: unit)
-    ..remoteId = remoteId;
+    ..remoteId = remoteId
+    ..seasonYear = seasonYear;
 
   static const quantityUnits = ['kg', 'sac', 'botte', 'caisse', 'L', 't'];
 }

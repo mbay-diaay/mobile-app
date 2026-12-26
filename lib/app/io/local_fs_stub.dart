@@ -14,6 +14,9 @@ Future<String> persistLocalPhoto(String tempPath,
         {required String side}) async =>
     tempPath;
 
+/// Le web n'a pas de fichier disque à effacer.
+Future<void> deleteLocalFile(String path) async {}
+
 /// Pièce jointe multipart lue en mémoire (pas de `fromPath` sur le web).
 Future<http.MultipartFile> localMultipartFile(String field, String path) async {
   final bytes = await XFile(path).readAsBytes();

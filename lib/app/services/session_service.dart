@@ -526,6 +526,12 @@ class SessionService extends GetxService {
   /// Cultures déclarées par parcelle (clé : code parcelle) et par saison
   /// (0 = campagne horticole, 1 = contre-saison). Persistées dans Drift.
   final cropPlans = <String, Map<int, List<Crop>>>{}.obs;
+
+  /// Année de chaque saison déclarée (plot → saison → année).
+  final cropSeasonYears = <String, Map<int, int>>{};
+
+  int cropSeasonYear(String plotCode, int season) =>
+      cropSeasonYears[plotCode]?[season] ?? DateTime.now().year;
   final toFix = <SyncIssue>[].obs;
   final pending = <PendingItem>[].obs;
 
@@ -1467,7 +1473,7 @@ class SessionService extends GetxService {
       final identityHits =
           server.where((s) => _sameProducerIdentity(p, s)).length;
       if (identityHits == 1) return false;
-      if (p.isNew &&
+      if ((p.isNew || (p.remoteId ?? '').isNotEmpty) &&
           server.where((s) => _sameProducerAfterCoopFix(p, s)).length == 1) {
         return false;
       }
@@ -1576,7 +1582,7 @@ class SessionService extends GetxService {
         if (_sameProducerIdentity(local, s)) s
     ];
     if (hits.length == 1) return hits.single;
-    if (local.isNew) {
+    if (local.isNew || (local.remoteId ?? '').isNotEmpty) {
       final relaxed = [
         for (final s in server)
           if (_sameProducerAfterCoopFix(local, s)) s
@@ -2596,7 +2602,16 @@ class SessionService extends GetxService {
       for (final r in rows) {
         final raw = jsonDecode(r.cropsJson);
         if (raw is! List) continue;
-        (byPlot[r.plotCode] ??= {})[r.season] = cropsFromJsonList(raw);
+        final crops = cropsFromJsonList(raw);
+        final storedYear = crops
+            .map((c) => c.seasonYear)
+            .firstWhere((y) => y != null, orElse: () => null);
+        (cropSeasonYears[r.plotCode] ??= {})[r.season] =
+            storedYear ?? r.updatedAt.year;
+        for (final c in crops) {
+          c.seasonYear ??= storedYear ?? r.updatedAt.year;
+        }
+        (byPlot[r.plotCode] ??= {})[r.season] = crops;
       }
       for (final e in byPlot.entries) {
         if (cropPlans.containsKey(e.key) &&
@@ -2632,6 +2647,11 @@ class SessionService extends GetxService {
         return;
       }
       for (final e in plan.entries) {
+        final year = cropSeasonYear(plotCode, e.key);
+        (cropSeasonYears[plotCode] ??= {})[e.key] = year;
+        for (final c in e.value) {
+          c.seasonYear ??= year;
+        }
         await db.upsertCropPlan(LocalCropPlansCompanion(
           plotCode: drift.Value(plotCode),
           season: drift.Value(e.key),
@@ -2767,9 +2787,18 @@ class SessionService extends GetxService {
         )) {
           continue;
         }
+        final err = e.lastError ?? '';
+        final payload = _payloadOf(e);
         fromOutbox.add(PendingItem(
           _iconForOutbox(e.entity),
           await _labelForOutbox(db, e, producerSession: producerSession),
+          mutationId: e.clientMutationId,
+          unsure: err.contains('alreadyExistsUnsure') ||
+              err.contains('sans nouvel envoi automatique'),
+          photoIssue: err.contains('PHOTO:'),
+          clientCode: '${payload['clientCode'] ?? ''}'.trim().isEmpty
+              ? null
+              : '${payload['clientCode']}',
         ));
       }
       final outboxLabels = {for (final p in fromOutbox) p.label};
@@ -2869,6 +2898,12 @@ class SessionService extends GetxService {
         raw.contains('PLAN_EXISTS') ||
         raw.contains('409')) {
       return 'offline.alreadyExistsUnsure'.tr;
+    }
+    if (raw.contains('PHOTO:')) {
+      return raw.replaceFirst(RegExp(r'^attempt=\d+\|'), '').replaceFirst(
+            'PHOTO: ',
+            '',
+          );
     }
     if (e.status == 'dead') return 'sync.dead'.tr;
     if (e.status == 'error') return 'sync.error'.tr;
@@ -3605,8 +3640,16 @@ class SessionService extends GetxService {
     ];
     cropPlans[plotCode] = {
       for (final e in perSeason.entries)
-        if (e.value.isNotEmpty) e.key: [for (final c in e.value) c.copy()],
+        if (e.value.isNotEmpty)
+          e.key: [
+            for (final c in e.value)
+              c.copy()..seasonYear = c.seasonYear ?? DateTime.now().year
+          ],
     };
+    for (final e in cropPlans[plotCode]!.entries) {
+      (cropSeasonYears[plotCode] ??= {})[e.key] =
+          e.value.first.seasonYear ?? DateTime.now().year;
+    }
     cropsToday.value++;
     _removedCrops = before;
     refreshTodoCount();

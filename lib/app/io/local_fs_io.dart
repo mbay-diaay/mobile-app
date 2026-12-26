@@ -23,6 +23,13 @@ Future<String> persistLocalPhoto(String tempPath,
   return dest.path;
 }
 
+/// Efface un fichier local s'il existe encore (photos CNI après envoi).
+Future<void> deleteLocalFile(String path) async {
+  if (path.isEmpty) return;
+  final file = File(path);
+  if (await file.exists()) await file.delete();
+}
+
 /// Pièce jointe multipart depuis un chemin disque.
 Future<http.MultipartFile> localMultipartFile(String field, String path) =>
     http.MultipartFile.fromPath(field, path);

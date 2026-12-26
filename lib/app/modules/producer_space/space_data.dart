@@ -1533,7 +1533,7 @@ class ProducerSpace extends GetxController {
             payload: {
               'id': id,
               'name': name,
-              'body': {'status': 'en cours', 'name': name},
+              'body': {'status': 'en cours'},
             },
           );
           Get.find<OutboxService>().scheduleRetrySoon();
@@ -1771,13 +1771,25 @@ class ProducerSpace extends GetxController {
       String localId, String campaign, String? campaignId) async {
     try {
       final remote = await _api.plans();
+      List<String>? before;
+      if (Get.isRegistered<OutboxService>()) {
+        before =
+            await Get.find<OutboxService>().knownBeforeIds('me-plan:$localId');
+      }
+      // Même règle que les ventes : seulement un plan absent avant l'envoi.
+      if (before == null) return;
+      final claimed = Get.isRegistered<SessionService>()
+          ? Get.find<SessionService>().remoteIdsMappedExcept(localId)
+          : <String>{};
       final matches = [
         for (final row in remote)
-          if ((campaignId != null &&
-                  campaignId.isNotEmpty &&
-                  '${row['campaignId'] ?? ''}' == campaignId) ||
-              '${row['campaign'] ?? ''}'.trim().toLowerCase() ==
-                  campaign.trim().toLowerCase())
+          if (!before.contains('${row['id'] ?? ''}') &&
+              !claimed.contains('${row['id'] ?? ''}') &&
+              ((campaignId != null &&
+                      campaignId.isNotEmpty &&
+                      '${row['campaignId'] ?? ''}' == campaignId) ||
+                  '${row['campaign'] ?? ''}'.trim().toLowerCase() ==
+                      campaign.trim().toLowerCase()))
             row
       ];
       if (matches.length != 1) return;
@@ -1918,7 +1930,7 @@ class ProducerSpace extends GetxController {
         payload: {
           'id': c.id,
           'name': c.name,
-          'body': {'status': status, 'name': c.name},
+          'body': {'status': status},
         },
       );
     }

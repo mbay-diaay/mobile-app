@@ -15,6 +15,7 @@ Map<String, dynamic> cropToJson(Crop c) => {
       'quantity': c.quantity,
       'unit': c.unit,
       if (c.remoteId != null) 'remoteId': c.remoteId,
+      if (c.seasonYear != null) 'seasonYear': c.seasonYear,
     };
 
 /// Relit une culture ; les couleurs catalogue priment si le nom est connu.
@@ -28,6 +29,7 @@ Crop cropFromJson(Map<String, dynamic> j, {int index = 0}) {
   crop.quantity = (j['quantity'] as num?)?.toDouble() ?? 0;
   crop.unit = (j['unit'] as String?) ?? 'kg';
   crop.remoteId = j['remoteId'] as String?;
+  crop.seasonYear = (j['seasonYear'] as num?)?.toInt();
   if (j['tint'] is num) {
     crop.tint = Color((j['tint'] as num).toInt());
   }

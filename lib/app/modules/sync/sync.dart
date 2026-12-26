@@ -432,7 +432,38 @@ class SyncView extends GetView<SyncController> {
                                     item: it,
                                     last: i == visiblePending.length - 1 &&
                                         !pendMore,
-                                    state: !online ? 0 : (i < done ? 2 : 1)),
+                                    state: !online ? 0 : (i < done ? 2 : 1),
+                                    onSendAnyway: it.unsure &&
+                                            it.mutationId != null &&
+                                            outbox != null
+                                        ? () async {
+                                            await outbox.forceResendUnsure(
+                                                it.mutationId!);
+                                            await s.refreshPendingFromOutbox();
+                                          }
+                                        : null,
+                                    onAlreadyReceived: it.unsure &&
+                                            it.mutationId != null &&
+                                            outbox != null
+                                        ? () async {
+                                            await outbox.markUnsureReceived(
+                                                it.mutationId!);
+                                            await s.refreshPendingFromOutbox();
+                                          }
+                                        : null,
+                                    onRetakePhoto: it.photoIssue &&
+                                            (it.clientCode ?? '').isNotEmpty
+                                        ? () {
+                                            final code = it.clientCode!;
+                                            final p = s.producers
+                                                .firstWhereOrNull(
+                                                    (x) => x.code == code);
+                                            if (p != null) {
+                                              Get.toNamed(Routes.producer,
+                                                  arguments: p);
+                                            }
+                                          }
+                                        : null),
                             ]);
                           },
                         ),
@@ -578,11 +609,20 @@ class _IssueCard extends StatelessWidget {
 
 /// state : 0 = en attente (hors ligne), 1 = en cours, 2 = envoyé.
 class _PendingRow extends StatelessWidget {
-  const _PendingRow(
-      {required this.item, required this.last, required this.state});
+  const _PendingRow({
+    required this.item,
+    required this.last,
+    required this.state,
+    this.onSendAnyway,
+    this.onAlreadyReceived,
+    this.onRetakePhoto,
+  });
   final PendingItem item;
   final bool last;
   final int state;
+  final Future<void> Function()? onSendAnyway;
+  final Future<void> Function()? onAlreadyReceived;
+  final VoidCallback? onRetakePhoto;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -591,30 +631,76 @@ class _PendingRow extends StatelessWidget {
             border: last
                 ? null
                 : const Border(bottom: BorderSide(color: AppColors.divider))),
-        child: Row(children: [
-          Sym(item.icon, size: 18, color: AppColors.muted),
-          const SizedBox(width: 10),
-          Expanded(
-              child: Text(item.label,
-                  style: jakarta(12, weight: FontWeight.w600))),
-          AnimatedSwitcher(
-            duration: Motion.medium,
-            transitionBuilder: (w, a) => ScaleTransition(
-                scale: CurvedAnimation(parent: a, curve: Curves.elasticOut),
-                child: w),
-            child: switch (state) {
-              3 => const Icon(Symbols.cancel_rounded,
-                  key: ValueKey(3), size: 18, color: AppColors.coral, fill: 1),
-              2 => const Icon(Symbols.check_circle_rounded,
-                  key: ValueKey(2), size: 18, color: AppColors.green, fill: 1),
-              1 => const Spin(
-                  key: ValueKey(1),
-                  child: Icon(Symbols.progress_activity_rounded,
-                      size: 18, color: AppColors.forest)),
-              _ => const Icon(Symbols.schedule_rounded,
-                  key: ValueKey(0), size: 18, color: AppColors.gray),
-            },
-          ),
-        ]),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              Sym(item.icon, size: 18, color: AppColors.muted),
+              const SizedBox(width: 10),
+              Expanded(
+                  child: Text(item.label,
+                      style: jakarta(12, weight: FontWeight.w600))),
+              AnimatedSwitcher(
+                duration: Motion.medium,
+                transitionBuilder: (w, a) => ScaleTransition(
+                    scale: CurvedAnimation(parent: a, curve: Curves.elasticOut),
+                    child: w),
+                child: switch (state) {
+                  3 => const Icon(Symbols.cancel_rounded,
+                      key: ValueKey(3),
+                      size: 18,
+                      color: AppColors.coral,
+                      fill: 1),
+                  2 => const Icon(Symbols.check_circle_rounded,
+                      key: ValueKey(2),
+                      size: 18,
+                      color: AppColors.green,
+                      fill: 1),
+                  1 => const Spin(
+                      key: ValueKey(1),
+                      child: Icon(Symbols.progress_activity_rounded,
+                          size: 18, color: AppColors.forest)),
+                  _ => const Icon(Symbols.schedule_rounded,
+                      key: ValueKey(0), size: 18, color: AppColors.gray),
+                },
+              ),
+            ]),
+            if (onSendAnyway != null ||
+                onAlreadyReceived != null ||
+                onRetakePhoto != null) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 12,
+                runSpacing: 6,
+                children: [
+                  if (onSendAnyway != null)
+                    Pressable(
+                      onTap: () => onSendAnyway!(),
+                      child: Text('offline.sendAnyway'.tr,
+                          style: jakarta(12,
+                              weight: FontWeight.w800,
+                              color: AppColors.forest)),
+                    ),
+                  if (onAlreadyReceived != null)
+                    Pressable(
+                      onTap: () => onAlreadyReceived!(),
+                      child: Text('offline.markReceived'.tr,
+                          style: jakarta(12,
+                              weight: FontWeight.w700,
+                              color: AppColors.inkSoft)),
+                    ),
+                  if (onRetakePhoto != null)
+                    Pressable(
+                      onTap: onRetakePhoto,
+                      child: Text('offline.retakeCni'.tr,
+                          style: jakarta(12,
+                              weight: FontWeight.w800,
+                              color: AppColors.forest)),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
       );
 }

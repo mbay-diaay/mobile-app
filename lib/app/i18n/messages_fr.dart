@@ -340,6 +340,9 @@ const Map<String, String> messagesFr = {
   'offline.alreadyExistsUnsure':
       'Le serveur a déjà une saisie proche. Elle reste visible, sans nouvel envoi automatique.',
   'offline.alreadyReceived': 'Déjà reçue par le serveur.',
+  'offline.sendAnyway': 'Envoyer quand même',
+  'offline.markReceived': 'Déjà reçue',
+  'offline.retakeCni': 'Reprendre la photo',
   'prod.home.syncPending':
       '@n saisie en attente d’envoi. Touchez pour voir la file.',
   'sync.title': 'Synchronisation',

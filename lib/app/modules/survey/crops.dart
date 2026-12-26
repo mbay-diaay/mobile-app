@@ -19,19 +19,19 @@ import '../../widgets/retry.dart';
 
 int get _seasonYear => DateTime.now().year;
 
-List<String> get _seasons => [
-      'Campagne horticole $_seasonYear',
-      'Contre-saison $_seasonYear',
+List<String> cropSeasonLabelsFor(int year) => [
+      'Campagne horticole $year',
+      'Contre-saison $year',
     ];
 
-List<String> get _seasonShort => [
-      'Horticole $_seasonYear',
-      'Contre-saison $_seasonYear',
+List<String> cropSeasonShortLabelsFor(int year) => [
+      'Horticole $year',
+      'Contre-saison $year',
     ];
 
-/// Libellés de saison, année courante (plus de millésime figé).
-List<String> cropSeasonLabels() => _seasons;
-List<String> cropSeasonShortLabels() => _seasonShort;
+/// Libellés de saison, année courante (nouvelle déclaration).
+List<String> cropSeasonLabels() => cropSeasonLabelsFor(_seasonYear);
+List<String> cropSeasonShortLabels() => cropSeasonShortLabelsFor(_seasonYear);
 
 String _ha(double v) => v > 0 && v < .01
     ? '< 0,01 ha'
@@ -178,7 +178,8 @@ class CropsController extends GetxController {
     if (!_seasonOk(other)) {
       season.value = other;
       shake.value++;
-      showToast('Le total de « ${_seasons[other]} » doit faire 100 %.',
+      showToast(
+          'Le total de « ${cropSeasonLabelsFor(session.cropSeasonYear(code, other))[other]} » doit faire 100 %.',
           icon: Symbols.error_rounded);
       return;
     }
@@ -191,7 +192,8 @@ class CropsController extends GetxController {
     final groups = [
       for (var s = 0; s < plans.length; s++)
         if (plans[s].any((c) => c.share > 0))
-          SuccessGroup(_seasons[s], [
+          SuccessGroup(
+              cropSeasonLabelsFor(session.cropSeasonYear(code, s))[s], [
             for (final c in plans[s])
               if (c.share > 0)
                 SuccessRow(
@@ -277,10 +279,11 @@ class CropsView extends GetView<CropsController> {
                     delay: const Duration(milliseconds: 140),
                     child: Obx(() => SegmentedPill(
                           labels: [
-                            for (var s = 0; s < _seasons.length; s++)
+                            for (var s = 0; s < 2; s++)
                               controller.plans[s].isEmpty
-                                  ? _seasonShort[s]
-                                  : '${_seasonShort[s]} · ${controller.plans[s].length}',
+                                  ? cropSeasonShortLabelsFor(controller.session
+                                      .cropSeasonYear(controller.code, s))[s]
+                                  : '${cropSeasonShortLabelsFor(controller.session.cropSeasonYear(controller.code, s))[s]} · ${controller.plans[s].length}',
                           ],
                           index: controller.season.value,
                           onChanged: controller.season.call,

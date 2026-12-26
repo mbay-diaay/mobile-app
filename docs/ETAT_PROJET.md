@@ -109,8 +109,8 @@ Cibles : iOS pods ≥ 15.0 · macOS ≥ 12.0.
 | Mode | Comment |
 |---|---|
 | **Seed local (démo)** | Écran 01 → **« Accès seed local · Fatou Sarr (PIN 1234) »** — sans API |
-| Technicien e-mail (quand seed API OK) | `fatou.sarr@cradesc.example` / `Demonstration2026` / OTP `000000` |
-| Admin web (réf.) | `aissatou.ndiaye@cradesc.example` / `Demonstration2026` / OTP `000000` |
+| Technicien e-mail (quand seed API OK) | `fatou.sarr@cradesc.example` / OTP `000000` |
+| Admin web (réf.) | `aissatou.ndiaye@cradesc.example` / OTP `000000` |
 | Technicien téléphone | Code 5 chiffres gestionnaire + MDP |
 | Producteur | Inscription/connexion API + `/me/*` ; seed shell via « Compte seed » debug |
 

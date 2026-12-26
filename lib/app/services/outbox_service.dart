@@ -323,6 +323,19 @@ class OutboxService extends GetxService {
     }
   }
 
+  /// Ids déjà présents avant le premier envoi, ou `null` si la liste n'a pas été lue.
+  Future<List<String>?> knownBeforeIds(String clientMutationId) async {
+    try {
+      final existing = await _db.outboxByMutationId(clientMutationId);
+      if (existing == null) return null;
+      final payload = jsonDecode(existing.payloadJson) as Map<String, dynamic>;
+      return _knownBeforeOf(payload);
+    } catch (e) {
+      debugPrint('[ERROR][OutboxService.knownBeforeIds] $e');
+      return null;
+    }
+  }
+
   /// `null` : la liste d'avant le premier envoi n'a pas pu être lue.
   List<String>? _knownBeforeOf(Map<String, dynamic> payload) {
     if (payload[_kKnownBeforeUnknown] == true) return null;
@@ -424,6 +437,9 @@ class OutboxService extends GetxService {
       final rows = await _db.unfinishedOutbox();
       for (final e in rows) {
         if (match(e)) {
+          if (e.entity == 'producer' && e.operation == 'create') {
+            await _scrubProducerSecrets(e);
+          }
           await _db.markOutbox(e.id, status: 'sent', clearNextAttempt: true);
         }
       }
@@ -449,6 +465,13 @@ class OutboxService extends GetxService {
       }
       final refused = await _db.recentRefusedOutbox(limit: 200);
       for (final e in refused) {
+        if (match(e)) {
+          await _db.markOutbox(e.id,
+              status: 'replaced', clearNextAttempt: true);
+        }
+      }
+      final sent = await _db.recentSentOutbox(limit: 200);
+      for (final e in sent) {
         if (match(e)) {
           await _db.markOutbox(e.id,
               status: 'replaced', clearNextAttempt: true);
@@ -576,6 +599,11 @@ class OutboxService extends GetxService {
         }
         try {
           await _dispatch(entry);
+          if (entry.entity == 'producer' && entry.operation == 'create') {
+            final fresh =
+                await _db.outboxByMutationId(entry.clientMutationId) ?? entry;
+            await _scrubProducerSecrets(fresh);
+          }
           await _db.markOutbox(entry.id,
               status: 'sent', attempts: attempts, clearNextAttempt: true);
           ok++;
@@ -1033,6 +1061,12 @@ class OutboxService extends GetxService {
         return parsed == null ? s : '${parsed.round()}';
       }
 
+      num? qty(dynamic v) {
+        if (v == null) return null;
+        if (v is num) return v;
+        return num.tryParse('$v'.trim().replaceAll(',', '.'));
+      }
+
       String t(dynamic v) => '${v ?? ''}'.trim();
       bool sameField(String key, {bool numeric = false}) {
         if (!remote.containsKey(key) || remote[key] == null) return true;
@@ -1042,7 +1076,8 @@ class OutboxService extends GetxService {
 
       return t(local['crop']) == t(remote['crop']) &&
           t(local['saleDate']).startsWith(_day(remote['saleDate'])) &&
-          n(local['quantityKg']) == n(remote['quantityKg']) &&
+          qty(local['quantityKg']) == qty(remote['quantityKg']) &&
+          qty(local['quantityKg']) != null &&
           n(local['pricePerKgFcfa']) == n(remote['pricePerKgFcfa']) &&
           sameField('paidFcfa', numeric: true) &&
           sameField('buyer') &&
@@ -1566,6 +1601,12 @@ class OutboxService extends GetxService {
             rethrow;
           }
           if (outcome == _LostLookup.found) {
+            // Dossier déjà créé : reprendre photos puis soumission, sans
+            // marquer la fiche envoyée trop tôt.
+            if (entry.entity == 'producer' || entry.entity == 'dossier') {
+              await _send(entry, live);
+              return;
+            }
             await _finishLostCreate(entry, live);
             return;
           }
@@ -1928,9 +1969,13 @@ class OutboxService extends GetxService {
       return;
     }
     if (operation == 'status') {
-      final body = payload['body'] as Map<String, dynamic>? ?? const {};
-      await _client.patch('/me/campaigns/$id/status', body: body);
-      await _applyCampaignStatus(id, '${body['status'] ?? ''}');
+      final raw = payload['body'] is Map
+          ? Map<String, dynamic>.from(payload['body'] as Map)
+          : payload;
+      // Le nom reste dans la file pour l'écran Sync, pas dans le PATCH.
+      final status = '${raw['status'] ?? payload['status'] ?? ''}';
+      await _client.patch('/me/campaigns/$id/status', body: {'status': status});
+      await _applyCampaignStatus(id, status);
       return;
     }
     if (operation == 'delete') {
@@ -2258,18 +2303,28 @@ class OutboxService extends GetxService {
       if (uploaded.contains(side)) continue;
       final path = payload[side] as String?;
       if (path == null || path.isEmpty) continue;
-      if (!localFileExists(path)) continue;
+      final cniSide = side == 'cniFrontPath' || side == 'cniBackPath';
+      if (!localFileExists(path)) {
+        if (cniSide) {
+          throw StateError(
+              'PHOTO: Photo CNI disparue. Reprenez-la sur la fiche.');
+        }
+        continue;
+      }
       try {
         await svc.uploadDossierDocument(dossierId, path, kind: kind);
         uploaded.add(side);
         payload['uploadedSides'] = uploaded.toList();
         await updatePayload(entry.clientMutationId, payload);
-      } catch (e) {
-        await enqueueGeneric(
-          entity: 'dossier_document',
-          operation: 'upload',
-          payload: {'dossierId': dossierId, 'path': path, 'kind': kind},
-        );
+      } on ApiException catch (e) {
+        if (e.isRetryable) {
+          throw StateError('WAIT: Photos CNI pas encore envoyées');
+        }
+        if (cniSide) {
+          throw StateError(
+              'PHOTO: Photo CNI refusée. Reprenez-la sur la fiche.');
+        }
+        rethrow;
       }
     }
     final cniMissing = [
@@ -2283,6 +2338,73 @@ class OutboxService extends GetxService {
     }
     // Submit obligatoire : un échec laisse l'entrée pending pour reprendre ici.
     await svc.submit(dossierId);
+    payload['submitted'] = true;
+    await updatePayload(entry.clientMutationId, payload);
+  }
+
+  /// Après soumission confirmée : retirer n° de CNI et photos du téléphone.
+  Future<void> _scrubProducerSecrets(OutboxEntry entry) async {
+    try {
+      final payload = jsonDecode(entry.payloadJson) as Map<String, dynamic>;
+      if (payload['submitted'] != true) return;
+      for (final side in [
+        'cniFrontPath',
+        'cniBackPath',
+        'portraitPath',
+        'terrainPath',
+      ]) {
+        final path = '${payload[side] ?? ''}';
+        if (path.isNotEmpty) await deleteLocalFile(path);
+        payload.remove(side);
+      }
+      payload.remove('cni');
+      payload.remove('uploadedSides');
+      await _db.updateOutboxPayload(entry.id, jsonEncode(payload));
+    } catch (e) {
+      debugPrint('[ERROR][OutboxService.scrubProducerSecrets] $e');
+    }
+  }
+
+  /// Remplace une photo CNI disparue ou refusée, puis relance l'envoi.
+  Future<void> replaceProducerCreatePhoto({
+    required String clientCode,
+    required String side,
+    required String path,
+  }) async {
+    for (final e in await _db.unfinishedOutbox()) {
+      if (e.entity != 'producer' || e.operation != 'create') continue;
+      final payload = jsonDecode(e.payloadJson) as Map<String, dynamic>;
+      if ('${payload['clientCode'] ?? ''}' != clientCode) continue;
+      payload[side] = path;
+      final uploaded = [
+        for (final s in (payload['uploadedSides'] as List? ?? const [])) '$s'
+      ]..remove(side);
+      payload['uploadedSides'] = uploaded;
+      await _db.updateOutboxPayload(e.id, jsonEncode(payload));
+      await _db.markOutbox(e.id,
+          status: 'pending', attempts: 0, clearNextAttempt: true);
+    }
+    await _afterWrite();
+    retryAfterPanne();
+  }
+
+  /// Liste illisible après un envoi : l'utilisateur confirme que c'est déjà reçu.
+  Future<void> markUnsureReceived(String clientMutationId) async {
+    await markSent(clientMutationId);
+  }
+
+  /// Liste illisible après un envoi : renvoyer volontairement la saisie.
+  Future<void> forceResendUnsure(String clientMutationId) async {
+    final existing = await _db.outboxByMutationId(clientMutationId);
+    if (existing == null) return;
+    final payload = jsonDecode(existing.payloadJson) as Map<String, dynamic>;
+    payload[_kPostAttempted] = false;
+    payload.remove(_kSendAttempted);
+    await updatePayload(clientMutationId, payload);
+    await _db.markOutbox(existing.id,
+        status: 'pending', attempts: 0, clearNextAttempt: true);
+    await _afterWrite();
+    await flush();
   }
 
   Future<bool> _dossierPhotosPending(String dossierId) async {

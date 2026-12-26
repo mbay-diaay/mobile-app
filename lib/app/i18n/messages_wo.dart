@@ -295,6 +295,9 @@ const Map<String, String> brouillonsWo = {
   'offline.alreadyExistsUnsure':
       'Serveur bi am na bind bu jege. Mu ngi feeñ, duñu ko yónnee boppam.',
   'offline.alreadyReceived': 'Serveur bi jot na ko.',
+  'offline.sendAnyway': 'Yónnee ko ba tey',
+  'offline.markReceived': 'Jot nañu ko',
+  'offline.retakeCni': 'Jëlël bataaxal bi',
   'prod.home.syncPending': '@n bind ci xaar yónnee. Bësal ngir xool.',
   'sync.title': 'Yónnee',
   'sync.allSent': 'Yónnee nañu lépp',
