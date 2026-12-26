@@ -90,7 +90,12 @@ Future<bool> _queueHttp({
     return true;
   }
   try {
-    await Get.find<ApiClient>().request(method, path, body: body);
+    if (isDossierDraftPut(method, path)) {
+      final id = dossierIdFromPutPath(path)!;
+      await putDossierDraft(Get.find<ApiClient>(), id, draftFromPutBody(body));
+    } else {
+      await Get.find<ApiClient>().request(method, path, body: body);
+    }
     if (Get.isRegistered<OutboxService>()) {
       await Get.find<OutboxService>().markSent(mutationId);
     }

@@ -396,7 +396,7 @@ class NewProducerController extends GetxController {
           'age': ageValue,
         }),
         orgId: orgId,
-        cni: cni.text.trim(),
+        cni: cni.text.trim().isEmpty ? null : cni.text.trim(),
         birthDate: birthDateIso,
       );
       // Après la fermeture : une notification ouverte intercepterait le retour.

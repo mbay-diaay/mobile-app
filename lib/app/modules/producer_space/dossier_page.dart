@@ -18,6 +18,7 @@ import '../../data/local/app_database.dart';
 import '../../io/local_fs.dart';
 import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
+import '../../services/dossier_put.dart';
 import '../../services/offline.dart';
 import '../../services/outbox_service.dart';
 import '../../services/producer_me_service.dart';
@@ -1638,7 +1639,7 @@ class _DossierFormState extends State<_DossierForm> {
       error = bad = null;
       _busy = true;
     });
-    final ok = await widget.controller.save({
+    final typed = <String, dynamic>{
       'firstName': first.text.trim(),
       'lastName': last.text.trim(),
       'sex': sex,
@@ -1649,7 +1650,16 @@ class _DossierFormState extends State<_DossierForm> {
       'village': village.text.trim(),
       'orgId': orgId,
       'createMember': createMember,
-    });
+    };
+    final editing = widget.controller.current?.editable == true;
+    final originalCni = '${init['cni'] ?? ''}'.replaceAll(RegExp(r'\D'), '');
+    final ok = await widget.controller.save(editing
+        ? buildDossierEditDraft(
+            draft: init,
+            typed: typed,
+            cniUnknown: originalCni.isEmpty,
+          )
+        : typed);
     if (ok) {
       Get.back<void>();
       return;
@@ -1775,7 +1785,9 @@ class _DossierFormState extends State<_DossierForm> {
         FormInputBox(
           controller: cni,
           label: 'N° de carte d\'identité (CNI)',
-          hint: '13 chiffres',
+          hint: '${init['cni'] ?? ''}'.trim().isEmpty
+              ? 'N° CNI non affiché hors ligne'
+              : '13 chiffres',
           monoFont: true,
           error: bad == 'cni',
           keyboard: TextInputType.number,

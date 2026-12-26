@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 
 import 'api_client.dart';
+import 'dossier_put.dart';
 
 /// Contrat producteur `/me/*` (spec application-mobile).
 class ProducerMeService extends GetxService {
@@ -273,8 +274,7 @@ class ProducerMeService extends GetxService {
   /// `PUT /dossiers/:id` avec les seuls champs changés.
   Future<Map<String, dynamic>> updateDossier(
       String id, Map<String, dynamic> draft) async {
-    final data =
-        await _client.request('PUT', '/dossiers/$id', body: {'draft': draft});
+    final data = await putDossierDraft(_client, id, draft);
     return Map<String, dynamic>.from(data as Map? ?? {});
   }
 

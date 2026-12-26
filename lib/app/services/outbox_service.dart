@@ -10,6 +10,7 @@ import '../data/mock_data.dart';
 import '../io/local_fs.dart';
 import '../modules/producer_space/space_data.dart';
 import 'api_client.dart';
+import 'dossier_put.dart';
 import 'network_service.dart';
 import 'outbox_retry.dart';
 import 'producer_api_body.dart';
@@ -52,6 +53,7 @@ class OutboxService extends GetxService {
       });
     }
     unawaited(refreshCounts());
+    unawaited(scrubSentCni());
     _bootFlush = Timer(const Duration(seconds: 2), () {
       unawaited(flush());
     });
@@ -461,6 +463,7 @@ class OutboxService extends GetxService {
           if (e.entity == 'producer' && e.operation == 'create') {
             await _scrubProducerSecrets(e);
           }
+          await _scrubSentCni(e);
           await _db.markOutbox(e.id, status: 'sent', clearNextAttempt: true);
         }
       }
@@ -643,14 +646,22 @@ class OutboxService extends GetxService {
                 await _db.outboxByMutationId(entry.clientMutationId) ?? entry;
             await _scrubProducerSecrets(fresh);
           }
+          await _scrubSentCni(
+              await _db.outboxByMutationId(entry.clientMutationId) ?? entry);
           await _db.markOutbox(entry.id,
               status: 'sent', attempts: attempts, clearNextAttempt: true);
           ok++;
         } catch (e) {
           debugPrint('[ERROR][OutboxService.flush] $e');
           if (await _reconcileAlreadyReceived(entry, e)) {
+            await _scrubSentCni(
+                await _db.outboxByMutationId(entry.clientMutationId) ?? entry);
             await _db.markOutbox(entry.id,
                 status: 'sent', attempts: attempts, clearNextAttempt: true);
+            ok++;
+            continue;
+          }
+          if (await _dropSubmittedDossierPhoto(entry, e)) {
             ok++;
             continue;
           }
@@ -1894,6 +1905,11 @@ class OutboxService extends GetxService {
     final path = payload['path'] as String?;
     if (path != null) {
       final method = (payload['method'] as String?) ?? 'POST';
+      if (isDossierDraftPut(method, path)) {
+        await putDossierDraft(_client, dossierIdFromPutPath(path)!,
+            draftFromPutBody(payload['body']));
+        return;
+      }
       await _client.request(method, path,
           body: payload['body'] as Map<String, dynamic>? ?? payload);
       return;
@@ -2029,8 +2045,27 @@ class OutboxService extends GetxService {
     if (kind == 'photo') {
       await Get.find<ProducersService>().uploadPhoto(id, filePath);
     } else {
-      await Get.find<ProducersService>()
-          .uploadPieceForFiche(id, filePath, kind: kind);
+      var validated = false;
+      if (Get.isRegistered<SessionService>()) {
+        final owner = Get.find<SessionService>()
+            .producerForAnyCode(clientCode, remoteId: id);
+        validated = ProducersService.looksValidated(owner, id);
+      }
+      try {
+        await Get.find<ProducersService>().uploadPieceForFiche(
+          id,
+          filePath,
+          kind: kind,
+          ficheValidated: validated,
+        );
+      } on ApiException catch (e) {
+        if (e.code == 'DOSSIER_SUBMITTED' ||
+            (e.status == 409 &&
+                e.userMessage.toLowerCase().contains('déjà soumis'))) {
+          return;
+        }
+        rethrow;
+      }
     }
   }
 
@@ -2274,8 +2309,7 @@ class OutboxService extends GetxService {
       if (existing != null &&
           existing.isNotEmpty &&
           !existing.startsWith('local:')) {
-        await _client
-            .request('PUT', '/dossiers/$existing', body: {'draft': draft});
+        await putDossierDraft(_client, existing, draft);
         return;
       }
       final scoopId = payload['scoopId'] as String? ?? '';
@@ -2301,7 +2335,7 @@ class OutboxService extends GetxService {
     if (id == null || id.startsWith('local:')) {
       throw StateError('WAIT: Dossier pas encore créé sur le serveur');
     }
-    await _client.request('PUT', '/dossiers/$id', body: {'draft': draft});
+    await putDossierDraft(_client, id, draft);
   }
 
   Future<void> _sendHttp(Map<String, dynamic> payload) async {
@@ -2321,6 +2355,11 @@ class OutboxService extends GetxService {
                 '${e.key}': '${e.value}',
             });
       }
+      return;
+    }
+    if (isDossierDraftPut(method, path)) {
+      final id = dossierIdFromPutPath(path)!;
+      await putDossierDraft(_client, id, draftFromPutBody(payload['body']));
       return;
     }
     await _client.request(method, path,
@@ -2493,6 +2532,9 @@ class OutboxService extends GetxService {
     final uploaded = {
       for (final s in (payload['uploadedSides'] as List? ?? const [])) '$s'
     };
+    final refused = {
+      for (final s in (payload['refusedSides'] as List? ?? const [])) '$s'
+    };
     for (final (side, kind) in [
       ('cniFrontPath', 'cni'),
       ('cniBackPath', 'cni'),
@@ -2503,6 +2545,8 @@ class OutboxService extends GetxService {
       final path = payload[side] as String?;
       if (path == null || path.isEmpty) continue;
       final cniSide = side == 'cniFrontPath' || side == 'cniBackPath';
+      // Une photo refusée ne repart pas tant qu'elle n'a pas été reprise.
+      if (cniSide && refused.contains(side)) continue;
       if (!localFileExists(path)) {
         if (cniSide) {
           throw StateError(
@@ -2513,15 +2557,19 @@ class OutboxService extends GetxService {
       try {
         await svc.uploadDossierDocument(dossierId, path, kind: kind);
         uploaded.add(side);
+        refused.remove(side);
         payload['uploadedSides'] = uploaded.toList();
+        payload['refusedSides'] = refused.toList();
         await updatePayload(entry.clientMutationId, payload);
       } on ApiException catch (e) {
         if (e.isRetryable) {
           throw StateError('WAIT: Photos CNI pas encore envoyées');
         }
         if (cniSide) {
-          throw StateError(
-              'PHOTO: Photo CNI refusée. Reprenez-la sur la fiche.');
+          refused.add(side);
+          payload['refusedSides'] = refused.toList();
+          await updatePayload(entry.clientMutationId, payload);
+          continue;
         }
         rethrow;
       }
@@ -2532,11 +2580,41 @@ class OutboxService extends GetxService {
             !uploaded.contains(side))
           side
     ];
-    if (cniMissing.isNotEmpty || await _dossierPhotosPending(dossierId)) {
-      throw StateError('WAIT: Photos CNI pas encore envoyées');
+    if (cniMissing.isNotEmpty ||
+        refused.isNotEmpty ||
+        await _dossierPhotosPending(dossierId)) {
+      throw StateError(refused.isNotEmpty
+          ? 'PHOTO: Photo CNI refusée. Reprenez-la sur la fiche.'
+          : 'WAIT: Photos CNI pas encore envoyées');
     }
     // Submit obligatoire : un échec laisse l'entrée pending pour reprendre ici.
-    await svc.submit(dossierId);
+    try {
+      await svc.submit(dossierId);
+    } on ApiException catch (e) {
+      if (e.status == 409 || e.code == 'DOSSIER_SUBMITTED') {
+        try {
+          final live = await _client.get('/dossiers/$dossierId');
+          final status =
+              live is Map ? '${live['status'] ?? ''}'.trim().toLowerCase() : '';
+          if (status.isNotEmpty &&
+              status != 'brouillon' &&
+              status != 'complément demandé') {
+            payload['submitted'] = true;
+            await updatePayload(entry.clientMutationId, payload);
+            return;
+          }
+        } on ApiException catch (read) {
+          if (read.status == 404 ||
+              read.code == 'NOT_FOUND' ||
+              read.status == 403) {
+            payload['submitted'] = true;
+            await updatePayload(entry.clientMutationId, payload);
+            return;
+          }
+        }
+      }
+      rethrow;
+    }
     payload['submitted'] = true;
     await updatePayload(entry.clientMutationId, payload);
   }
@@ -2558,6 +2636,7 @@ class OutboxService extends GetxService {
       }
       payload.remove('cni');
       payload.remove('uploadedSides');
+      payload.remove('refusedSides');
       await _db.updateOutboxPayload(entry.id, jsonEncode(payload));
     } catch (e) {
       debugPrint('[ERROR][OutboxService.scrubProducerSecrets] $e');
@@ -2648,6 +2727,10 @@ class OutboxService extends GetxService {
         for (final s in (payload['uploadedSides'] as List? ?? const [])) '$s'
       ]..remove(side);
       payload['uploadedSides'] = uploaded;
+      final refused = [
+        for (final s in (payload['refusedSides'] as List? ?? const [])) '$s'
+      ]..remove(side);
+      payload['refusedSides'] = refused;
       payload.remove('submitted');
       await _db.updateOutboxPayload(
           e.id, jsonEncode(_tagged(payload, accountId: e.accountId)));
@@ -2857,5 +2940,47 @@ class OutboxService extends GetxService {
       throw StateError('Pièce à retirer incomplète');
     }
     await Get.find<ProducersService>().deletePiece(id, pieceId);
+  }
+
+  /// Après envoi : retirer le n° de CNI de la saisie, sans le recopier.
+  Future<void> _scrubSentCni(OutboxEntry entry) async {
+    try {
+      final raw = jsonDecode(entry.payloadJson);
+      if (!payloadHasCni(raw)) return;
+      final cleaned = stripCniDeep(raw);
+      await _db.updateOutboxPayload(entry.id, jsonEncode(cleaned));
+    } catch (e) {
+      debugPrint('[ERROR][OutboxService.scrubSentCni] $e');
+    }
+  }
+
+  /// Au démarrage : nettoyer les saisies déjà envoyées qui gardent encore un n°.
+  Future<void> scrubSentCni() async {
+    try {
+      if (!_db.isAlive) return;
+      for (final e in await _db.allSentOutbox()) {
+        await _scrubSentCni(e);
+      }
+    } catch (e) {
+      debugPrint('[ERROR][OutboxService.scrubSentCniAll] $e');
+    }
+  }
+
+  /// Photo refusée parce que le dossier est déjà soumis : plus de ligne en attente.
+  Future<bool> _dropSubmittedDossierPhoto(OutboxEntry entry, Object e) async {
+    final submitted = e is ApiException &&
+        (e.code == 'DOSSIER_SUBMITTED' ||
+            (e.status == 409 &&
+                e.userMessage.toLowerCase().contains('déjà soumis')));
+    if (!submitted) return false;
+    if (entry.entity != 'producer_piece' &&
+        entry.entity != 'producer' &&
+        entry.entity != 'http') {
+      return false;
+    }
+    lastError.value =
+        'Ce dossier est déjà soumis : les photos ne peuvent plus être ajoutées.';
+    await _db.markOutbox(entry.id, status: 'sent', clearNextAttempt: true);
+    return true;
   }
 }

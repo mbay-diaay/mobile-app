@@ -166,6 +166,11 @@ FROM local_crop_plans''');
             ..limit(limit))
           .get();
 
+  /// Toutes les saisies déjà envoyées, pour retirer une CNI restante.
+  Future<List<OutboxEntry>> allSentOutbox() => (select(outboxEntries)
+        ..where((t) => t.status.equals('sent') | t.status.equals('replaced')))
+      .get();
+
   Future<OutboxEntry?> outboxByMutationId(String clientMutationId) =>
       (select(outboxEntries)
             ..where((t) => t.clientMutationId.equals(clientMutationId)))

@@ -2233,6 +2233,10 @@ class SessionService extends GetxService {
   }
 
   Future<void> _markOutboxSent(String mutationId) async {
+    if (Get.isRegistered<OutboxService>()) {
+      await Get.find<OutboxService>().markSent(mutationId);
+      return;
+    }
     if (!Get.isRegistered<AppDatabase>()) return;
     try {
       final rows = await Get.find<AppDatabase>().unfinishedOutbox();
@@ -2241,9 +2245,6 @@ class SessionService extends GetxService {
             e.clientMutationId.startsWith('$mutationId-')) {
           await Get.find<AppDatabase>().markOutbox(e.id, status: 'sent');
         }
-      }
-      if (Get.isRegistered<OutboxService>()) {
-        await Get.find<OutboxService>().refreshCounts();
       }
     } catch (e) {
       debugPrint('[ERROR][SessionService._markOutboxSent] $e');
@@ -3071,7 +3072,7 @@ class SessionService extends GetxService {
 
   /// Libellés mémoire déjà représentés par la file outbox (FR historique + i18n).
   bool _mirrorsOutboxPending(String label) {
-    const historical = ['Nouvelle fiche', 'Parcelle'];
+    const historical = ['Nouvelle fiche', 'Parcelle', 'CNI recto + verso'];
     if (historical.any(label.startsWith)) return true;
     const keys = [
       'offline.label.producerCreate',

@@ -610,14 +610,36 @@ class ProducerDetailController extends GetxController {
         showSuccess('Photo de la CNI ajoutée', p.value.name);
         return;
       }
+      var alreadySubmitted = false;
       final ok = await _serverOk(
         () async {
-          final api = Get.find<ProducersService>();
-          await api.uploadPieceForFiche(remoteId, stored);
-          await api.submitIfDraft(remoteId);
+          try {
+            final api = Get.find<ProducersService>();
+            final validated =
+                ProducersService.looksValidated(p.value, remoteId);
+            await api.uploadPieceForFiche(remoteId, stored,
+                ficheValidated: validated);
+            await api.submitIfDraft(remoteId, ficheValidated: validated);
+          } on ApiException catch (e) {
+            if (e.code == 'DOSSIER_SUBMITTED') {
+              alreadySubmitted = true;
+              return;
+            }
+            rethrow;
+          }
         },
         title: 'Photo non envoyée',
       );
+      if (alreadySubmitted) {
+        if (Get.isRegistered<OutboxService>()) {
+          await Get.find<OutboxService>().markSent(
+              'producer-piece:${p.value.code}:${front ? 'front' : 'back'}');
+        }
+        showToast(
+            'Ce dossier est déjà soumis : les photos ne peuvent plus être ajoutées.',
+            icon: Symbols.info_rounded);
+        return;
+      }
       if (ok) {
         if (Get.isRegistered<OutboxService>()) {
           await Get.find<OutboxService>().markSent(
@@ -682,7 +704,9 @@ class ProducerDetailController extends GetxController {
       }
       final api = Get.find<ProducersService>();
       final ok = await _serverOk(() async {
-        await api.uploadPieceForFiche(remoteId, stored, kind: kind);
+        await api.uploadPieceForFiche(remoteId, stored,
+            kind: kind,
+            ficheValidated: ProducersService.looksValidated(p.value, remoteId));
         await api.deletePiece(remoteId, piece['id']!);
       }, title: 'Pièce non remplacée');
       if (ok) {

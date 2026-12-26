@@ -19,6 +19,7 @@ import '../../core/app_theme.dart';
 import '../../data/mock_data.dart' show Producer;
 import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
+import '../../services/dossier_put.dart';
 import '../../services/offline.dart';
 import '../../services/outbox_service.dart';
 import '../../services/producer_repository.dart';
