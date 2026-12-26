@@ -98,8 +98,16 @@ class SessionService extends GetxService {
   static const _kProdScoop = 'producer_user_scoop';
   static const _kLastProdId = 'producer_last_id';
   static const _kKnownProdIds = 'producer_known_ids_v1';
+  static const _kKnownMembers = 'producer_known_members_v1';
+  static const _kDistinctFrom = 'producer_distinct_from_v1';
   late final SharedPreferences _prefs;
   final AppSecureStorage _secure = appSecureStorage;
+
+  /// Membres déjà dans l'annuaire au moment où une fiche a été créée.
+  final _knownMembersAtCreate = <String, Set<String>>{};
+
+  /// Fiches que l'utilisateur a déclarées distinctes (« autre personne »).
+  final _distinctFrom = <String, Set<String>>{};
 
   /// Profil producteur persisté (cold start sans `Get.arguments`).
   final producerUser = Rxn<AuthUser>();
@@ -113,6 +121,7 @@ class SessionService extends GetxService {
     _nextPlot = _prefs.getInt(_kPlotSeq) ?? 35;
     _nextProducer = _prefs.getInt(_kProducerSeq) ?? 20;
     await _loadIdMap();
+    _loadProducerLinkGuards();
     await loadOfflinePolicy();
     activated.value = _prefs.getBool(_kActivated) ?? false;
     appRole.value = _parseAppRole(_prefs.getString(_kAppRole));
@@ -1169,6 +1178,7 @@ class SessionService extends GetxService {
                       phone: row.phone,
                       sex: row.sex.isEmpty ? '—' : row.sex,
                       remoteId: row.remoteId,
+                      dossierId: row.clientId,
                     ))));
         // Après validation, le code et l'id changent : dossier si le serveur
         // l'indique, sinon nom + village + sexe + âge + téléphone. Jamais le nom seul.
@@ -1183,6 +1193,7 @@ class SessionService extends GetxService {
             phone: row.phone,
             sex: row.sex.isEmpty ? '—' : row.sex,
             remoteId: row.remoteId,
+            dossierId: row.clientId,
           );
           final hits = [
             for (var i = 0; i < producers.length; i++)
@@ -1372,6 +1383,7 @@ class SessionService extends GetxService {
       code: (code != null && code.isNotEmpty) ? code : match.code,
       isNew: false,
     );
+    _aliasProducerLinkGuards(match.code, sent.code);
     _replace(match, sent);
     unawaited(persistLocalProducer(sent,
         first: first, last: last, clientId: match.code));
@@ -1474,7 +1486,7 @@ class SessionService extends GetxService {
           server.where((s) => _sameProducerIdentity(p, s)).length;
       if (identityHits == 1) return false;
       if ((p.isNew || (p.remoteId ?? '').isNotEmpty) &&
-          server.where((s) => _sameProducerAfterCoopFix(p, s)).length == 1) {
+          server.where((s) => _canLinkAfterCoopFix(p, s)).length == 1) {
         return false;
       }
       // Fiche déjà envoyée (dossier) : la garder tant que l'annuaire
@@ -1585,7 +1597,7 @@ class SessionService extends GetxService {
     if (local.isNew || (local.remoteId ?? '').isNotEmpty) {
       final relaxed = [
         for (final s in server)
-          if (_sameProducerAfterCoopFix(local, s)) s
+          if (_canLinkAfterCoopFix(local, s)) s
       ];
       if (relaxed.length == 1) return relaxed.single;
     }
@@ -1600,6 +1612,198 @@ class SessionService extends GetxService {
             a.name.trim().isNotEmpty;
     if (!sameName) return false;
     return _phonesCompatible(a.phone, b.phone);
+  }
+
+  /// Relie une fiche locale à un membre officiel seulement si ce membre
+  /// n'existait pas déjà avant la création, et si l'utilisateur n'a pas
+  /// dit que c'était une autre personne.
+  bool _canLinkAfterCoopFix(Producer local, Producer official) {
+    if (!_sameProducerAfterCoopFix(local, official)) return false;
+    if (_declaredDistinct(local, official)) return false;
+    if (_wasKnownMemberAtCreate(local, official)) return false;
+    if (_alreadySeparateLocalMember(local, official)) return false;
+    return true;
+  }
+
+  Set<String> _producerKeys(Producer p) => {
+        if (p.code.trim().isNotEmpty) p.code.trim(),
+        if ((p.remoteId ?? '').trim().isNotEmpty) p.remoteId!.trim(),
+        if ((p.dossierId ?? '').trim().isNotEmpty) p.dossierId!.trim(),
+      };
+
+  bool _keysOverlap(Set<String> a, Set<String> b) => a.any(b.contains);
+
+  Set<String> _guardKeysFor(Producer p) {
+    final keys = _producerKeys(p);
+    final out = <String>{};
+    for (final e in _knownMembersAtCreate.entries) {
+      if (keys.contains(e.key)) out.addAll(e.value);
+    }
+    return out;
+  }
+
+  bool _wasKnownMemberAtCreate(Producer local, Producer official) {
+    final localKnown = _guardKeysFor(local);
+    if (localKnown.isNotEmpty &&
+        _keysOverlap(localKnown, _producerKeys(official))) {
+      return true;
+    }
+    final officialKnown = _guardKeysFor(official);
+    if (officialKnown.isNotEmpty &&
+        _keysOverlap(officialKnown, _producerKeys(local))) {
+      return true;
+    }
+    return false;
+  }
+
+  bool _declaredDistinct(Producer a, Producer b) {
+    final aKeys = _producerKeys(a);
+    final bKeys = _producerKeys(b);
+    for (final key in aKeys) {
+      final marked = _distinctFrom[key];
+      if (marked != null && _keysOverlap(marked, bKeys)) return true;
+    }
+    for (final key in bKeys) {
+      final marked = _distinctFrom[key];
+      if (marked != null && _keysOverlap(marked, aKeys)) return true;
+    }
+    return false;
+  }
+
+  /// Un membre déjà affiché sous un autre code ne peut pas absorber une fiche.
+  bool _alreadySeparateLocalMember(Producer local, Producer official) {
+    final officialKeys = _producerKeys(official);
+    return producers.any((p) {
+      if (p.code == local.code) return false;
+      if ((local.remoteId ?? '').isNotEmpty && p.remoteId == local.remoteId) {
+        return false;
+      }
+      return _keysOverlap(_producerKeys(p), officialKeys);
+    });
+  }
+
+  void _loadProducerLinkGuards() {
+    _knownMembersAtCreate
+      ..clear()
+      ..addAll(_decodeGuardMap(_prefs.getString(_kKnownMembers)));
+    _distinctFrom
+      ..clear()
+      ..addAll(_decodeGuardMap(_prefs.getString(_kDistinctFrom)));
+  }
+
+  Map<String, Set<String>> _decodeGuardMap(String? raw) {
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final m = jsonDecode(raw);
+      if (m is! Map) return {};
+      return {
+        for (final e in m.entries)
+          '${e.key}': {
+            for (final x in (e.value is List ? e.value as List : const []))
+              if ('$x'.trim().isNotEmpty) '$x'.trim(),
+          },
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> _saveProducerLinkGuards() async {
+    await _prefs.setString(
+      _kKnownMembers,
+      jsonEncode({
+        for (final e in _knownMembersAtCreate.entries) e.key: e.value.toList(),
+      }),
+    );
+    await _prefs.setString(
+      _kDistinctFrom,
+      jsonEncode({
+        for (final e in _distinctFrom.entries) e.key: e.value.toList(),
+      }),
+    );
+  }
+
+  /// Photo des membres déjà présents, comme la liste d'avant pour les ventes.
+  void rememberKnownMembersAtCreate(String clientCode) {
+    final code = clientCode.trim();
+    if (code.isEmpty) return;
+    final known = <String>{
+      for (final p in producers)
+        if (p.code != code) ..._producerKeys(p),
+    };
+    _knownMembersAtCreate[code] = known;
+    unawaited(_saveProducerLinkGuards());
+  }
+
+  void rememberDistinctProducers(Producer created, Producer other) {
+    final a = _producerKeys(created);
+    final b = _producerKeys(other);
+    for (final key in a) {
+      _distinctFrom.putIfAbsent(key, () => <String>{}).addAll(b);
+    }
+    for (final key in b) {
+      _distinctFrom.putIfAbsent(key, () => <String>{}).addAll(a);
+    }
+    unawaited(_saveProducerLinkGuards());
+  }
+
+  void _aliasProducerLinkGuards(String from, String to) {
+    if (from.isEmpty || to.isEmpty || from == to) return;
+    final known = _knownMembersAtCreate[from];
+    if (known != null) _knownMembersAtCreate[to] = {...known};
+    final distinct = _distinctFrom[from];
+    if (distinct != null) {
+      _distinctFrom[to] = {...distinct};
+      for (final other in distinct) {
+        _distinctFrom.putIfAbsent(other, () => <String>{}).add(to);
+      }
+    }
+    unawaited(_saveProducerLinkGuards());
+  }
+
+  /// Retrouve une fiche même si le code local est devenu celui du dossier.
+  Producer? producerForAnyCode(String? code, {String? remoteId}) {
+    final needle = (code ?? '').trim();
+    final rid = (remoteId ?? '').trim();
+    return producers.firstWhereOrNull((p) =>
+        (needle.isNotEmpty &&
+            (p.code == needle ||
+                p.remoteId == needle ||
+                p.dossierId == needle)) ||
+        (rid.isNotEmpty && (p.remoteId == rid || p.dossierId == rid)));
+  }
+
+  Future<Producer?> producerForPhotoIssue({
+    String? clientCode,
+    String? mutationId,
+  }) async {
+    final direct = producerForAnyCode(clientCode);
+    if (direct != null) return direct;
+    if (!Get.isRegistered<OutboxService>()) return null;
+    final entry = await Get.find<OutboxService>().pendingProducerCreateFor(
+      clientCode: clientCode,
+      mutationId: mutationId,
+    );
+    if (entry == null) return producerForAnyCode(clientCode);
+    final payload = _payloadOf(entry);
+    final dossierId = '${payload['dossierId'] ?? ''}'.trim();
+    final fromPayload = producerForAnyCode(
+      '${payload['clientCode'] ?? clientCode ?? ''}',
+      remoteId: dossierId,
+    );
+    if (fromPayload != null) return fromPayload;
+    if (!Get.isRegistered<AppDatabase>()) return null;
+    final code = '${payload['clientCode'] ?? clientCode ?? ''}'.trim();
+    for (final row in await Get.find<AppDatabase>()
+        .allProducers(tenantId: _activeTenantId)) {
+      if (row.clientId == code ||
+          row.code == code ||
+          (dossierId.isNotEmpty && row.remoteId == dossierId)) {
+        return producerForAnyCode(row.code, remoteId: row.remoteId) ??
+            producerForAnyCode(row.clientId, remoteId: row.remoteId);
+      }
+    }
+    return null;
   }
 
   bool _sameProducerLink(Producer a, Producer b) =>
@@ -1845,6 +2049,7 @@ class SessionService extends GetxService {
       createdAt: DateTime.now(),
       remoteId: remoteId,
     );
+    rememberKnownMembersAtCreate(p.code);
     producers.insert(0, p);
     visit(p);
     createdToday.value++;
@@ -2793,8 +2998,9 @@ class SessionService extends GetxService {
           _iconForOutbox(e.entity),
           await _labelForOutbox(db, e, producerSession: producerSession),
           mutationId: e.clientMutationId,
-          unsure: err.contains('alreadyExistsUnsure') ||
-              err.contains('sans nouvel envoi automatique'),
+          unsure: _isUnsureOutboxError(err) &&
+              e.entity != 'producer' &&
+              e.entity != 'dossier',
           photoIssue: err.contains('PHOTO:'),
           clientCode: '${payload['clientCode'] ?? ''}'.trim().isEmpty
               ? null
@@ -2814,6 +3020,7 @@ class SessionService extends GetxService {
       ]);
       final sentRows = await db.recentSentOutbox();
       final sentItems = <PendingItem>[];
+      final seenCampaigns = <String>{};
       for (final e in sentRows) {
         if (!await db.outboxVisibleTo(
           entry: e,
@@ -2821,6 +3028,15 @@ class SessionService extends GetxService {
           accountId: account,
         )) {
           continue;
+        }
+        if (e.entity == 'me_campaign') {
+          final payload = _payloadOf(e);
+          final body = _bodyOf(payload);
+          final key =
+              '${body['name'] ?? payload['name'] ?? payload['id'] ?? payload['localId'] ?? e.clientMutationId}'
+                  .trim()
+                  .toLowerCase();
+          if (key.isNotEmpty && !seenCampaigns.add(key)) continue;
         }
         sentItems.add(PendingItem(
           _iconForOutbox(e.entity),
@@ -2884,30 +3100,43 @@ class SessionService extends GetxService {
         await db.isProducerScopedOutbox(e)) {
       return '$base · ${'offline.awaitAccount'.tr}';
     }
-    if (e.status == 'dead' || e.status == 'error') {
+    if (e.status == 'dead' ||
+        e.status == 'error' ||
+        (e.lastError ?? '').contains('DOSSIER_ASK_COOP') ||
+        (e.lastError ?? '').contains('PHOTO:')) {
       final hint = _humanOutboxError(e);
       return hint.isEmpty ? base : '$base · $hint';
     }
     return base;
   }
 
+  bool _isUnsureOutboxError(String raw) =>
+      raw.contains('UNSURE_ALREADY_EXISTS') ||
+      raw.contains('alreadyExistsUnsure') ||
+      raw.contains('sans nouvel envoi automatique');
+
   String _humanOutboxError(OutboxEntry e) {
     final raw = e.lastError ?? '';
-    if (raw.contains('alreadyExistsUnsure') ||
+    if (raw.contains('DOSSIER_ASK_COOP')) {
+      return 'offline.dossierAskCoop'.tr;
+    }
+    if (_isUnsureOutboxError(raw) ||
         raw.contains('CAMPAIGN_EXISTS') ||
         raw.contains('PLAN_EXISTS') ||
         raw.contains('409')) {
       return 'offline.alreadyExistsUnsure'.tr;
     }
     if (raw.contains('PHOTO:')) {
-      return raw.replaceFirst(RegExp(r'^attempt=\d+\|'), '').replaceFirst(
-            'PHOTO: ',
-            '',
-          );
+      return raw
+          .replaceFirst(RegExp(r'^attempt=\d+\|'), '')
+          .replaceFirst(RegExp(r'^(Bad state:\s*)+'), '')
+          .replaceFirst('PHOTO: ', '');
     }
     if (e.status == 'dead') return 'sync.dead'.tr;
     if (e.status == 'error') return 'sync.error'.tr;
-    final cleaned = raw.replaceFirst(RegExp(r'^attempt=\d+\|'), '');
+    final cleaned = raw
+        .replaceFirst(RegExp(r'^attempt=\d+\|'), '')
+        .replaceFirst(RegExp(r'^(Bad state:\s*)+'), '');
     if (cleaned.contains('ApiException') || cleaned.contains('HTTP_')) {
       return e.status == 'dead' ? 'sync.dead'.tr : 'sync.error'.tr;
     }
@@ -3922,7 +4151,11 @@ class SessionService extends GetxService {
         'me_plan' => 'plan',
         'dossier' || 'dossier_document' => 'dossier',
         'me_campaign' => 'campaign',
-        'me_producer' || 'me_piece' || 'producer' => 'record',
+        'me_producer' ||
+        'me_piece' ||
+        'producer' ||
+        'producer_piece' =>
+          'record',
         'commerce' => 'commerce',
         'correction' || 'me_correction' => 'correction',
         _ => 'other',
@@ -4000,6 +4233,15 @@ class SessionService extends GetxService {
         detail =
             '${payload['firstName'] ?? ''} ${payload['lastName'] ?? payload['clientCode'] ?? ''}'
                 .trim();
+      case 'producer_piece':
+        final code = '${payload['clientCode'] ?? ''}'.trim();
+        final remote = '${payload['remoteId'] ?? ''}'.trim();
+        final owner = producerForAnyCode(code, remoteId: remote);
+        detail = owner?.name ?? (code.isNotEmpty ? code : remote);
+        final kind = '${payload['kind'] ?? ''}'.trim();
+        if (kind.isNotEmpty) {
+          detail = detail.isEmpty ? kind : '$detail · $kind';
+        }
       case 'commerce':
         detail = '${body['label'] ?? payload['label'] ?? ''}'.trim();
       case 'correction':

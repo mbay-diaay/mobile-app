@@ -298,6 +298,8 @@ const Map<String, String> brouillonsWo = {
   'offline.sendAnyway': 'Yónnee ko ba tey',
   'offline.markReceived': 'Jot nañu ko',
   'offline.retakeCni': 'Jëlël bataaxal bi',
+  'offline.dossierAskCoop':
+      'Dosie bi leerul. laaj ko coopérative bi bala nga koy màndarga jot.',
   'prod.home.syncPending': '@n bind ci xaar yónnee. Bësal ngir xool.',
   'sync.title': 'Yónnee',
   'sync.allSent': 'Yónnee nañu lépp',

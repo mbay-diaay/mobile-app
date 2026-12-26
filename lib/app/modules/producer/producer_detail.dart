@@ -560,23 +560,31 @@ class ProducerDetailController extends GetxController {
       if (Get.isRegistered<OutboxService>()) {
         stored = await Get.find<OutboxService>()
             .persistCniPhoto(path, side: front ? 'front' : 'back');
+        final pendingCreate =
+            await Get.find<OutboxService>().pendingProducerCreateFor(
+          clientCode: p.value.code,
+          remoteId: remoteId,
+        );
         await Get.find<OutboxService>().replaceProducerCreatePhoto(
           clientCode: p.value.code,
           side: front ? 'cniFrontPath' : 'cniBackPath',
           path: stored,
+          remoteId: remoteId,
         );
-        await Get.find<OutboxService>().enqueueOrReplace(
-          clientMutationId:
-              'producer-piece:${p.value.code}:${front ? 'front' : 'back'}',
-          entity: 'producer_piece',
-          operation: 'upload',
-          payload: {
-            'remoteId': remoteId,
-            'clientCode': p.value.code,
-            'filePath': stored,
-            'kind': 'cni',
-          },
-        );
+        if (pendingCreate == null) {
+          await Get.find<OutboxService>().enqueueOrReplace(
+            clientMutationId:
+                'producer-piece:${p.value.code}:${front ? 'front' : 'back'}',
+            entity: 'producer_piece',
+            operation: 'upload',
+            payload: {
+              'remoteId': remoteId,
+              'clientCode': p.value.code,
+              'filePath': stored,
+              'kind': 'cni',
+            },
+          );
+        }
       }
       pieces.removeWhere((x) =>
           x['kind'] == 'cni' && x['id'] == 'local:${front ? 'front' : 'back'}');
@@ -589,6 +597,17 @@ class ProducerDetailController extends GetxController {
       await _cacheCurrentRecord();
       if (appOffline) {
         showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+        return;
+      }
+      if (Get.isRegistered<OutboxService>() &&
+          await Get.find<OutboxService>().pendingProducerCreateFor(
+                clientCode: p.value.code,
+                remoteId: remoteId,
+              ) !=
+              null) {
+        await Get.find<OutboxService>().flush();
+        await loadRecord();
+        showSuccess('Photo de la CNI ajoutée', p.value.name);
         return;
       }
       final ok = await _serverOk(

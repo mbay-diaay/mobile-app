@@ -655,18 +655,22 @@ void main() {
     await Get.find<SessionService>().refreshPendingFromOutbox();
     expect(
       Get.find<SessionService>().pending.any((e) => e.unsure),
-      isTrue,
+      isFalse,
     );
-    final id = Get.find<SessionService>()
-        .pending
-        .firstWhere((e) => e.unsure)
-        .mutationId!;
+    expect(
+      (await db.unfinishedOutbox()).where((e) => e.entity == 'producer'),
+      isNotEmpty,
+    );
+    final id = (await db.unfinishedOutbox())
+        .firstWhere((e) => e.entity == 'producer')
+        .clientMutationId;
     await Get.find<OutboxService>().markUnsureReceived(id);
     await Get.find<SessionService>().refreshPendingFromOutbox();
     expect(
-      Get.find<SessionService>().pending.where((e) => e.unsure),
-      isEmpty,
+      (await db.unfinishedOutbox()).where((e) => e.entity == 'producer'),
+      isNotEmpty,
     );
+    expect(api.storedDossiers.single['status'], 'brouillon');
   });
 
   test('R11. un plan déjà présent n’avale pas celui du producteur', () async {

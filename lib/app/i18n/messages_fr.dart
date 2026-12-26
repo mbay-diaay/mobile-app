@@ -343,6 +343,8 @@ const Map<String, String> messagesFr = {
   'offline.sendAnyway': 'Envoyer quand même',
   'offline.markReceived': 'Déjà reçue',
   'offline.retakeCni': 'Reprendre la photo',
+  'offline.dossierAskCoop':
+      'Le dossier n’est pas confirmé. Voyez avec la coopérative avant de le marquer reçu.',
   'prod.home.syncPending':
       '@n saisie en attente d’envoi. Touchez pour voir la file.',
   'sync.title': 'Synchronisation',

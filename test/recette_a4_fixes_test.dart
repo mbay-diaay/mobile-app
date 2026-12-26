@@ -408,7 +408,7 @@ void main() {
     expect(pending, isNotEmpty);
     expect(
       pending.first.lastError ?? '',
-      contains('sans nouvel envoi automatique'),
+      contains('DOSSIER_ASK_COOP'),
     );
   });
 

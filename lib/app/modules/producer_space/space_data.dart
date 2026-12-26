@@ -598,12 +598,17 @@ class ProducerSpace extends GetxController {
       campaigns.assignAll(campaignsRaw.map(Campaign.fromJson));
       expenses.removeWhere((e) => keepExp.any((k) => k.id == e.id));
       sales.removeWhere((s) => keepSales.any((k) => k.id == s.id));
-      // Un plan local encore en file ne doit pas doubler celui déjà reçu.
-      final keepPlansUnique = [
-        for (final p in keepPlans)
-          if (!plans.any((s) => _samePlanPeriod(p, s))) p
-      ];
-      plans.removeWhere((p) => keepPlansUnique.any((k) => k.id == p.id));
+      // Un plan local encore en file ne doit pas doubler celui déjà reçu,
+      // ni perdre ses cultures si la coopérative a déjà un plan.
+      final keepPlansUnique = <Plan>[];
+      for (final p in keepPlans) {
+        final i = plans.indexWhere((s) => _samePlanPeriod(p, s));
+        if (i < 0) {
+          keepPlansUnique.add(p);
+          continue;
+        }
+        plans[i] = _planWithMergedLines(plans[i], p);
+      }
       campaigns.removeWhere((c) => keepCamps.any((k) =>
           k.id == c.id ||
           (Get.isRegistered<SessionService>() &&
@@ -899,6 +904,29 @@ class ProducerSpace extends GetxController {
         a.campaign.trim().toLowerCase() == b.campaign.trim().toLowerCase();
   }
 
+  Plan _planWithMergedLines(Plan base, Plan extra) {
+    final keys = {
+      for (final l in base.lines)
+        '${l.crop}|${l.plotCode}|${l.raw['plotId'] ?? ''}'
+    };
+    final lines = [
+      for (final l in base.lines) l.raw,
+      for (final l in extra.lines)
+        if (keys.add('${l.crop}|${l.plotCode}|${l.raw['plotId'] ?? ''}')) l.raw,
+    ];
+    return Plan.fromJson({
+      'id': base.id.startsWith('local:') ? extra.id : base.id,
+      'campaign': base.campaign.isNotEmpty ? base.campaign : extra.campaign,
+      'campaignId':
+          base.campaignId.isNotEmpty ? base.campaignId : extra.campaignId,
+      'status': base.status,
+      'notes': base.notes.isNotEmpty ? base.notes : extra.notes,
+      'campaignScope': base.personal || extra.personal ? 'personnelle' : '',
+      'needsPeriod': base.needsPeriod && extra.needsPeriod,
+      'lines': lines,
+    });
+  }
+
   void _dedupePlans() {
     final kept = <Plan>[];
     final ordered = [...plans]..sort((a, b) {
@@ -907,7 +935,15 @@ class ProducerSpace extends GetxController {
         return aLocal.compareTo(bLocal);
       });
     for (final p in ordered) {
-      if (kept.any((k) => _samePlanPeriod(k, p))) continue;
+      final i = kept.indexWhere((k) => _samePlanPeriod(k, p));
+      if (i >= 0) {
+        final localish =
+            p.id.startsWith('local:') || kept[i].id.startsWith('local:');
+        if (localish) {
+          kept[i] = _planWithMergedLines(kept[i], p);
+        }
+        continue;
+      }
       kept.add(p);
     }
     if (kept.length != plans.length) {
@@ -1796,13 +1832,21 @@ class ProducerSpace extends GetxController {
       final remoteId = '${matches.first['id'] ?? ''}';
       if (remoteId.isEmpty) return;
       final i = plans.indexWhere((p) => p.id == localId);
-      if (i >= 0) {
-        plans[i] = Plan.fromJson({
-          ...matches.first,
-          'id': remoteId,
-          'campaign': campaign,
-          if (campaignId != null) 'campaignId': campaignId,
-        });
+      final localPlan = i >= 0 ? plans[i] : null;
+      final remotePlan = Plan.fromJson({
+        ...matches.first,
+        'id': remoteId,
+        'campaign': campaign,
+        if (campaignId != null) 'campaignId': campaignId,
+      });
+      if (localPlan != null) {
+        final localCrops = {for (final l in localPlan.lines) l.crop};
+        final remoteCrops = {for (final l in remotePlan.lines) l.crop};
+        if (!localCrops.every(remoteCrops.contains)) {
+          // Plan déjà présent avec d'autres cultures : ne pas écraser.
+          return;
+        }
+        plans[i] = _planWithMergedLines(remotePlan, localPlan);
       }
       if (Get.isRegistered<SessionService>()) {
         Get.find<SessionService>().reconcileLocalId(localId, remoteId);

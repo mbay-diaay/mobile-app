@@ -417,6 +417,7 @@ class NewProducerController extends GetxController {
     FocusManager.instance.primaryFocus?.unfocus();
     if (isEdit) return _saveEdit();
     final dup = _findDuplicate();
+    var otherPerson = false;
     if (dup != null) {
       final same = await Get.bottomSheet<bool>(
         PossibleDuplicateSheet(p: dup, enteredVillage: village.value),
@@ -430,17 +431,18 @@ class NewProducerController extends GetxController {
         Get.offNamed(Routes.producer, arguments: dup);
         return;
       }
+      otherPerson = true;
     }
     saving.value = true;
     try {
-      await _saveCreate();
+      await _saveCreate(distinctFrom: otherPerson ? dup : null);
     } catch (_) {
       saving.value = false;
       rethrow;
     }
   }
 
-  Future<void> _saveCreate() async {
+  Future<void> _saveCreate({Producer? distinctFrom}) async {
     final firstName = _cap(first.text);
     final lastName = _cap(last.text);
     var synced = false;
@@ -506,6 +508,9 @@ class NewProducerController extends GetxController {
       cniPhotos: hasCni,
       queueRemote: false,
     );
+    if (distinctFrom != null) {
+      session.rememberDistinctProducers(p, distinctFrom);
+    }
     final clientCode = p.code;
     final createPayload = <String, dynamic>{
       'firstName': firstName,

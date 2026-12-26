@@ -179,6 +179,10 @@ class OutboxService extends GetxService {
       entity: 'producer',
       payload: payload,
     );
+    final clientCode = '${payload['clientCode'] ?? ''}'.trim();
+    if (clientCode.isNotEmpty && Get.isRegistered<SessionService>()) {
+      Get.find<SessionService>().rememberKnownMembersAtCreate(clientCode);
+    }
     await _db.enqueueOutbox(
       clientMutationId: id,
       entity: 'producer',
@@ -858,15 +862,22 @@ class OutboxService extends GetxService {
 
   String _readableFlushError(OutboxEntry entry, Object e) {
     if (_looksAlreadyReceived(e)) {
-      return 'offline.alreadyExistsUnsure'.tr;
+      if (entry.entity == 'producer' || entry.entity == 'dossier') {
+        return 'DOSSIER_ASK_COOP';
+      }
+      return 'UNSURE_ALREADY_EXISTS';
     }
     if (e is ApiException) {
       final msg = e.userMessage.trim();
       if (msg.isNotEmpty) return msg;
     }
     final raw = e.toString();
-    if (raw.contains('WAIT:')) return raw;
-    return raw;
+    if (raw.contains('WAIT:')) {
+      return raw.replaceFirst(RegExp(r'^(Bad state:\s*)+'), '');
+    }
+    return raw
+        .replaceFirst(RegExp(r'^(Bad state:\s*)+'), '')
+        .replaceFirst('PHOTO: ', 'PHOTO: ');
   }
 
   Future<bool> _reconcileAlreadyReceived(OutboxEntry entry, Object e) async {
@@ -922,7 +933,7 @@ class OutboxService extends GetxService {
     if (e is! ApiException) return null;
     final d = e.details;
     if (d is Map) {
-      final id = d['id'] ?? d['campaignId'] ?? d['existingId'];
+      final id = d['id'] ?? d['planId'] ?? d['campaignId'] ?? d['existingId'];
       if (id != null && '$id'.isNotEmpty) return '$id';
     }
     return null;
@@ -996,10 +1007,71 @@ class OutboxService extends GetxService {
     final id = '${hit['id'] ?? ''}';
     final localId = payload['id'] as String? ?? payload['localId'] as String?;
     if (id.isEmpty || localId == null) return false;
+    final localLines = _planLinesOf(body['lines']);
+    final remoteLines = _planLinesOf(hit['lines']);
+    if (!_planLinesCovered(localLines, remoteLines)) {
+      // Le plan existait déjà avec d'autres cultures : on ajoute celles
+      // du producteur, on ne les efface pas.
+      final merged = _mergePlanLines(remoteLines, localLines);
+      await _client.patch('/me/plans/$id', body: {
+        'lines': merged,
+        if ('${body['notes'] ?? ''}'.trim().isNotEmpty) 'notes': body['notes'],
+      });
+      hit = {
+        ...hit,
+        'lines': merged,
+      };
+    }
     if (Get.isRegistered<SessionService>()) {
       Get.find<SessionService>().reconcileLocalId(localId, id);
     }
+    if (Get.isRegistered<ProducerSpace>()) {
+      final space = Get.find<ProducerSpace>();
+      final i = space.plans.indexWhere((p) => p.id == localId || p.id == id);
+      final mergedPlan = Plan.fromJson({
+        ...hit,
+        'id': id,
+        'campaign': body['campaign'] ?? hit['campaign'],
+        if ('${body['campaignId'] ?? ''}'.isNotEmpty)
+          'campaignId': body['campaignId'],
+      });
+      if (i >= 0) {
+        space.plans[i] = mergedPlan;
+      } else {
+        space.plans.insert(0, mergedPlan);
+      }
+      space.plans.removeWhere((p) => p.id == localId && p.id != id);
+    }
     return true;
+  }
+
+  List<Map<String, dynamic>> _planLinesOf(Object? raw) => [
+        for (final e in (raw is List ? raw : const []))
+          if (e is Map) Map<String, dynamic>.from(e),
+      ];
+
+  String _planLineKey(Map<String, dynamic> line) =>
+      '${'${line['crop'] ?? line['name'] ?? ''}'.trim().toLowerCase()}|'
+      '${'${line['plotId'] ?? line['plotCode'] ?? line['plotKey'] ?? ''}'.trim()}';
+
+  bool _planLinesCovered(
+      List<Map<String, dynamic>> local, List<Map<String, dynamic>> remote) {
+    if (local.isEmpty) return true;
+    final remoteKeys = {for (final l in remote) _planLineKey(l)};
+    return local.every((l) => remoteKeys.contains(_planLineKey(l)));
+  }
+
+  List<Map<String, dynamic>> _mergePlanLines(
+    List<Map<String, dynamic>> remote,
+    List<Map<String, dynamic>> local,
+  ) {
+    final out = [...remote];
+    final keys = {for (final l in out) _planLineKey(l)};
+    for (final line in local) {
+      final key = _planLineKey(line);
+      if (keys.add(key)) out.add(line);
+    }
+    return out;
   }
 
   Future<bool> _reconcilePlot(Map<String, dynamic> payload, Object e) async {
@@ -1240,6 +1312,11 @@ class OutboxService extends GetxService {
     if (matches.length != 1) return _LostLookup.unsure;
     final id = '${matches.first['id'] ?? ''}';
     if (id.isEmpty || localId == null) return _LostLookup.unsure;
+    final localLines = _planLinesOf(body['lines']);
+    final remoteLines = _planLinesOf(matches.first['lines']);
+    if (!_planLinesCovered(localLines, remoteLines)) {
+      return _LostLookup.unsure;
+    }
     if (Get.isRegistered<SessionService>()) {
       Get.find<SessionService>().reconcileLocalId(localId, id);
     }
@@ -1596,7 +1673,10 @@ class OutboxService extends GetxService {
             // Envoi parti sans liste, et la liste reste illisible :
             // ne pas renvoyer tout seul, garder la saisie visible.
             if (beforeUnknown && _listDeniedForCreate(e)) {
-              throw StateError('WAIT: ${'offline.alreadyExistsUnsure'.tr}');
+              throw StateError(
+                  entry.entity == 'producer' || entry.entity == 'dossier'
+                      ? 'WAIT: DOSSIER_ASK_COOP'
+                      : 'WAIT: UNSURE_ALREADY_EXISTS');
             }
             rethrow;
           }
@@ -1611,7 +1691,10 @@ class OutboxService extends GetxService {
             return;
           }
           if (outcome == _LostLookup.unsure) {
-            throw StateError('WAIT: ${'offline.alreadyExistsUnsure'.tr}');
+            throw StateError(
+                entry.entity == 'producer' || entry.entity == 'dossier'
+                    ? 'WAIT: DOSSIER_ASK_COOP'
+                    : 'WAIT: UNSURE_ALREADY_EXISTS');
           }
         }
         await notePostAttempted(entry.clientMutationId);
@@ -1878,6 +1961,21 @@ class OutboxService extends GetxService {
       throw StateError('Fichier photo introuvable');
     }
     final kind = payload['kind'] as String? ?? 'cni';
+    final pendingCreate = await pendingProducerCreateFor(
+      clientCode: clientCode,
+      remoteId: id,
+    );
+    if (pendingCreate != null) {
+      final createPayload =
+          jsonDecode(pendingCreate.payloadJson) as Map<String, dynamic>;
+      final dossierId = '${createPayload['dossierId'] ?? id}'.trim();
+      if (dossierId.isEmpty) {
+        throw StateError('WAIT: Photo en attente de dossier ($clientCode)');
+      }
+      await Get.find<ProducersService>()
+          .uploadDossierDocument(dossierId, filePath, kind: kind);
+      return;
+    }
     if (kind == 'photo') {
       await Get.find<ProducersService>().uploadPhoto(id, filePath);
     } else {
@@ -2365,22 +2463,93 @@ class OutboxService extends GetxService {
     }
   }
 
+  bool _producerCreateMatches(
+    Map<String, dynamic> payload, {
+    String? clientCode,
+    String? remoteId,
+    String? mutationId,
+    String? entryMutationId,
+  }) {
+    final codes = {
+      '${payload['clientCode'] ?? ''}'.trim(),
+      '${payload['dossierId'] ?? ''}'.trim(),
+      '${payload['remoteId'] ?? ''}'.trim(),
+    }..removeWhere((s) => s.isEmpty);
+    final needles = {
+      if ((clientCode ?? '').trim().isNotEmpty) clientCode!.trim(),
+      if ((remoteId ?? '').trim().isNotEmpty) remoteId!.trim(),
+    };
+    if (mutationId != null &&
+        entryMutationId != null &&
+        mutationId == entryMutationId) {
+      return true;
+    }
+    if (needles.isEmpty) return false;
+    if (needles.any(codes.contains)) return true;
+    if (Get.isRegistered<SessionService>()) {
+      final session = Get.find<SessionService>();
+      final p = session.producerForAnyCode(clientCode, remoteId: remoteId);
+      if (p != null) {
+        final keys = {
+          p.code,
+          if ((p.remoteId ?? '').isNotEmpty) p.remoteId!,
+          if ((p.dossierId ?? '').isNotEmpty) p.dossierId!,
+        };
+        if (keys.any(codes.contains)) return true;
+      }
+    }
+    return false;
+  }
+
+  Future<OutboxEntry?> pendingProducerCreateFor({
+    String? clientCode,
+    String? remoteId,
+    String? mutationId,
+  }) async {
+    for (final e in await _db.unfinishedOutbox()) {
+      if (e.entity != 'producer' || e.operation != 'create') continue;
+      final payload = jsonDecode(e.payloadJson) as Map<String, dynamic>;
+      if (_producerCreateMatches(
+        payload,
+        clientCode: clientCode,
+        remoteId: remoteId,
+        mutationId: mutationId,
+        entryMutationId: e.clientMutationId,
+      )) {
+        return e;
+      }
+    }
+    return null;
+  }
+
   /// Remplace une photo CNI disparue ou refusée, puis relance l'envoi.
   Future<void> replaceProducerCreatePhoto({
     required String clientCode,
     required String side,
     required String path,
+    String? remoteId,
+    String? mutationId,
   }) async {
     for (final e in await _db.unfinishedOutbox()) {
       if (e.entity != 'producer' || e.operation != 'create') continue;
       final payload = jsonDecode(e.payloadJson) as Map<String, dynamic>;
-      if ('${payload['clientCode'] ?? ''}' != clientCode) continue;
+      if (!_producerCreateMatches(
+        payload,
+        clientCode: clientCode,
+        remoteId: remoteId,
+        mutationId: mutationId,
+        entryMutationId: e.clientMutationId,
+      )) {
+        continue;
+      }
       payload[side] = path;
       final uploaded = [
         for (final s in (payload['uploadedSides'] as List? ?? const [])) '$s'
       ]..remove(side);
       payload['uploadedSides'] = uploaded;
-      await _db.updateOutboxPayload(e.id, jsonEncode(payload));
+      payload.remove('submitted');
+      await _db.updateOutboxPayload(
+          e.id, jsonEncode(_tagged(payload, accountId: e.accountId)));
       await _db.markOutbox(e.id,
           status: 'pending', attempts: 0, clearNextAttempt: true);
     }
@@ -2389,8 +2558,57 @@ class OutboxService extends GetxService {
   }
 
   /// Liste illisible après un envoi : l'utilisateur confirme que c'est déjà reçu.
+  /// Un dossier n'est jamais marqué reçu tant que photos et soumission
+  /// ne sont pas confirmées.
   Future<void> markUnsureReceived(String clientMutationId) async {
+    final existing = await _db.outboxByMutationId(clientMutationId);
+    if (existing != null &&
+        (existing.entity == 'producer' || existing.entity == 'dossier')) {
+      final payload = jsonDecode(existing.payloadJson) as Map<String, dynamic>;
+      if (payload['submitted'] != true) {
+        await _tryResumeDossier(existing, payload);
+        return;
+      }
+    }
     await markSent(clientMutationId);
+  }
+
+  Future<void> _tryResumeDossier(
+      OutboxEntry entry, Map<String, dynamic> payload) async {
+    var id = '${payload['dossierId'] ?? ''}'.trim();
+    if (id.isEmpty) {
+      try {
+        final found = await recoverLostDossier(
+          firstName: '${payload['firstName'] ?? ''}',
+          lastName: '${payload['lastName'] ?? ''}',
+          village: payload['village'] as String?,
+          phone: payload['phone'] as String?,
+          mutationId: entry.clientMutationId,
+        );
+        id = '${found?['dossierId'] ?? found?['id'] ?? ''}'.trim();
+      } catch (_) {
+        id = '';
+      }
+    }
+    if (id.isNotEmpty) {
+      try {
+        await _client.get('/dossiers/$id');
+        payload['dossierId'] = id;
+        await updatePayload(entry.clientMutationId, payload);
+        await _db.markOutbox(entry.id,
+            status: 'pending', attempts: 0, clearNextAttempt: true);
+        await flush();
+        return;
+      } catch (_) {
+        // Dossier illisible : on laisse la saisie visible.
+      }
+    }
+    await _db.markOutbox(entry.id,
+        status: 'error',
+        error: 'DOSSIER_ASK_COOP',
+        attempts: entry.attempts,
+        clearNextAttempt: true);
+    await _afterWrite();
   }
 
   /// Liste illisible après un envoi : renvoyer volontairement la saisie.

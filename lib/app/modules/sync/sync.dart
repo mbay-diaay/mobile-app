@@ -451,16 +451,16 @@ class SyncView extends GetView<SyncController> {
                                             await s.refreshPendingFromOutbox();
                                           }
                                         : null,
-                                    onRetakePhoto: it.photoIssue &&
-                                            (it.clientCode ?? '').isNotEmpty
-                                        ? () {
-                                            final code = it.clientCode!;
-                                            final p = s.producers
-                                                .firstWhereOrNull(
-                                                    (x) => x.code == code);
-                                            if (p != null) {
+                                    onRetakePhoto: it.photoIssue
+                                        ? () async {
+                                            final found =
+                                                await s.producerForPhotoIssue(
+                                              clientCode: it.clientCode,
+                                              mutationId: it.mutationId,
+                                            );
+                                            if (found != null) {
                                               Get.toNamed(Routes.producer,
-                                                  arguments: p);
+                                                  arguments: found);
                                             }
                                           }
                                         : null),
