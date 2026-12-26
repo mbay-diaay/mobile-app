@@ -29,6 +29,8 @@ class CampaignCarousel extends StatelessWidget {
     final d = Get.find<ProducerSpace>();
     final shell = Get.find<ProducerShellController>();
     return Obx(() {
+      d.plans.length;
+      d.sales.length;
       final running = d.campaigns.where((c) => c.running).toList();
       final upcoming =
           d.campaigns.where((c) => c.status == 'planifiée').toList();

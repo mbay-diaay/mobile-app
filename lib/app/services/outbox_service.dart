@@ -416,7 +416,6 @@ class OutboxService extends GetxService {
   }
 
   /// Marque `sent` dès qu'un appel direct a réussi (évite le rejeu au flush).
-  /// Une vente refusée puis corrigée sort aussi de « Refusé ».
   Future<void> markSent(String clientMutationId) async {
     try {
       bool match(OutboxEntry e) =>
@@ -428,15 +427,36 @@ class OutboxService extends GetxService {
           await _db.markOutbox(e.id, status: 'sent', clearNextAttempt: true);
         }
       }
+      await _afterWrite();
+    } catch (e) {
+      debugPrint('[ERROR][OutboxService.markSent] $e');
+    }
+  }
+
+  /// Une vente refusée puis corrigée sort de « Refusé » sans revenir dans
+  /// « Déjà envoyé » (sinon la correction y apparaît deux fois).
+  Future<void> markReplaced(String clientMutationId) async {
+    try {
+      bool match(OutboxEntry e) =>
+          e.clientMutationId == clientMutationId ||
+          e.clientMutationId.startsWith('$clientMutationId-');
+      final rows = await _db.unfinishedOutbox();
+      for (final e in rows) {
+        if (match(e)) {
+          await _db.markOutbox(e.id,
+              status: 'replaced', clearNextAttempt: true);
+        }
+      }
       final refused = await _db.recentRefusedOutbox(limit: 200);
       for (final e in refused) {
         if (match(e)) {
-          await _db.markOutbox(e.id, status: 'sent', clearNextAttempt: true);
+          await _db.markOutbox(e.id,
+              status: 'replaced', clearNextAttempt: true);
         }
       }
       await _afterWrite();
     } catch (e) {
-      debugPrint('[ERROR][OutboxService.markSent] $e');
+      debugPrint('[ERROR][OutboxService.markReplaced] $e');
     }
   }
 
@@ -630,7 +650,11 @@ class OutboxService extends GetxService {
         await Get.find<SessionService>().refreshPendingFromOutbox();
       }
       if (!_closed && Get.isRegistered<ProducerSpace>()) {
-        await Get.find<ProducerSpace>().absorbReconciledIds();
+        final space = Get.find<ProducerSpace>();
+        await space.absorbReconciledIds();
+        if (ok > 0 || space.error.value != null) {
+          unawaited(space.load());
+        }
       }
       if (!_closed) {
         soonestRetry ??= await _soonestDueRetry();
@@ -1001,11 +1025,29 @@ class OutboxService extends GetxService {
   bool _sameMoney(
       String entity, Map<String, dynamic> local, Map<String, dynamic> remote) {
     if (entity == 'me_sale') {
-      return '${local['crop'] ?? ''}' == '${remote['crop'] ?? ''}' &&
-          '${local['saleDate'] ?? ''}'.startsWith(_day(remote['saleDate'])) &&
-          '${local['quantityKg'] ?? ''}' == '${remote['quantityKg'] ?? ''}' &&
-          '${local['pricePerKgFcfa'] ?? ''}' ==
-              '${remote['pricePerKgFcfa'] ?? ''}';
+      String n(dynamic v) {
+        if (v == null) return '';
+        if (v is num) return '${v.round()}';
+        final s = '$v'.trim();
+        final parsed = num.tryParse(s);
+        return parsed == null ? s : '${parsed.round()}';
+      }
+
+      String t(dynamic v) => '${v ?? ''}'.trim();
+      bool sameField(String key, {bool numeric = false}) {
+        if (!remote.containsKey(key) || remote[key] == null) return true;
+        if (numeric) return n(local[key]) == n(remote[key]);
+        return t(local[key]) == t(remote[key]);
+      }
+
+      return t(local['crop']) == t(remote['crop']) &&
+          t(local['saleDate']).startsWith(_day(remote['saleDate'])) &&
+          n(local['quantityKg']) == n(remote['quantityKg']) &&
+          n(local['pricePerKgFcfa']) == n(remote['pricePerKgFcfa']) &&
+          sameField('paidFcfa', numeric: true) &&
+          sameField('buyer') &&
+          sameField('channel') &&
+          sameField('campaign');
     }
     return '${local['label'] ?? ''}' == '${remote['label'] ?? ''}' &&
         '${local['amountFcfa'] ?? ''}' == '${remote['amountFcfa'] ?? ''}' &&
@@ -1140,7 +1182,11 @@ class OutboxService extends GetxService {
         ? Map<String, dynamic>.from(payload['body'] as Map)
         : payload;
     final remote = await _pagedRows('/me/plans');
-    final campaignId = '${body['campaignId'] ?? ''}';
+    var campaignId = '${body['campaignId'] ?? ''}';
+    if (campaignId.startsWith('local:') && Get.isRegistered<SessionService>()) {
+      campaignId =
+          Get.find<SessionService>().remoteIdOf(campaignId) ?? campaignId;
+    }
     final campaign = '${body['campaign'] ?? ''}';
     final before = _knownBeforeOf(payload);
     final localId = payload['id'] as String? ?? payload['localId'] as String?;
@@ -1656,6 +1702,9 @@ class OutboxService extends GetxService {
       }
       if (id == null || id.startsWith('local:')) {
         throw StateError('WAIT: Dossier pas encore créé sur le serveur');
+      }
+      if (await _dossierPhotosPending(id)) {
+        throw StateError('WAIT: Photos CNI pas encore envoyées');
       }
       await _client.post('/dossiers/$id/submit', body: {});
       return;
@@ -2223,8 +2272,27 @@ class OutboxService extends GetxService {
         );
       }
     }
+    final cniMissing = [
+      for (final side in ['cniFrontPath', 'cniBackPath'])
+        if ((payload[side] as String?)?.isNotEmpty == true &&
+            !uploaded.contains(side))
+          side
+    ];
+    if (cniMissing.isNotEmpty || await _dossierPhotosPending(dossierId)) {
+      throw StateError('WAIT: Photos CNI pas encore envoyées');
+    }
     // Submit obligatoire : un échec laisse l'entrée pending pour reprendre ici.
     await svc.submit(dossierId);
+  }
+
+  Future<bool> _dossierPhotosPending(String dossierId) async {
+    for (final e in await _db.unfinishedOutbox()) {
+      if (e.entity != 'dossier_document' || e.operation != 'upload') continue;
+      final payload = jsonDecode(e.payloadJson);
+      if (payload is! Map) continue;
+      if ('${payload['dossierId'] ?? ''}' == dossierId) return true;
+    }
+    return false;
   }
 
   Future<void> _sendPlotValidate(Map<String, dynamic> payload) async {

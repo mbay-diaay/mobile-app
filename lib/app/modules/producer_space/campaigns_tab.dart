@@ -34,6 +34,23 @@ String _ha(double v) => v % 1 == 0
     ? v.toStringAsFixed(0)
     : v.toStringAsFixed(2).replaceAll('.', ',');
 
+String _runningLead(int running, int plans) {
+  if (running == 1 && plans == 1) {
+    return 'prod.campaigns.runningLeadOneBoth'.tr;
+  }
+  if (running == 1) {
+    return 'prod.campaigns.runningLeadOnePeriod'.trParams({'plans': '$plans'});
+  }
+  if (plans == 1) {
+    return 'prod.campaigns.runningLeadOnePlan'
+        .trParams({'running': '$running'});
+  }
+  return 'prod.campaigns.runningLead'.trParams({
+    'running': '$running',
+    'plans': '$plans',
+  });
+}
+
 /// Compte d'exploitation : charges, recettes, marge, filtrable par culture.
 class _OperatingAccount extends StatefulWidget {
   const _OperatingAccount();
@@ -179,10 +196,7 @@ class CampaignsTab extends StatelessWidget {
           title: 'prod.campaigns.title'.tr,
           summary: d.campaigns.isEmpty
               ? 'prod.campaigns.lead'.tr
-              : 'prod.campaigns.runningLead'.trParams({
-                  'running': '$running',
-                  'plans': '${d.plans.length}',
-                }),
+              : _runningLead(running, d.plans.length),
           loading: d.loading.value,
         );
       }),
@@ -256,6 +270,10 @@ class _CampaignListState extends State<_CampaignList> {
     final d = Get.find<ProducerSpace>();
     return Obx(() {
       d.plans.length;
+      for (final p in d.plans) {
+        p.lines.length;
+        p.campaignId;
+      }
       final all = d.campaigns.toList();
       final counts = [
         for (var f = 0; f < _filters.length; f++)

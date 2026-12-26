@@ -252,8 +252,22 @@ class Plan {
   final List<PlanLine> lines;
 
   /// Ce plan appartient-il à cette campagne ? (id d'abord, sinon le nom)
-  bool isFor(Campaign c) =>
-      campaignId.isNotEmpty ? campaignId == c.id : campaign == c.name;
+  /// Un id local encore en mémoire est rapproché de l'id serveur connu.
+  bool isFor(Campaign c) {
+    if (campaignId.isNotEmpty) {
+      if (campaignId == c.id) return true;
+      if (Get.isRegistered<SessionService>()) {
+        final mapped = Get.find<SessionService>().remoteIdOf(campaignId);
+        if (mapped != null && mapped == c.id) return true;
+        final campaignMapped = Get.find<SessionService>().remoteIdOf(c.id);
+        if (campaignMapped != null && campaignMapped == campaignId) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return campaign == c.name;
+  }
 
   double get areaHa => lines.fold(0, (s, l) => s + l.areaHa);
 }
@@ -584,17 +598,23 @@ class ProducerSpace extends GetxController {
       campaigns.assignAll(campaignsRaw.map(Campaign.fromJson));
       expenses.removeWhere((e) => keepExp.any((k) => k.id == e.id));
       sales.removeWhere((s) => keepSales.any((k) => k.id == s.id));
-      plans.removeWhere((p) => keepPlans.any((k) => k.id == p.id));
+      // Un plan local encore en file ne doit pas doubler celui déjà reçu.
+      final keepPlansUnique = [
+        for (final p in keepPlans)
+          if (!plans.any((s) => _samePlanPeriod(p, s))) p
+      ];
+      plans.removeWhere((p) => keepPlansUnique.any((k) => k.id == p.id));
       campaigns.removeWhere((c) => keepCamps.any((k) =>
           k.id == c.id ||
           (Get.isRegistered<SessionService>() &&
               Get.find<SessionService>().remoteIdOf(k.id) == c.id)));
       expenses.insertAll(0, keepExp);
       sales.insertAll(0, keepSales);
-      plans.insertAll(0, keepPlans);
+      plans.insertAll(0, keepPlansUnique);
       campaigns.insertAll(0, keepCamps);
       await _dropSentLocalMoney();
       _dedupeCampaigns();
+      _dedupePlans();
       _recomputeMoneyFromLocal();
       syncHeldPlanNotice();
       await loadFiche();
@@ -613,6 +633,11 @@ class ProducerSpace extends GetxController {
         final ok = await _restoreSnapshot();
         fromCache.value = ok;
         error.value = ok ? null : 'prod.home.offlineEmpty'.tr;
+      } else if (e.isRetryable) {
+        final ok = await _restoreSnapshot();
+        fromCache.value = ok;
+        error.value =
+            e.userMessage.trim().isEmpty ? 'Indisponible' : e.userMessage;
       } else {
         error.value = e.userMessage;
       }
@@ -671,6 +696,7 @@ class ProducerSpace extends GetxController {
       await _dropSentLocalMoney();
       _recomputeMoneyFromLocal();
       _dedupeCampaigns();
+      _dedupePlans();
       final refusal = m['lastExpenseRefusal'];
       if (refusal is Map) {
         lastExpenseRefusalNotice.value =
@@ -802,6 +828,7 @@ class ProducerSpace extends GetxController {
     await _dropSentLocalMoney();
     _recomputeMoneyFromLocal();
     _dedupeCampaigns();
+    _dedupePlans();
     await _persistSnapshotNow();
   }
 
@@ -826,6 +853,65 @@ class ProducerSpace extends GetxController {
           else
             c
       ]);
+      plans.assignAll([
+        for (final p in plans) _remapPlanIds(p, session),
+      ]);
+    }
+    _dedupePlans();
+  }
+
+  Plan _remapPlanIds(Plan p, SessionService session) {
+    final id = p.id.startsWith('local:') ? session.remoteIdOf(p.id) : null;
+    final campaignId = p.campaignId.startsWith('local:')
+        ? session.remoteIdOf(p.campaignId)
+        : null;
+    if (id == null && campaignId == null) return p;
+    return Plan.fromJson({
+      'id': id ?? p.id,
+      'campaign': p.campaign,
+      'campaignId': campaignId ?? p.campaignId,
+      'status': p.status,
+      'notes': p.notes,
+      'campaignScope': p.personal ? 'personnelle' : '',
+      'needsPeriod': p.needsPeriod,
+      'lines': [for (final l in p.lines) l.raw],
+    });
+  }
+
+  bool _samePlanPeriod(Plan a, Plan b) {
+    if (a.id == b.id) return true;
+    if (Get.isRegistered<SessionService>()) {
+      final session = Get.find<SessionService>();
+      final aRemote = session.remoteIdOf(a.id);
+      final bRemote = session.remoteIdOf(b.id);
+      if (aRemote != null && aRemote == b.id) return true;
+      if (bRemote != null && bRemote == a.id) return true;
+    }
+    if (a.campaignId.isNotEmpty && b.campaignId.isNotEmpty) {
+      if (a.campaignId == b.campaignId) return true;
+      if (Get.isRegistered<SessionService>()) {
+        final session = Get.find<SessionService>();
+        if (session.remoteIdOf(a.campaignId) == b.campaignId) return true;
+        if (session.remoteIdOf(b.campaignId) == a.campaignId) return true;
+      }
+    }
+    return a.campaign.trim().isNotEmpty &&
+        a.campaign.trim().toLowerCase() == b.campaign.trim().toLowerCase();
+  }
+
+  void _dedupePlans() {
+    final kept = <Plan>[];
+    final ordered = [...plans]..sort((a, b) {
+        final aLocal = a.id.startsWith('local:') ? 1 : 0;
+        final bLocal = b.id.startsWith('local:') ? 1 : 0;
+        return aLocal.compareTo(bLocal);
+      });
+    for (final p in ordered) {
+      if (kept.any((k) => _samePlanPeriod(k, p))) continue;
+      kept.add(p);
+    }
+    if (kept.length != plans.length) {
+      plans.assignAll(kept);
     }
   }
 
@@ -1201,7 +1287,7 @@ class ProducerSpace extends GetxController {
     if (replaceId.isNotEmpty) {
       sales.removeWhere((s) => s.id == replaceId);
       if (Get.isRegistered<OutboxService>()) {
-        await Get.find<OutboxService>().markSent(replaceId);
+        await Get.find<OutboxService>().markReplaced(replaceId);
       }
       clearSaleRefusal();
     }
@@ -1446,7 +1532,8 @@ class ProducerSpace extends GetxController {
             operation: 'status',
             payload: {
               'id': id,
-              'body': {'status': 'en cours'},
+              'name': name,
+              'body': {'status': 'en cours', 'name': name},
             },
           );
           Get.find<OutboxService>().scheduleRetrySoon();
@@ -1675,7 +1762,46 @@ class ProducerSpace extends GetxController {
     } on ApiException catch (e) {
       if (e.code == 'PLAN_EXISTS') rethrow;
       if (!e.isRetryable) rethrow;
+      await _reconcileLostPlan(localId, campaign, campaignId);
       _retryOutboxSoon();
+    }
+  }
+
+  Future<void> _reconcileLostPlan(
+      String localId, String campaign, String? campaignId) async {
+    try {
+      final remote = await _api.plans();
+      final matches = [
+        for (final row in remote)
+          if ((campaignId != null &&
+                  campaignId.isNotEmpty &&
+                  '${row['campaignId'] ?? ''}' == campaignId) ||
+              '${row['campaign'] ?? ''}'.trim().toLowerCase() ==
+                  campaign.trim().toLowerCase())
+            row
+      ];
+      if (matches.length != 1) return;
+      final remoteId = '${matches.first['id'] ?? ''}';
+      if (remoteId.isEmpty) return;
+      final i = plans.indexWhere((p) => p.id == localId);
+      if (i >= 0) {
+        plans[i] = Plan.fromJson({
+          ...matches.first,
+          'id': remoteId,
+          'campaign': campaign,
+          if (campaignId != null) 'campaignId': campaignId,
+        });
+      }
+      if (Get.isRegistered<SessionService>()) {
+        Get.find<SessionService>().reconcileLocalId(localId, remoteId);
+      }
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().markSent('me-plan:$localId');
+      }
+      _dedupePlans();
+      await _persistSnapshotNow();
+    } catch (e) {
+      debugPrint('[ERROR][ProducerSpace.reconcileLostPlan] $e');
     }
   }
 
@@ -1791,7 +1917,8 @@ class ProducerSpace extends GetxController {
         operation: 'status',
         payload: {
           'id': c.id,
-          'body': {'status': status},
+          'name': c.name,
+          'body': {'status': status, 'name': c.name},
         },
       );
     }

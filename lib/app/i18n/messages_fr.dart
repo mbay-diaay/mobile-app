@@ -230,11 +230,16 @@ const Map<String, String> messagesFr = {
   'prod.logoutConfirmCta': 'Se déconnecter',
   'prod.logoutUnsentTitle': 'Des saisies ne sont pas encore envoyées',
   'prod.logoutUnsentSub':
-      '@n saisie(s) ne sont pas encore parties. Vous pouvez les envoyer avant de vous déconnecter.',
+      '@n saisies ne sont pas encore parties. Vous pouvez les envoyer avant de vous déconnecter.',
+  'prod.logoutUnsentSubOne':
+      '1 saisie n\'est pas encore partie. Vous pouvez l\'envoyer avant de vous déconnecter.',
   'prod.logoutSendFirst': 'Envoyer avant',
-  'prod.logoutAnyway': 'Continuer',
+  'prod.logoutAnyway': 'Se déconnecter sans envoyer',
+  'prod.logoutNoNetwork': 'Pas de réseau, envoi impossible',
   'prod.logoutConfirmUnsent':
-      '@n saisie(s) ne sont pas encore envoyées. La session et les données de ce téléphone seront effacées, y compris ces saisies.',
+      '@n saisies ne sont pas encore envoyées. La session et les données de ce téléphone seront effacées, y compris ces saisies.',
+  'prod.logoutConfirmUnsentOne':
+      '1 saisie n\'est pas encore envoyée. La session et les données de ce téléphone seront effacées, y compris cette saisie.',
 
   // PIN
   'pin.choose': 'Choisissez un code PIN',
@@ -580,14 +585,14 @@ const Map<String, String> messagesFr = {
   'prod.money.expenseRefused':
       'Cette charge a été refusée. Elle ne compte plus dans vos totaux.',
   'prod.money.expenseRefusedDetail':
-      'Charge refusée : @amount pour @crop. @reason. Corrigez la saisie puis renvoyez-la.',
+      'Charge refusée : @amount pour @crop. @reason Corrigez la saisie puis renvoyez-la.',
   'prod.money.expenseRefusedCropUnknown': 'une culture',
   'prod.money.expenseCorrect': 'Corriger et renvoyer',
   'prod.money.expenseDismiss': 'Masquer ce message',
   'prod.money.saleRefused':
       'Cette vente a été refusée. Elle ne compte plus dans vos recettes.',
   'prod.money.saleRefusedDetail':
-      'Vente refusée : @amount pour @crop. @reason. Corrigez la saisie puis renvoyez-la.',
+      'Vente refusée : @amount pour @crop. @reason Corrigez la saisie puis renvoyez-la.',
 
   // Parcelles / campagnes chrome
   'prod.plots.title': 'Mes parcelles',
@@ -604,7 +609,10 @@ const Map<String, String> messagesFr = {
   'prod.plots.localSent': 'Déjà envoyées à la coopérative.',
   'prod.campaigns.title': 'Planifier mes cultures',
   'prod.campaigns.lead': 'Quoi semer, charges, recettes et marge',
-  'prod.campaigns.runningLead': '@running période(s) en cours, @plans plan(s)',
+  'prod.campaigns.runningLead': '@running périodes en cours, @plans plans',
+  'prod.campaigns.runningLeadOnePeriod': '1 période en cours, @plans plans',
+  'prod.campaigns.runningLeadOnePlan': '@running périodes en cours, 1 plan',
+  'prod.campaigns.runningLeadOneBoth': '1 période en cours, 1 plan',
   'prod.campaigns.empty': 'Pas encore de période',
   'prod.campaigns.emptyHint':
       'Vous pouvez planifier vos cultures dès qu\'une période est ouverte, par vous ou par la coopérative.',

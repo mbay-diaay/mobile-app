@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -69,6 +70,9 @@ class NewProducerController extends GetxController {
   final _picker = ImagePicker();
   final saving = false.obs;
 
+  /// `null` tant que le serveur n'a pas été interrogé.
+  final serverReachable = RxnBool();
+
   @override
   void onInit() {
     super.onInit();
@@ -83,6 +87,22 @@ class NewProducerController extends GetxController {
       _loadForEdit();
     } else {
       _loadOrgs();
+    }
+    unawaited(_probeServer());
+  }
+
+  Future<void> _probeServer() async {
+    if (!Get.isRegistered<NetworkService>() ||
+        !Get.find<NetworkService>().online.value) {
+      serverReachable.value = false;
+      return;
+    }
+    try {
+      await Get.find<ApiClient>().get('/me');
+      serverReachable.value = true;
+    } catch (e) {
+      debugPrint('[ERROR][NewProducer.probeServer] $e');
+      serverReachable.value = false;
     }
   }
 
@@ -592,7 +612,7 @@ class NewProducerController extends GetxController {
               () => producersApi.uploadDossierDocument(serverId!, path,
                   kind: kind),
               title: 'Pièce non envoyée',
-              acceptNetworkAsSuccess: true);
+              acceptNetworkAsSuccess: false);
           if (!sent) {
             photoFailed = true;
             if (Get.isRegistered<OutboxService>()) {
@@ -615,15 +635,20 @@ class NewProducerController extends GetxController {
               if (terrainPath != null) 'terrainPath': terrainPath,
             });
           }
-          try {
-            producerId = await producersApi.submit(serverId);
-            await markOutboxSent();
-          } on ApiException catch (e) {
-            submitProblem = e.userMessage;
-            // Dossier déjà créé : l'outbox reprendra submit, pas un nouveau POST.
-            if (e.isRetryable) {
-              submitProblem =
-                  'Réseau coupé : dossier en brouillon, finalisation au retour.';
+          if (photoFailed) {
+            submitProblem =
+                'Photos CNI pas encore envoyées : le dossier reste en brouillon.';
+          } else {
+            try {
+              producerId = await producersApi.submit(serverId);
+              await markOutboxSent();
+            } on ApiException catch (e) {
+              submitProblem = e.userMessage;
+              // Dossier déjà créé : l'outbox reprendra submit, pas un nouveau POST.
+              if (e.isRetryable) {
+                submitProblem =
+                    'Réseau coupé : dossier en brouillon, finalisation au retour.';
+              }
             }
           }
         }
@@ -730,18 +755,28 @@ class NewProducerView extends GetView<NewProducerController> {
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 12, vertical: 6),
                           )
-                        : Obx(() => Chip2(
-                              label: net.online.value
-                                  ? 'En ligne · statut « recensé »'
-                                  : 'Sans réseau · statut « recensé »',
-                              icon: net.online.value
+                        : Obx(() {
+                            final online = net.online.value &&
+                                controller.serverReachable.value == true;
+                            final waiting = net.online.value &&
+                                controller.serverReachable.value == null;
+                            return Chip2(
+                              label: waiting
+                                  ? 'Vérification du serveur · statut « recensé »'
+                                  : (online
+                                      ? 'En ligne · statut « recensé »'
+                                      : (net.online.value
+                                          ? 'Serveur injoignable · statut « recensé »'
+                                          : 'Sans réseau · statut « recensé »')),
+                              icon: online
                                   ? Symbols.wifi_rounded
                                   : Symbols.wifi_off_rounded,
                               bg: AppColors.forest,
                               fg: Colors.white,
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 12, vertical: 6),
-                            )),
+                            );
+                          }),
                   )),
                   const SizedBox(height: 18),
                   item(Row(children: [

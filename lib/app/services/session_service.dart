@@ -1467,6 +1467,10 @@ class SessionService extends GetxService {
       final identityHits =
           server.where((s) => _sameProducerIdentity(p, s)).length;
       if (identityHits == 1) return false;
+      if (p.isNew &&
+          server.where((s) => _sameProducerAfterCoopFix(p, s)).length == 1) {
+        return false;
+      }
       // Fiche déjà envoyée (dossier) : la garder tant que l'annuaire
       // officiel ne l'a pas encore reconnue.
       return p.isNew || id.isNotEmpty;
@@ -1572,7 +1576,24 @@ class SessionService extends GetxService {
         if (_sameProducerIdentity(local, s)) s
     ];
     if (hits.length == 1) return hits.single;
+    if (local.isNew) {
+      final relaxed = [
+        for (final s in server)
+          if (_sameProducerAfterCoopFix(local, s)) s
+      ];
+      if (relaxed.length == 1) return relaxed.single;
+    }
     return null;
+  }
+
+  /// Après validation, la coopérative peut corriger village, sexe ou âge.
+  /// Le nom et le téléphone restent la preuve d'identité, jamais le nom seul.
+  bool _sameProducerAfterCoopFix(Producer a, Producer b) {
+    final sameName =
+        a.name.trim().toLowerCase() == b.name.trim().toLowerCase() &&
+            a.name.trim().isNotEmpty;
+    if (!sameName) return false;
+    return _phonesCompatible(a.phone, b.phone);
   }
 
   bool _sameProducerLink(Producer a, Producer b) =>
@@ -1719,17 +1740,13 @@ class SessionService extends GetxService {
   Producer _keepLocalProducer(Producer? local, Producer server) {
     if (local == null) return server;
     if (local.isNew) {
+      // La fiche officielle (éventuellement corrigée à la validation) l'emporte.
       return server.copyWith(
-        name: local.name,
-        initials: local.initials,
-        village: local.village,
-        phone: local.phone,
-        sex: local.sex,
-        org: local.org,
-        age: local.age,
         archived: local.archived,
-        isNew: true,
-        remoteId: local.remoteId ?? server.remoteId,
+        isNew: false,
+        remoteId: (server.remoteId ?? '').isNotEmpty
+            ? server.remoteId
+            : local.remoteId,
       );
     }
     return server.copyWith(

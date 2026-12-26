@@ -186,14 +186,19 @@ class _ProfileTabState extends State<ProfileTab> {
     if (unsent > 0) {
       final sendFirst = await confirmSheet(
         title: 'prod.logoutUnsentTitle'.tr,
-        message: 'prod.logoutUnsentSub'.trParams({'n': '$unsent'}),
+        message: unsent == 1
+            ? 'prod.logoutUnsentSubOne'.tr
+            : 'prod.logoutUnsentSub'.trParams({'n': '$unsent'}),
         confirmLabel: 'prod.logoutSendFirst'.tr,
         cancelLabel: 'prod.logoutAnyway'.tr,
         icon: Symbols.cloud_upload_rounded,
       );
       if (sendFirst) {
-        if (Get.isRegistered<OutboxService>() &&
-            Get.find<NetworkService>().online.value) {
+        final online = Get.isRegistered<NetworkService>() &&
+            Get.find<NetworkService>().online.value;
+        if (!online) {
+          showToast('prod.logoutNoNetwork'.tr, icon: Symbols.cloud_off_rounded);
+        } else if (Get.isRegistered<OutboxService>()) {
           await Get.find<OutboxService>().flush();
         }
         unsent = await _unsentCount();
@@ -202,7 +207,9 @@ class _ProfileTabState extends State<ProfileTab> {
     final ok = await confirmSheet(
       title: 'prod.logoutConfirm'.tr,
       message: unsent > 0
-          ? 'prod.logoutConfirmUnsent'.trParams({'n': '$unsent'})
+          ? (unsent == 1
+              ? 'prod.logoutConfirmUnsentOne'.tr
+              : 'prod.logoutConfirmUnsent'.trParams({'n': '$unsent'}))
           : 'prod.logoutConfirmSub'.tr,
       confirmLabel: 'prod.logoutConfirmCta'.tr,
       icon: Symbols.logout_rounded,

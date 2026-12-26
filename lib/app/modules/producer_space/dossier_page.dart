@@ -637,6 +637,31 @@ class _DossierController extends GetxController {
         showToast('offline.awaitAccount'.tr, icon: Symbols.cloud_off_rounded);
         return;
       }
+      if (Get.isRegistered<OutboxService>()) {
+        final pendingDocs = [
+          for (final e in await Get.find<AppDatabase>().unfinishedOutbox())
+            if (e.entity == 'dossier_document') e
+        ];
+        var photosPending = false;
+        for (final e in pendingDocs) {
+          try {
+            final payload = jsonDecode(e.payloadJson);
+            if (payload is Map && '${payload['dossierId'] ?? ''}' == c.id) {
+              photosPending = true;
+              break;
+            }
+          } catch (_) {
+            // Payload illisible : on bloque la soumission plutôt que d'envoyer trop tôt.
+            photosPending = true;
+            break;
+          }
+        }
+        if (photosPending) {
+          showToast('Envoyez d\'abord les photos de la CNI',
+              icon: Symbols.error_rounded);
+          return;
+        }
+      }
       await _me.submitDossier(c.id);
       if (Get.isRegistered<OutboxService>()) {
         await Get.find<OutboxService>().markSent('dossier-submit:${c.id}');

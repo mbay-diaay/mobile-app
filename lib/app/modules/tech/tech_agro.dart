@@ -99,9 +99,12 @@ class _TechAgroBrowsePageState extends State<TechAgroBrowsePage> {
             _loading
                 ? null
                 : _campaigns.where((c) => _s(c['status']) == 'en cours').length,
-            'campagnes en cours',
+            _campaigns.where((c) => _s(c['status']) == 'en cours').length == 1
+                ? 'campagne en cours'
+                : 'campagnes en cours',
             accent: true),
-        _HeadStat(_loading ? null : _plans.length, 'plans'),
+        _HeadStat(_loading ? null : _plans.length,
+            _plans.length == 1 ? 'plan' : 'plans'),
         _HeadStat(_loading ? null : _area.round(), 'hectares prévus'),
       ],
       children: [

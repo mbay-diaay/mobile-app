@@ -1145,7 +1145,7 @@ void main() {
     final session = Get.find<SessionService>();
     await session.refreshPendingFromOutbox();
     final labels = session.pending.map((p) => p.label).join(' | ');
-    expect(labels, contains('Charge'));
+    expect(labels, contains('Njëg'));
     expect(labels, contains('Jaay'));
     expect(labels, contains('Tool'));
     expect(labels, isNot(contains('Vente')));

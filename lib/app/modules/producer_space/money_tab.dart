@@ -16,6 +16,12 @@ import 'producer_shell.dart';
 import 'space_data.dart';
 import 'space_widgets.dart';
 
+String _reasonSentence(String raw) {
+  final t = raw.trim();
+  if (t.isEmpty) return t;
+  return t.endsWith('.') ? t : '$t.';
+}
+
 /// Onglet « Finance » : mes charges, mes ventes (avec leur état), mes crédits.
 class MoneyTab extends StatelessWidget {
   const MoneyTab({super.key});
@@ -302,7 +308,7 @@ class _ExpenseRefusalBanner extends StatelessWidget {
                     'crop': notice.crop.isEmpty
                         ? 'prod.money.expenseRefusedCropUnknown'.tr
                         : notice.crop,
-                    'reason': notice.reason,
+                    'reason': _reasonSentence(notice.reason),
                   }),
                   style: jakarta(13.5,
                       weight: FontWeight.w700,
@@ -841,7 +847,7 @@ class _SaleRefusalBanner extends StatelessWidget {
                     'crop': notice.crop.isEmpty
                         ? 'prod.money.expenseRefusedCropUnknown'.tr
                         : notice.crop,
-                    'reason': notice.reason,
+                    'reason': _reasonSentence(notice.reason),
                   }),
                   style: jakarta(13.5,
                       weight: FontWeight.w700,

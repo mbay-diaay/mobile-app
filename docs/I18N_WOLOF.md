@@ -7,6 +7,7 @@ Infra de base : `lib/app/i18n/` + `LocaleService` + Profil › Langue. Voir auss
 
 - **FR** = source (`messages_fr.dart`).
 - **WO** = brouillons affichables (`messages_wo.dart` / `brouillonsWo`) ; **pas** de traduction « officielle » sans relecture locuteur.
+- Recette C11 (déc. 2026) : les clés encore en français ont reçu un brouillon wolof. **Un locuteur wolof doit relire** ces textes avant toute mise en production.
 - Clé manquante → retombe sur le FR (pas de pseudo `[~~~]`).
 - Labels métier (cultures, catégories finance, mois…) : `lib/app/i18n/domain_labels.dart`.
 - Couverture : `test/i18n_wo_coverage_test.dart` (clés FR présentes en WO).
