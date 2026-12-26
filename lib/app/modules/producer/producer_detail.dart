@@ -611,7 +611,11 @@ class ProducerDetailController extends GetxController {
         return;
       }
       final ok = await _serverOk(
-        () => Get.find<ProducersService>().uploadCniPhoto(remoteId, stored),
+        () async {
+          final api = Get.find<ProducersService>();
+          await api.uploadPieceForFiche(remoteId, stored);
+          await api.submitIfDraft(remoteId);
+        },
         title: 'Photo non envoyée',
       );
       if (ok) {
@@ -678,7 +682,7 @@ class ProducerDetailController extends GetxController {
       }
       final api = Get.find<ProducersService>();
       final ok = await _serverOk(() async {
-        await api.uploadCniPhoto(remoteId, stored, kind: kind);
+        await api.uploadPieceForFiche(remoteId, stored, kind: kind);
         await api.deletePiece(remoteId, piece['id']!);
       }, title: 'Pièce non remplacée');
       if (ok) {

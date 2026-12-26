@@ -300,6 +300,12 @@ const Map<String, String> brouillonsWo = {
   'offline.retakeCni': 'Jëlël bataaxal bi',
   'offline.dossierAskCoop':
       'Dosie bi leerul. laaj ko coopérative bi bala nga koy màndarga jot.',
+  'offline.dossierConfirm':
+      'Dosie bu jege feeñ na. Dëggal bala ngay yónnee nataal yi.',
+  'offline.dossierThisOne': 'Dosie bii la',
+  'offline.dossierNotThis': 'Du moom',
+  'offline.dossierAlreadySubmitted':
+      'Dosie bi yónnee nañu ko ba noppi : mëneesul yokk nataal.',
   'prod.home.syncPending': '@n bind ci xaar yónnee. Bësal ngir xool.',
   'sync.title': 'Yónnee',
   'sync.allSent': 'Yónnee nañu lépp',

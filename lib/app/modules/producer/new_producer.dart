@@ -534,6 +534,7 @@ class NewProducerController extends GetxController {
         if (portraitPath != null) 'portraitPath': portraitPath,
         if (terrainPath != null) 'terrainPath': terrainPath,
       });
+      Get.find<OutboxService>().holdForScreen(outboxMutationId);
     }
 
     Future<void> markOutboxSent() async {
@@ -547,141 +548,162 @@ class NewProducerController extends GetxController {
       }
     }
 
-    if (producersApi.canReachServer) {
-      Map<String, dynamic>? remote;
-      try {
-        if (outboxMutationId != null && Get.isRegistered<OutboxService>()) {
-          await Get.find<OutboxService>().noteSendAttempted(outboxMutationId);
-        }
-        remote = await createDraft();
-      } on ApiException catch (e) {
-        if (e.isRetryable &&
-            outboxMutationId != null &&
-            Get.isRegistered<OutboxService>()) {
-          remote = await Get.find<OutboxService>().recoverLostDossier(
-            firstName: firstName,
-            lastName: lastName,
-            village: village.value,
-            phone: phone.text,
-            mutationId: outboxMutationId,
-          );
-          if (remote == null) {
-            Get.find<OutboxService>().retryAfterPanne();
-          }
-        } else if (!e.isRetryable) {
-          final created = await runWithRetry(() async {
-            if (outboxMutationId != null && Get.isRegistered<OutboxService>()) {
-              remote = await Get.find<OutboxService>().recoverLostDossier(
-                firstName: firstName,
-                lastName: lastName,
-                village: village.value,
-                phone: phone.text,
-                mutationId: outboxMutationId,
-              );
-              if (remote != null) return;
-            }
-            remote = await createDraft();
-          }, title: 'Dossier non enregistré', acceptNetworkAsSuccess: true);
-          if (!created && remote == null) {
-            saving.value = false;
-            Get.offNamed(Routes.success, arguments: {
-              'title': 'Fiche enregistrée',
-              'sub':
-                  '${p.name} · ${p.code}.\nGardée sur le téléphone, envoi dès le réseau.',
-              'cta': 'Voir la fiche',
-              'route': Routes.producer,
-              'args': p,
-            });
-            return;
-          }
-        }
-        // Panne : outbox déjà en file — succès local, reprise sans fermer l'app.
-      }
-      if (remote != null) {
-        synced = true;
-        serverCode = remote!['code'] as String?;
-        serverId = (remote!['dossierId'] ?? remote!['id']) as String?;
-        // Garde le dossierId même si submit échoue ensuite.
-        if (serverId != null) {
-          final withDossier = p.copyWith(
-            remoteId: serverId,
-            isNew: false,
-            code: (serverCode != null && serverCode.isNotEmpty)
-                ? serverCode
-                : p.code,
-          );
-          final i = session.producers.indexWhere((x) => x.code == p.code);
-          if (i >= 0) session.producers[i] = withDossier;
-          p = withDossier;
-          await session.persistLocalProducer(p,
-              first: firstName, last: lastName, clientId: clientCode);
-        }
-        for (final (path, kind) in [
-          (frontPath ?? cniFront.value, 'cni'),
-          (backPath ?? cniBack.value, 'cni'),
-          (portraitPath, 'photo'),
-          (terrainPath, 'terrain'),
-        ]) {
-          if (serverId == null || path == null) continue;
-          final sent = await runWithRetry(
-              () => producersApi.uploadDossierDocument(serverId!, path,
-                  kind: kind),
-              title: 'Pièce non envoyée',
-              acceptNetworkAsSuccess: false);
-          if (!sent) {
-            photoFailed = true;
-          }
-        }
-        if (serverId != null) {
+    try {
+      if (producersApi.canReachServer) {
+        Map<String, dynamic>? remote;
+        try {
           if (outboxMutationId != null && Get.isRegistered<OutboxService>()) {
-            await Get.find<OutboxService>().updatePayload(outboxMutationId, {
-              ...createPayload,
-              'dossierId': serverId,
-              if (frontPath != null) 'cniFrontPath': frontPath,
-              if (backPath != null) 'cniBackPath': backPath,
-              if (portraitPath != null) 'portraitPath': portraitPath,
-              if (terrainPath != null) 'terrainPath': terrainPath,
-            });
+            await Get.find<OutboxService>().noteSendAttempted(outboxMutationId);
           }
-          if (photoFailed) {
-            submitProblem =
-                'Photos CNI pas encore envoyées : le dossier reste en brouillon.';
-          } else {
-            try {
-              producerId = await producersApi.submit(serverId);
+          remote = await createDraft();
+        } on ApiException catch (e) {
+          if (e.isRetryable &&
+              outboxMutationId != null &&
+              Get.isRegistered<OutboxService>()) {
+            remote = await Get.find<OutboxService>().recoverLostDossier(
+              firstName: firstName,
+              lastName: lastName,
+              village: village.value,
+              phone: phone.text,
+              mutationId: outboxMutationId,
+            );
+            if (remote == null) {
+              Get.find<OutboxService>().retryAfterPanne();
+            }
+          } else if (!e.isRetryable) {
+            final created = await runWithRetry(() async {
               if (outboxMutationId != null &&
                   Get.isRegistered<OutboxService>()) {
-                await Get.find<OutboxService>()
-                    .updatePayload(outboxMutationId, {
-                  ...createPayload,
-                  'dossierId': serverId,
-                  'submitted': true,
+                remote = await Get.find<OutboxService>().recoverLostDossier(
+                  firstName: firstName,
+                  lastName: lastName,
+                  village: village.value,
+                  phone: phone.text,
+                  mutationId: outboxMutationId,
+                );
+                if (remote != null) return;
+              }
+              remote = await createDraft();
+            }, title: 'Dossier non enregistré', acceptNetworkAsSuccess: true);
+            if (!created && remote == null) {
+              saving.value = false;
+              Get.offNamed(Routes.success, arguments: {
+                'title': 'Fiche enregistrée',
+                'sub':
+                    '${p.name} · ${p.code}.\nGardée sur le téléphone, envoi dès le réseau.',
+                'cta': 'Voir la fiche',
+                'route': Routes.producer,
+                'args': p,
+              });
+              return;
+            }
+          }
+          // Panne : outbox déjà en file — succès local, reprise sans fermer l'app.
+        }
+        if (remote != null) {
+          synced = true;
+          serverCode = remote!['code'] as String?;
+          serverId = (remote!['dossierId'] ?? remote!['id']) as String?;
+          // Garde le dossierId même si submit échoue ensuite.
+          if (serverId != null) {
+            if (outboxMutationId != null && Get.isRegistered<OutboxService>()) {
+              await Get.find<OutboxService>()
+                  .notePostAttempted(outboxMutationId);
+              await Get.find<OutboxService>().rememberProducerDossier(
+                outboxMutationId,
+                serverId,
+                extra: {
                   if (frontPath != null) 'cniFrontPath': frontPath,
                   if (backPath != null) 'cniBackPath': backPath,
                   if (portraitPath != null) 'portraitPath': portraitPath,
                   if (terrainPath != null) 'terrainPath': terrainPath,
-                });
-              }
-              await markOutboxSent();
-            } on ApiException catch (e) {
-              submitProblem = e.userMessage;
-              // Dossier déjà créé : l'outbox reprendra submit, pas un nouveau POST.
-              if (e.isRetryable) {
-                submitProblem =
-                    'Réseau coupé : dossier en brouillon, finalisation au retour.';
+                },
+              );
+            }
+            final withDossier = p.copyWith(
+              remoteId: serverId,
+              isNew: false,
+              code: (serverCode != null && serverCode.isNotEmpty)
+                  ? serverCode
+                  : p.code,
+            );
+            final i = session.producers.indexWhere((x) => x.code == p.code);
+            if (i >= 0) session.producers[i] = withDossier;
+            p = withDossier;
+            await session.persistLocalProducer(p,
+                first: firstName, last: lastName, clientId: clientCode);
+          }
+          for (final (path, kind) in [
+            (frontPath ?? cniFront.value, 'cni'),
+            (backPath ?? cniBack.value, 'cni'),
+            (portraitPath, 'photo'),
+            (terrainPath, 'terrain'),
+          ]) {
+            if (serverId == null || path == null) continue;
+            final sent = await runWithRetry(
+                () => producersApi.uploadDossierDocument(serverId!, path,
+                    kind: kind),
+                title: 'Pièce non envoyée',
+                acceptNetworkAsSuccess: false);
+            if (!sent) {
+              photoFailed = true;
+            }
+          }
+          if (serverId != null) {
+            if (outboxMutationId != null && Get.isRegistered<OutboxService>()) {
+              await Get.find<OutboxService>().updatePayload(outboxMutationId, {
+                ...createPayload,
+                'dossierId': serverId,
+                if (frontPath != null) 'cniFrontPath': frontPath,
+                if (backPath != null) 'cniBackPath': backPath,
+                if (portraitPath != null) 'portraitPath': portraitPath,
+                if (terrainPath != null) 'terrainPath': terrainPath,
+              });
+            }
+            if (photoFailed) {
+              submitProblem =
+                  'Photos CNI pas encore envoyées : le dossier reste en brouillon.';
+            } else {
+              try {
+                producerId = await producersApi.submit(serverId);
+                if (outboxMutationId != null &&
+                    Get.isRegistered<OutboxService>()) {
+                  await Get.find<OutboxService>()
+                      .updatePayload(outboxMutationId, {
+                    ...createPayload,
+                    'dossierId': serverId,
+                    'submitted': true,
+                    if (frontPath != null) 'cniFrontPath': frontPath,
+                    if (backPath != null) 'cniBackPath': backPath,
+                    if (portraitPath != null) 'portraitPath': portraitPath,
+                    if (terrainPath != null) 'terrainPath': terrainPath,
+                  });
+                }
+                await markOutboxSent();
+              } on ApiException catch (e) {
+                submitProblem = e.userMessage;
+                // Dossier déjà créé : l'outbox reprendra submit, pas un nouveau POST.
+                if (e.isRetryable) {
+                  submitProblem =
+                      'Réseau coupé : dossier en brouillon, finalisation au retour.';
+                }
               }
             }
           }
+          if (producerId != null) {
+            final linked = p.copyWith(remoteId: producerId, isNew: false);
+            final i = session.producers.indexWhere((x) => x.code == p.code);
+            if (i >= 0) session.producers[i] = linked;
+            p = linked;
+            await session.persistLocalProducer(p,
+                first: firstName, last: lastName, clientId: clientCode);
+            await markOutboxSent();
+          }
         }
-        if (producerId != null) {
-          final linked = p.copyWith(remoteId: producerId, isNew: false);
-          final i = session.producers.indexWhere((x) => x.code == p.code);
-          if (i >= 0) session.producers[i] = linked;
-          p = linked;
-          await session.persistLocalProducer(p,
-              first: firstName, last: lastName, clientId: clientCode);
-          await markOutboxSent();
-        }
+      }
+    } finally {
+      if (outboxMutationId != null && Get.isRegistered<OutboxService>()) {
+        Get.find<OutboxService>().releaseFromScreen(outboxMutationId);
       }
     }
     Get.offNamed(Routes.success, arguments: {

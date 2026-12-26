@@ -19,8 +19,10 @@ class ReadCache {
 
   static Future<void> save(String name, Object value) async {
     try {
+      final stored =
+          name.startsWith('tech_dossier') ? withoutCni(value) : value;
       await (await SharedPreferences.getInstance())
-          .setString(_key(name), jsonEncode(value));
+          .setString(_key(name), jsonEncode(stored));
     } catch (e) {
       debugPrint('[ERROR][ReadCache.save] $e');
     }
@@ -45,6 +47,60 @@ class ReadCache {
       }
     } catch (e) {
       debugPrint('[ERROR][ReadCache.clearAll] $e');
+    }
+  }
+
+  /// Retire le n° de CNI d'une liste ou d'un détail de dossier, sans le recopier.
+  static dynamic withoutCni(dynamic value) {
+    if (value is List) {
+      return [for (final row in value) withoutCni(row)];
+    }
+    if (value is Map) {
+      final map = <String, dynamic>{
+        for (final e in value.entries) '${e.key}': e.value,
+      };
+      map.remove('cni');
+      if (map['draft'] is Map) {
+        final draft = <String, dynamic>{
+          for (final e in (map['draft'] as Map).entries) '${e.key}': e.value,
+        }..remove('cni');
+        map['draft'] = draft;
+      }
+      if (map['dossier'] != null) {
+        map['dossier'] = withoutCni(map['dossier']);
+      }
+      return map;
+    }
+    return value;
+  }
+
+  static bool _hasCni(dynamic value) {
+    if (value is List) return value.any(_hasCni);
+    if (value is Map) {
+      if (value.containsKey('cni') &&
+          '${value['cni'] ?? ''}'.trim().isNotEmpty) {
+        return true;
+      }
+      if (value['draft'] is Map && _hasCni(value['draft'])) return true;
+      if (value['dossier'] != null && _hasCni(value['dossier'])) return true;
+    }
+    return false;
+  }
+
+  /// Réécrit les caches dossiers déjà présents s'ils contiennent encore un n°.
+  static Future<void> scrubStoredDossierCni() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      for (final k in prefs.getKeys().toList()) {
+        if (!k.startsWith('read_cache_tech_dossier')) continue;
+        final raw = prefs.getString(k);
+        if (raw == null) continue;
+        final decoded = jsonDecode(raw);
+        if (!_hasCni(decoded)) continue;
+        await prefs.setString(k, jsonEncode(withoutCni(decoded)));
+      }
+    } catch (e) {
+      debugPrint('[ERROR][ReadCache.scrubStoredDossierCni] $e');
     }
   }
 }

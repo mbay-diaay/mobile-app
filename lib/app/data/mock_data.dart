@@ -155,6 +155,7 @@ class PendingItem {
     this.mutationId,
     this.unsure = false,
     this.photoIssue = false,
+    this.dossierConfirm = false,
     this.clientCode,
   });
   final IconData icon;
@@ -162,6 +163,7 @@ class PendingItem {
   final String? mutationId;
   final bool unsure;
   final bool photoIssue;
+  final bool dossierConfirm;
   final String? clientCode;
 }
 

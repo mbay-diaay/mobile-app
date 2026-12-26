@@ -115,6 +115,7 @@ class SessionService extends GetxService {
   /// Relit l'activation enregistrée ; le PIN est dans le trousseau, jamais en clair.
   Future<SessionService> init() async {
     _prefs = await SharedPreferences.getInstance();
+    await ReadCache.scrubStoredDossierCni();
     // Dernier nombre de personnes à compléter : affiché tout de suite au lancement.
     _savedTodoCount = _prefs.getInt(_kTodoCount) ?? 0;
     todoCount.value = _savedTodoCount;
@@ -3002,6 +3003,7 @@ class SessionService extends GetxService {
               e.entity != 'producer' &&
               e.entity != 'dossier',
           photoIssue: err.contains('PHOTO:'),
+          dossierConfirm: err.contains('DOSSIER_CONFIRM'),
           clientCode: '${payload['clientCode'] ?? ''}'.trim().isEmpty
               ? null
               : '${payload['clientCode']}',
@@ -3103,6 +3105,7 @@ class SessionService extends GetxService {
     if (e.status == 'dead' ||
         e.status == 'error' ||
         (e.lastError ?? '').contains('DOSSIER_ASK_COOP') ||
+        (e.lastError ?? '').contains('DOSSIER_CONFIRM') ||
         (e.lastError ?? '').contains('PHOTO:')) {
       final hint = _humanOutboxError(e);
       return hint.isEmpty ? base : '$base · $hint';
@@ -3119,6 +3122,9 @@ class SessionService extends GetxService {
     final raw = e.lastError ?? '';
     if (raw.contains('DOSSIER_ASK_COOP')) {
       return 'offline.dossierAskCoop'.tr;
+    }
+    if (raw.contains('DOSSIER_CONFIRM')) {
+      return 'offline.dossierConfirm'.tr;
     }
     if (_isUnsureOutboxError(raw) ||
         raw.contains('CAMPAIGN_EXISTS') ||
@@ -3610,6 +3616,12 @@ class SessionService extends GetxService {
       if (id != null) {
         reconcilePlotCreate(
             clientId: stored.localId, remoteId: id, accountId: plotAccount);
+        if (Get.isRegistered<OutboxService>()) {
+          await Get.find<OutboxService>().updatePayload(mutationId, {
+            ...payload,
+            'plotRemoteId': id,
+          });
+        }
         // Marque l’entrée outbox fraîche comme envoyée (évite double POST).
         await _markLatestPlotOutboxSent(mutationId);
       }

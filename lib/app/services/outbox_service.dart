@@ -17,7 +17,7 @@ import 'producers_service.dart';
 import 'session_service.dart';
 
 /// Synchro réelle : file Drift → endpoints API (producteurs d’abord).
-enum _LostLookup { absent, found, unsure }
+enum _LostLookup { absent, found, unsure, confirm }
 
 class OutboxService extends GetxService {
   OutboxService({AppDatabase? db, ApiClient? client})
@@ -36,6 +36,9 @@ class OutboxService extends GetxService {
   Timer? _retryTimer;
   Timer? _bootFlush;
   var _closed = false;
+
+  /// Fiches que l'écran est en train d'envoyer : la file ne les reprend pas.
+  final _heldByScreen = <String>{};
 
   static const maxAttempts = OutboxRetry.maxAttempts;
 
@@ -70,6 +73,20 @@ class OutboxService extends GetxService {
   static const _kKnownBeforeUnknown = '_knownBeforeUnknown';
   static const _kListSkipRead = '_listSkipRead';
   static const _kPostAttempted = '_postAttempted';
+  static const _kFoundDossier = '_foundDossierId';
+  static const _kRejectedDossiers = '_rejectedDossierIds';
+
+  void holdForScreen(String? clientMutationId) {
+    final id = (clientMutationId ?? '').trim();
+    if (id.isEmpty) return;
+    _heldByScreen.add(id);
+  }
+
+  void releaseFromScreen(String? clientMutationId) {
+    final id = (clientMutationId ?? '').trim();
+    if (id.isEmpty) return;
+    _heldByScreen.remove(id);
+  }
 
   /// Compte producteur courant, vide pour le technicien.
   String get _accountId {
@@ -487,6 +504,21 @@ class OutboxService extends GetxService {
     }
   }
 
+  /// Note l'id serveur tout de suite, sans effacer les marques d'envoi.
+  Future<void> rememberProducerDossier(
+    String clientMutationId,
+    String dossierId, {
+    Map<String, dynamic> extra = const {},
+  }) async {
+    final existing = await _db.outboxByMutationId(clientMutationId);
+    if (existing == null) return;
+    if (existing.status == 'sent' || existing.status == 'skipped') return;
+    final payload = jsonDecode(existing.payloadJson) as Map<String, dynamic>;
+    payload['dossierId'] = dossierId;
+    payload.addAll(extra);
+    await updatePayload(clientMutationId, payload);
+  }
+
   /// Réécrit le payload d'une entrée encore ouverte (ex. dossierId après POST).
   Future<void> updatePayload(
       String clientMutationId, Map<String, dynamic> payload) async {
@@ -581,6 +613,9 @@ class OutboxService extends GetxService {
       });
       final now = DateTime.now();
       for (final entry in pending) {
+        if (_heldByScreen.contains(entry.clientMutationId)) {
+          continue;
+        }
         if (entry.nextAttemptAt != null && entry.nextAttemptAt!.isAfter(now)) {
           soonestRetry = _earlier(soonestRetry, entry.nextAttemptAt);
           continue;
@@ -1419,18 +1454,28 @@ class OutboxService extends GetxService {
     final claimed = Get.isRegistered<SessionService>()
         ? Get.find<SessionService>().remoteIdsMappedExcept(localId)
         : <String>{};
+    final rejected = {
+      for (final x in (payload[_kRejectedDossiers] as List? ?? const [])) '$x'
+    }..removeWhere((s) => s.isEmpty);
     final matches = [
       for (final row in remote)
         if (_sameDossierDraft(row, first, last, village, phone) &&
+            !rejected.contains('${row['id'] ?? ''}') &&
             _isCandidateRemote(
                 '${row['id'] ?? ''}', before ?? const [], claimed))
           row
     ];
     if (matches.isEmpty) return _LostLookup.absent;
-    if (before == null) return _LostLookup.unsure;
     if (matches.length != 1) return _LostLookup.unsure;
     final id = '${matches.first['id'] ?? ''}';
     if (id.isEmpty) return _LostLookup.unsure;
+    // Liste d'avant jamais lue : le dossier retrouvé n'est pas sûr.
+    // On demande au technicien, sans rattacher tout seul.
+    if (before == null) {
+      payload[_kFoundDossier] = id;
+      await updatePayload(entry.clientMutationId, payload);
+      return _LostLookup.confirm;
+    }
     payload['dossierId'] = id;
     await updatePayload(entry.clientMutationId, payload);
     if (localId != null && Get.isRegistered<SessionService>()) {
@@ -1467,7 +1512,9 @@ class OutboxService extends GetxService {
         return null;
       }
       final outcome = await _lookupLostDossier(entry, payload);
-      if (outcome == _LostLookup.unsure) return null;
+      if (outcome == _LostLookup.unsure || outcome == _LostLookup.confirm) {
+        return null;
+      }
       final id = payload['dossierId']?.toString() ?? '';
       if (id.isEmpty) return null;
       return {'id': id, 'dossierId': id, 'status': 'brouillon'};
@@ -1690,6 +1737,9 @@ class OutboxService extends GetxService {
             await _finishLostCreate(entry, live);
             return;
           }
+          if (outcome == _LostLookup.confirm) {
+            throw StateError('WAIT: DOSSIER_CONFIRM');
+          }
           if (outcome == _LostLookup.unsure) {
             throw StateError(
                 entry.entity == 'producer' || entry.entity == 'dossier'
@@ -1737,7 +1787,7 @@ class OutboxService extends GetxService {
       return;
     }
     if (entry.entity == 'plot' && entry.operation == 'create') {
-      await _sendPlotCreate(payload);
+      await _sendPlotCreate(entry, payload);
       return;
     }
     if (entry.entity == 'plot' && entry.operation == 'validate') {
@@ -1786,11 +1836,11 @@ class OutboxService extends GetxService {
       return;
     }
     if (entry.entity == 'me_campaign') {
-      await _sendMeCampaign(entry.operation, payload);
+      await _sendMeCampaign(entry, payload);
       return;
     }
     if (entry.entity == 'me_plan') {
-      await _sendMePlan(entry.operation, payload);
+      await _sendMePlan(entry, payload);
       return;
     }
     if (entry.entity == 'me_producer' && entry.operation == 'update') {
@@ -1980,7 +2030,7 @@ class OutboxService extends GetxService {
       await Get.find<ProducersService>().uploadPhoto(id, filePath);
     } else {
       await Get.find<ProducersService>()
-          .uploadCniPhoto(id, filePath, kind: kind);
+          .uploadPieceForFiche(id, filePath, kind: kind);
     }
   }
 
@@ -2021,15 +2071,40 @@ class OutboxService extends GetxService {
     }
   }
 
+  String? _mappedRemoteId(String? localId) {
+    final id = (localId ?? '').trim();
+    if (id.isEmpty || !Get.isRegistered<SessionService>()) return null;
+    final remote = Get.find<SessionService>().remoteIdOf(id);
+    if (remote == null || remote.isEmpty || remote.startsWith('local:')) {
+      return null;
+    }
+    return remote;
+  }
+
   Future<void> _sendMeCampaign(
-      String operation, Map<String, dynamic> payload) async {
+      OutboxEntry entry, Map<String, dynamic> payload) async {
+    final operation = entry.operation;
     if (operation == 'create') {
-      final created = await _client.post('/me/campaigns',
-          body: payload['body'] as Map<String, dynamic>? ?? payload);
-      final id = created is Map ? created['id']?.toString() : null;
       final localId = payload['localId'] as String?;
-      if (id != null && localId != null && Get.isRegistered<SessionService>()) {
-        Get.find<SessionService>().reconcileLocalId(localId, id);
+      var id = _mappedRemoteId(localId);
+      id ??= () {
+        final raw = '${payload['id'] ?? ''}'.trim();
+        if (raw.isEmpty || raw.startsWith('local:')) return null;
+        return raw;
+      }();
+      if (id == null) {
+        final created = await _client.post('/me/campaigns',
+            body: payload['body'] as Map<String, dynamic>? ?? payload);
+        id = created is Map ? created['id']?.toString() : null;
+        if (id != null &&
+            localId != null &&
+            Get.isRegistered<SessionService>()) {
+          Get.find<SessionService>().reconcileLocalId(localId, id);
+        }
+        if (id != null && id.isNotEmpty) {
+          payload['id'] = id;
+          await updatePayload(entry.clientMutationId, payload);
+        }
       }
       if (payload['startNow'] == true && id != null) {
         try {
@@ -2135,11 +2210,20 @@ class OutboxService extends GetxService {
   }
 
   Future<void> _sendMePlan(
-      String operation, Map<String, dynamic> payload) async {
+      OutboxEntry entry, Map<String, dynamic> payload) async {
+    final operation = entry.operation;
     if (operation == 'create') {
       if (payload['needsPeriod'] == true) {
         throw StateError('WAIT: Plan en attente d\'une période');
       }
+      final localId = payload['id'] as String? ?? payload['localId'] as String?;
+      final already = _mappedRemoteId(localId) ??
+          () {
+            final raw = '${payload['remoteId'] ?? ''}'.trim();
+            if (raw.isEmpty || raw.startsWith('local:')) return null;
+            return raw;
+          }();
+      if (already != null) return;
       final body =
           Map<String, dynamic>.from(payload['body'] as Map? ?? payload);
       final campaignId = body['campaignId']?.toString();
@@ -2158,7 +2242,15 @@ class OutboxService extends GetxService {
         }
         body['campaignId'] = remote;
       }
-      await _client.post('/me/plans', body: body);
+      final created = await _client.post('/me/plans', body: body);
+      final remoteId = created is Map ? created['id']?.toString() : null;
+      if (remoteId != null && remoteId.isNotEmpty) {
+        if (localId != null && Get.isRegistered<SessionService>()) {
+          Get.find<SessionService>().reconcileLocalId(localId, remoteId);
+        }
+        payload['remoteId'] = remoteId;
+        await updatePayload(entry.clientMutationId, payload);
+      }
       return;
     }
     var id = payload['id'] as String?;
@@ -2236,13 +2328,18 @@ class OutboxService extends GetxService {
   }
 
   /// Résout ownerRemoteId si besoin, POST plot, reconcile remoteId local.
-  Future<void> _sendPlotCreate(Map<String, dynamic> payload) async {
+  Future<void> _sendPlotCreate(
+      OutboxEntry entry, Map<String, dynamic> payload) async {
     var path = payload['path'] as String?;
     final ownerClientId = payload['ownerClientId'] as String?;
     var ownerRemoteId = payload['ownerRemoteId'] as String?;
     final clientId = payload['clientId'] as String?;
     final body = Map<String, dynamic>.from(
         payload['body'] as Map? ?? const <String, dynamic>{});
+
+    // Ne pas renvoyer si l'id serveur est déjà noté dans la file.
+    final existingRemote = '${payload['plotRemoteId'] ?? ''}'.trim();
+    if (existingRemote.isNotEmpty) return;
 
     if (path == null && ownerClientId == 'MOI') {
       path = '/me/plots';
@@ -2275,6 +2372,10 @@ class OutboxService extends GetxService {
         remoteId: remoteId,
         accountId: _plotAccountOf(payload),
       );
+    }
+    if (remoteId != null && remoteId.isNotEmpty) {
+      payload['plotRemoteId'] = remoteId;
+      await updatePayload(entry.clientMutationId, payload);
     }
   }
 
@@ -2609,6 +2710,53 @@ class OutboxService extends GetxService {
         attempts: entry.attempts,
         clearNextAttempt: true);
     await _afterWrite();
+  }
+
+  /// Le technicien reconnaît le dossier retrouvé : photos puis soumission.
+  Future<void> confirmFoundDossier(String clientMutationId) async {
+    final existing = await _db.outboxByMutationId(clientMutationId);
+    if (existing == null) return;
+    final payload = jsonDecode(existing.payloadJson) as Map<String, dynamic>;
+    payload.remove(_kTenant);
+    payload.remove(_kAccount);
+    final id =
+        '${payload[_kFoundDossier] ?? payload['dossierId'] ?? ''}'.trim();
+    if (id.isEmpty) return;
+    payload['dossierId'] = id;
+    payload.remove(_kFoundDossier);
+    await updatePayload(clientMutationId, payload);
+    final localId =
+        payload['localId'] as String? ?? payload['clientCode'] as String?;
+    if (localId != null && Get.isRegistered<SessionService>()) {
+      Get.find<SessionService>().reconcileLocalId(localId, id);
+    }
+    await _db.markOutbox(existing.id,
+        status: 'pending', attempts: 0, clearNextAttempt: true);
+    await _afterWrite();
+    await flush();
+  }
+
+  /// Ce n'est pas ce dossier : en créer un nouveau, sans rattacher l'ancien.
+  Future<void> rejectFoundDossier(String clientMutationId) async {
+    final existing = await _db.outboxByMutationId(clientMutationId);
+    if (existing == null) return;
+    final payload = jsonDecode(existing.payloadJson) as Map<String, dynamic>;
+    payload.remove(_kTenant);
+    payload.remove(_kAccount);
+    final id = '${payload[_kFoundDossier] ?? ''}'.trim();
+    final rejected = [
+      for (final x in (payload[_kRejectedDossiers] as List? ?? const [])) '$x'
+    ];
+    if (id.isNotEmpty && !rejected.contains(id)) rejected.add(id);
+    payload[_kRejectedDossiers] = rejected;
+    payload.remove(_kFoundDossier);
+    payload.remove('dossierId');
+    payload[_kPostAttempted] = false;
+    await updatePayload(clientMutationId, payload);
+    await _db.markOutbox(existing.id,
+        status: 'pending', attempts: 0, clearNextAttempt: true);
+    await _afterWrite();
+    await flush();
   }
 
   /// Liste illisible après un envoi : renvoyer volontairement la saisie.

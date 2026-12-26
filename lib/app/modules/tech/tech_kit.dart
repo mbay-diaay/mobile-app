@@ -14,6 +14,13 @@ String _today() => DateTime.now().toIso8601String().substring(0, 10);
 
 String _s(dynamic v) => v == null ? '' : v.toString().trim();
 
+/// Affiche le n° masqué : le cache et l'écran ne gardent pas le numéro entier.
+String _cniLabel(dynamic v) {
+  final digits = _s(v).replaceAll(RegExp(r'\D'), '');
+  if (digits.length >= 13) return '•••• ${digits.substring(digits.length - 4)}';
+  return _s(v).isEmpty ? '—' : _s(v);
+}
+
 num _n(dynamic v) => v is num ? v : num.tryParse(_s(v)) ?? 0;
 
 const _months = [

@@ -95,21 +95,30 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
     unawaited(_countRecords());
     try {
       if (appOffline) {
-        final cached = await ReadCache.load('tech_dossiers');
+        final cached =
+            ReadCache.withoutCni(await ReadCache.load('tech_dossiers'));
         _items = _mapsOf(cached);
         _fromCache = cached != null;
+        if (cached != null) {
+          unawaited(ReadCache.save('tech_dossiers', cached));
+        }
         if (cached == null) _error = null;
         return;
       }
-      _items = await _tech.dossiers(limit: 100);
+      _items = [
+        for (final row in await _tech.dossiers(limit: 100))
+          Map<String, dynamic>.from(ReadCache.withoutCni(row) as Map),
+      ];
       _fromCache = false;
-      unawaited(ReadCache.save('tech_dossiers', _items));
+      unawaited(ReadCache.save('tech_dossiers', ReadCache.withoutCni(_items)));
     } on ApiException catch (e) {
-      final cached = await ReadCache.load('tech_dossiers');
+      final cached =
+          ReadCache.withoutCni(await ReadCache.load('tech_dossiers'));
       if (cached is List) {
         _items = _mapsOf(cached);
         _fromCache = true;
         _error = null;
+        unawaited(ReadCache.save('tech_dossiers', cached));
       } else {
         _error = e.isRetryable ? null : e.userMessage;
       }
@@ -567,10 +576,12 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
       _links = await _loadLinks(
           [for (final e in (_d?['documentIds'] as List? ?? const [])) _s(e)]);
       _fromCache = false;
-      unawaited(ReadCache.save(cacheKey, {
-        'dossier': _d,
-        'pieces': _pieces,
-      }));
+      unawaited(ReadCache.save(
+          cacheKey,
+          ReadCache.withoutCni({
+            'dossier': _d,
+            'pieces': _pieces,
+          })));
     } on ApiException catch (e) {
       final ok = await _restoreDetailCache(cacheKey);
       if (!ok) {
@@ -582,12 +593,13 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
   }
 
   Future<bool> _restoreDetailCache(String cacheKey) async {
-    final cached = await ReadCache.load(cacheKey);
+    final cached = ReadCache.withoutCni(await ReadCache.load(cacheKey));
     if (cached is! Map || cached['dossier'] is! Map) {
       _fromCache = false;
       _error = 'offline.neverLoaded'.tr;
       return false;
     }
+    unawaited(ReadCache.save(cacheKey, cached));
     _d = Map<String, dynamic>.from(cached['dossier'] as Map);
     _pieces = _mapsOf(cached['pieces']);
     _fromCache = true;
@@ -649,10 +661,12 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
             if (!sent) return;
             if (appOffline && _d != null) {
               _d = {..._d!, 'draft': next};
-              await ReadCache.save('tech_dossier_${widget.id}', {
-                'dossier': _d,
-                'pieces': _pieces,
-              });
+              await ReadCache.save(
+                  'tech_dossier_${widget.id}',
+                  ReadCache.withoutCni({
+                    'dossier': _d,
+                    'pieces': _pieces,
+                  }));
             }
             Get.back(result: true);
           },
@@ -767,10 +781,12 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
       };
     }
     _links = {..._links}..remove(docId);
-    unawaited(ReadCache.save('tech_dossier_${widget.id}', {
-      'dossier': _d,
-      'pieces': _pieces,
-    }));
+    unawaited(ReadCache.save(
+        'tech_dossier_${widget.id}',
+        ReadCache.withoutCni({
+          'dossier': _d,
+          'pieces': _pieces,
+        })));
     if (mounted) setState(() {});
   }
 
@@ -939,7 +955,7 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
                   _s(draft['age']).isEmpty ? '—' : '${_s(draft['age'])} ans'),
               _kv(Symbols.call_rounded, 'Téléphone', _s(draft['phone'])),
               _kv(Symbols.location_on_rounded, 'Village', _s(draft['village'])),
-              _kv(Symbols.id_card_rounded, 'N° CNI', _s(draft['cni'])),
+              _kv(Symbols.id_card_rounded, 'N° CNI', _cniLabel(draft['cni'])),
               _kv(Symbols.group_add_rounded, 'Membre à créer',
                   draft['createMember'] == true ? 'Oui' : 'Non',
                   last: true),

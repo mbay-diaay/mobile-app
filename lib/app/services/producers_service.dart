@@ -186,6 +186,52 @@ class ProducersService extends GetxService {
       _client.postFile('/producers/$producerId/pieces', filePath,
           fields: {'kind': kind});
 
+  /// Tant que la fiche n'est pas validée, l'id est celui du dossier.
+  /// `POST /dossiers/:id/files`. Une fiche validée passe par `/producers`.
+  Future<void> uploadPieceForFiche(String id, String filePath,
+      {String kind = 'cni'}) async {
+    try {
+      final data = await _client.get('/dossiers/$id');
+      final status =
+          data is Map ? '${data['status'] ?? ''}'.trim().toLowerCase() : '';
+      if (status == 'brouillon' ||
+          status == 'complément demandé' ||
+          status.isEmpty) {
+        await uploadDossierDocument(id, filePath, kind: kind);
+        return;
+      }
+      throw const ApiException(
+        'DOSSIER_SUBMITTED',
+        'Ce dossier est déjà soumis : les photos ne peuvent plus être ajoutées.',
+        status: 409,
+      );
+    } on ApiException catch (e) {
+      if (e.code == 'DOSSIER_SUBMITTED') rethrow;
+      if (e.status == 404 || e.code == 'NOT_FOUND') {
+        await uploadCniPhoto(id, filePath, kind: kind);
+        return;
+      }
+      rethrow;
+    }
+  }
+
+  /// Soumet un dossier encore en brouillon, après reprise des photos.
+  Future<void> submitIfDraft(String id) async {
+    try {
+      final data = await _client.get('/dossiers/$id');
+      final status =
+          data is Map ? '${data['status'] ?? ''}'.trim().toLowerCase() : '';
+      if (status.isEmpty ||
+          status == 'brouillon' ||
+          status == 'complément demandé') {
+        await submit(id);
+      }
+    } on ApiException catch (e) {
+      if (e.status == 404 || e.code == 'NOT_FOUND') return;
+      rethrow;
+    }
+  }
+
   /// Retire la photo du producteur (`DELETE /producers/:id/photo`).
   Future<void> deletePhoto(String producerId) =>
       _client.request('DELETE', '/producers/$producerId/photo');

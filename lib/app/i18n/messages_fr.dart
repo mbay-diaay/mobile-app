@@ -345,6 +345,12 @@ const Map<String, String> messagesFr = {
   'offline.retakeCni': 'Reprendre la photo',
   'offline.dossierAskCoop':
       'Le dossier n’est pas confirmé. Voyez avec la coopérative avant de le marquer reçu.',
+  'offline.dossierConfirm':
+      'Un dossier proche a été trouvé. Confirmez avant d’envoyer les photos.',
+  'offline.dossierThisOne': 'C’est bien ce dossier',
+  'offline.dossierNotThis': 'Ce n’est pas lui',
+  'offline.dossierAlreadySubmitted':
+      'Ce dossier est déjà soumis : les photos ne peuvent plus être ajoutées.',
   'prod.home.syncPending':
       '@n saisie en attente d’envoi. Touchez pour voir la file.',
   'sync.title': 'Synchronisation',

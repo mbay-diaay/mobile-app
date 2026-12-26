@@ -1557,6 +1557,18 @@ class ProducerSpace extends GetxController {
       if (Get.isRegistered<SessionService>() && id.isNotEmpty) {
         Get.find<SessionService>().reconcileLocalId(localId, id);
       }
+      if (Get.isRegistered<OutboxService>() && id.isNotEmpty) {
+        await Get.find<OutboxService>().updatePayload(localId, {
+          'localId': localId,
+          'id': id,
+          'startNow': startNow,
+          'body': {
+            'name': name,
+            'startDate': startDate,
+            'endDate': endDate,
+          },
+        });
+      }
       if (Get.isRegistered<OutboxService>()) {
         await Get.find<OutboxService>().markSent(localId);
       }
@@ -1785,6 +1797,19 @@ class ProducerSpace extends GetxController {
           }
           if (Get.isRegistered<SessionService>()) {
             Get.find<SessionService>().reconcileLocalId(localId, remoteId);
+          }
+          if (Get.isRegistered<OutboxService>()) {
+            await Get.find<OutboxService>().updatePayload('me-plan:$localId', {
+              'id': localId,
+              'remoteId': remoteId,
+              'body': {
+                if (campaignId != null && campaignId.isNotEmpty)
+                  'campaignId': campaignId,
+                'campaign': campaign,
+                'lines': lines,
+                'notes': notes,
+              },
+            });
           }
         }
       } else {

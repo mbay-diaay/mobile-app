@@ -463,6 +463,24 @@ class SyncView extends GetView<SyncController> {
                                                   arguments: found);
                                             }
                                           }
+                                        : null,
+                                    onConfirmDossier: it.dossierConfirm &&
+                                            it.mutationId != null &&
+                                            outbox != null
+                                        ? () async {
+                                            await outbox.confirmFoundDossier(
+                                                it.mutationId!);
+                                            await s.refreshPendingFromOutbox();
+                                          }
+                                        : null,
+                                    onRejectDossier: it.dossierConfirm &&
+                                            it.mutationId != null &&
+                                            outbox != null
+                                        ? () async {
+                                            await outbox.rejectFoundDossier(
+                                                it.mutationId!);
+                                            await s.refreshPendingFromOutbox();
+                                          }
                                         : null),
                             ]);
                           },
@@ -616,6 +634,8 @@ class _PendingRow extends StatelessWidget {
     this.onSendAnyway,
     this.onAlreadyReceived,
     this.onRetakePhoto,
+    this.onConfirmDossier,
+    this.onRejectDossier,
   });
   final PendingItem item;
   final bool last;
@@ -623,6 +643,8 @@ class _PendingRow extends StatelessWidget {
   final Future<void> Function()? onSendAnyway;
   final Future<void> Function()? onAlreadyReceived;
   final VoidCallback? onRetakePhoto;
+  final Future<void> Function()? onConfirmDossier;
+  final Future<void> Function()? onRejectDossier;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -667,7 +689,9 @@ class _PendingRow extends StatelessWidget {
             ]),
             if (onSendAnyway != null ||
                 onAlreadyReceived != null ||
-                onRetakePhoto != null) ...[
+                onRetakePhoto != null ||
+                onConfirmDossier != null ||
+                onRejectDossier != null) ...[
               const SizedBox(height: 8),
               Wrap(
                 spacing: 12,
@@ -696,6 +720,22 @@ class _PendingRow extends StatelessWidget {
                           style: jakarta(12,
                               weight: FontWeight.w800,
                               color: AppColors.forest)),
+                    ),
+                  if (onConfirmDossier != null)
+                    Pressable(
+                      onTap: () => onConfirmDossier!(),
+                      child: Text('offline.dossierThisOne'.tr,
+                          style: jakarta(12,
+                              weight: FontWeight.w800,
+                              color: AppColors.forest)),
+                    ),
+                  if (onRejectDossier != null)
+                    Pressable(
+                      onTap: () => onRejectDossier!(),
+                      child: Text('offline.dossierNotThis'.tr,
+                          style: jakarta(12,
+                              weight: FontWeight.w700,
+                              color: AppColors.inkSoft)),
                     ),
                 ],
               ),

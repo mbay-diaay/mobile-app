@@ -85,6 +85,9 @@ class ApiException implements Exception {
           message.isEmpty ? 'Une période porte déjà ce nom.' : message,
         'PLAN_EXISTS' =>
           message.isEmpty ? 'Un plan existe déjà pour cette période.' : message,
+        'DOSSIER_SUBMITTED' => message.isEmpty
+            ? 'Ce dossier est déjà soumis : les photos ne peuvent plus être ajoutées.'
+            : message,
         'BAD_REQUEST' ||
         'VALIDATION_ERROR' ||
         'VALIDATION' =>
