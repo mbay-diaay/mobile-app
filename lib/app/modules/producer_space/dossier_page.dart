@@ -299,7 +299,9 @@ class _DossierController extends GetxController {
                 if (m[k] != null) pending.add('${m[k]}');
               }
             }
-          } catch (_) {}
+          } catch (_) {
+            // Payload illisible : on ignore cette ligne, sans bloquer la file.
+          }
         }
       }
       final keepLocal = [
@@ -317,7 +319,9 @@ class _DossierController extends GetxController {
         try {
           orgs.assignAll(
               await Get.find<AuthService>().listPublicOrganisations(scoopId));
-        } catch (_) {}
+        } catch (e) {
+          debugPrint('[ERROR][DossierController.orgs] $e');
+        }
       }
       await _persistLocal();
     } on ApiException catch (e) {
@@ -375,7 +379,9 @@ class _DossierController extends GetxController {
     }
     try {
       pieces.assignAll(await _me.dossierPieces(c.id));
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[ERROR][DossierController._loadPieces] $e');
+    }
   }
 
   /// Nombre de pièces (liste chargée, sinon les identifiants du dossier).
@@ -598,7 +604,7 @@ class _DossierController extends GetxController {
           icon: Symbols.check_circle_rounded);
       return true;
     } on ApiException catch (e) {
-      if (e.isNetwork) {
+      if (e.isRetryable) {
         showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
         return true;
       }
@@ -639,6 +645,10 @@ class _DossierController extends GetxController {
       showToast('Dossier envoyé à la coopérative',
           icon: Symbols.check_circle_rounded);
     } on ApiException catch (e) {
+      if (e.isRetryable) {
+        showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+        return;
+      }
       final d = e.details;
       final list = d is Map ? d['issues'] : null;
       if (list is List && list.isNotEmpty) {

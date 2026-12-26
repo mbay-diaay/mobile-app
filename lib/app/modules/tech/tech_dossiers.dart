@@ -111,7 +111,7 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
         _fromCache = true;
         _error = null;
       } else {
-        _error = e.isNetwork ? null : e.userMessage;
+        _error = e.isRetryable ? null : e.userMessage;
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -574,7 +574,7 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
     } on ApiException catch (e) {
       final ok = await _restoreDetailCache(cacheKey);
       if (!ok) {
-        _error = e.isNetwork ? 'offline.neverLoaded'.tr : e.userMessage;
+        _error = e.isRetryable ? 'offline.neverLoaded'.tr : e.userMessage;
       }
     } finally {
       if (mounted) setState(() => _loading = false);

@@ -245,7 +245,7 @@ class _EditProfileViewState extends State<EditProfileView> {
           }
           await session.loadProfile();
         } on ApiException catch (e) {
-          if (!e.isNetwork) rethrow;
+          if (!e.isRetryable) rethrow;
           kept = true;
         }
       }

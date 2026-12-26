@@ -89,7 +89,7 @@ Future<bool> _queueHttp({
     }
     return true;
   } on ApiException catch (e) {
-    if (e.isNetwork) {
+    if (e.isRetryable) {
       showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
       return true;
     }
@@ -139,7 +139,7 @@ Future<String?> _queueHttpFile({
     }
     return stored;
   } on ApiException catch (e) {
-    if (e.isNetwork) {
+    if (e.isRetryable) {
       showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
       return stored;
     }

@@ -13,7 +13,6 @@ import '../../core/app_theme.dart';
 import '../../core/phone_sn.dart';
 import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
-import '../../data/local/app_database.dart';
 import '../../io/local_fs.dart';
 import '../../services/api_client.dart';
 import '../../services/network_service.dart';
@@ -500,18 +499,14 @@ class NewProducerController extends GetxController {
     }
 
     Future<void> markOutboxSent() async {
-      if (outboxMutationId == null || !Get.isRegistered<AppDatabase>()) {
+      if (outboxMutationId == null || !Get.isRegistered<OutboxService>()) {
         return;
       }
       try {
-        final pending = await Get.find<AppDatabase>().pendingOutbox();
-        for (final e in pending) {
-          if (e.clientMutationId == outboxMutationId) {
-            await Get.find<AppDatabase>().markOutbox(e.id, status: 'sent');
-            break;
-          }
-        }
-      } catch (_) {}
+        await Get.find<OutboxService>().markSent(outboxMutationId);
+      } catch (e) {
+        debugPrint('[ERROR][NewProducer.markOutboxSent] $e');
+      }
     }
 
     if (producersApi.canReachServer) {
@@ -522,7 +517,7 @@ class NewProducerController extends GetxController {
         }
         remote = await createDraft();
       } on ApiException catch (e) {
-        if (!(e.isNetwork || e.code == 'NETWORK')) {
+        if (!e.isRetryable) {
           if (e.isRetryable &&
               outboxMutationId != null &&
               Get.isRegistered<OutboxService>()) {
@@ -626,7 +621,7 @@ class NewProducerController extends GetxController {
           } on ApiException catch (e) {
             submitProblem = e.userMessage;
             // Dossier déjà créé : l'outbox reprendra submit, pas un nouveau POST.
-            if (e.isNetwork || e.code == 'NETWORK') {
+            if (e.isRetryable) {
               submitProblem =
                   'Réseau coupé : dossier en brouillon, finalisation au retour.';
             }

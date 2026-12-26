@@ -331,27 +331,55 @@ class OutboxService extends GetxService {
     return null;
   }
 
+  /// Lit toutes les pages. Une page incomplète ne doit pas conclure « absent ».
+  Future<List<Map<String, dynamic>>> _pagedRows(String path,
+      {Map<String, dynamic>? extra}) async {
+    final all = <Map<String, dynamic>>[];
+    const limit = 100;
+    for (var page = 1; page <= 50; page++) {
+      final data = await _client.get(path, query: {
+        ...?extra,
+        'page': page,
+        'limit': limit,
+      });
+      if (data is List) return _asItems(data);
+      final batch = _asItems(data);
+      all.addAll(batch);
+      var more = false;
+      if (data is Map) {
+        final pages = (data['pages'] as num?)?.toInt();
+        final total = (data['total'] as num?)?.toInt();
+        if (pages != null) {
+          more = page < pages;
+        } else if (total != null) {
+          more = all.length < total;
+        } else {
+          more = batch.length >= limit;
+        }
+      }
+      if (!more) return all;
+    }
+    throw StateError('WAIT: Liste serveur incomplète');
+  }
+
   Future<List<String>> _remoteIdsFor(
       String entity, Map<String, dynamic> payload) async {
     if (entity == 'me_expense' || entity == 'me_sale') {
       final path = entity == 'me_sale' ? '/me/sales' : '/me/expenses';
       return [
-        for (final row in _asItems(
-            await _client.get(path, query: {'page': 1, 'limit': 100})))
+        for (final row in await _pagedRows(path))
           if ('${row['id'] ?? ''}'.isNotEmpty) '${row['id']}',
       ];
     }
     if (entity == 'me_campaign') {
       return [
-        for (final row in _asItems(await _client
-            .get('/me/campaigns', query: {'page': 1, 'limit': 100})))
+        for (final row in await _pagedRows('/me/campaigns'))
           if ('${row['id'] ?? ''}'.isNotEmpty) '${row['id']}',
       ];
     }
     if (entity == 'me_plan') {
       return [
-        for (final row in _asItems(
-            await _client.get('/me/plans', query: {'page': 1, 'limit': 100})))
+        for (final row in await _pagedRows('/me/plans'))
           if ('${row['id'] ?? ''}'.isNotEmpty) '${row['id']}',
       ];
     }
@@ -369,11 +397,9 @@ class OutboxService extends GetxService {
       final remote = ownerClientId == 'MOI'
           ? _asItems(await _client.get('/me/plots'))
           : (ownerRemoteId != null && ownerRemoteId.isNotEmpty)
-              ? _asItems(await _client.get('/plots', query: {
+              ? await _pagedRows('/plots', extra: {
                   'producerId': ownerRemoteId,
-                  'page': 1,
-                  'limit': 100,
-                }))
+                })
               : const <Map<String, dynamic>>[];
       return [
         for (final row in remote)
@@ -382,8 +408,7 @@ class OutboxService extends GetxService {
     }
     if (entity == 'dossier' || entity == 'producer') {
       return [
-        for (final row in _asItems(
-            await _client.get('/dossiers', query: {'page': 1, 'limit': 100})))
+        for (final row in await _pagedRows('/dossiers'))
           if ('${row['id'] ?? ''}'.isNotEmpty) '${row['id']}',
       ];
     }
@@ -861,8 +886,7 @@ class OutboxService extends GetxService {
     final end = _day(body['endDate']);
     if (name.isEmpty || start.isEmpty || end.isEmpty) return false;
     final hinted = _idFromConflict(e);
-    final remote = _asItems(
-        await _client.get('/me/campaigns', query: {'page': 1, 'limit': 100}));
+    final remote = await _pagedRows('/me/campaigns');
     final matches = [
       for (final c in remote)
         if ('${c['name'] ?? ''}'.trim().toLowerCase() == name &&
@@ -898,8 +922,7 @@ class OutboxService extends GetxService {
         ? Map<String, dynamic>.from(payload['body'] as Map)
         : payload;
     final hinted = _idFromConflict(e);
-    final remote = _asItems(
-        await _client.get('/me/plans', query: {'page': 1, 'limit': 100}));
+    final remote = await _pagedRows('/me/plans');
     Map<String, dynamic>? hit;
     if (hinted != null) {
       for (final p in remote) {
@@ -957,8 +980,7 @@ class OutboxService extends GetxService {
         ? Map<String, dynamic>.from(payload['body'] as Map)
         : payload;
     final path = entity == 'me_sale' ? '/me/sales' : '/me/expenses';
-    final remote =
-        _asItems(await _client.get(path, query: {'page': 1, 'limit': 100}));
+    final remote = await _pagedRows(path);
     final before = _knownBeforeOf(payload);
     final claimed = _claimedMoneyIds(localId);
     final matches = [
@@ -1042,8 +1064,7 @@ class OutboxService extends GetxService {
         ? Map<String, dynamic>.from(payload['body'] as Map)
         : payload;
     final path = entity == 'me_sale' ? '/me/sales' : '/me/expenses';
-    final remote =
-        _asItems(await _client.get(path, query: {'page': 1, 'limit': 100}));
+    final remote = await _pagedRows(path);
     final before = _knownBeforeOf(payload);
     final claimed = _claimedMoneyIds(localId);
     final matches = [
@@ -1089,8 +1110,7 @@ class OutboxService extends GetxService {
     if (name.isEmpty || start.isEmpty || end.isEmpty) {
       return _LostLookup.absent;
     }
-    final remote = _asItems(
-        await _client.get('/me/campaigns', query: {'page': 1, 'limit': 100}));
+    final remote = await _pagedRows('/me/campaigns');
     final before = _knownBeforeOf(payload);
     final localId = payload['localId'] as String?;
     final claimed = Get.isRegistered<SessionService>()
@@ -1119,8 +1139,7 @@ class OutboxService extends GetxService {
     final body = payload['body'] is Map
         ? Map<String, dynamic>.from(payload['body'] as Map)
         : payload;
-    final remote = _asItems(
-        await _client.get('/me/plans', query: {'page': 1, 'limit': 100}));
+    final remote = await _pagedRows('/me/plans');
     final campaignId = '${body['campaignId'] ?? ''}';
     final campaign = '${body['campaign'] ?? ''}';
     final before = _knownBeforeOf(payload);
@@ -1167,11 +1186,9 @@ class OutboxService extends GetxService {
     if (ownerClientId == 'MOI') {
       remote = _asItems(await _client.get('/me/plots'));
     } else if (ownerRemoteId != null && ownerRemoteId.isNotEmpty) {
-      remote = _asItems(await _client.get('/plots', query: {
+      remote = await _pagedRows('/plots', extra: {
         'producerId': ownerRemoteId,
-        'page': 1,
-        'limit': 100,
-      }));
+      });
     } else {
       return _LostLookup.absent;
     }
@@ -1237,8 +1254,7 @@ class OutboxService extends GetxService {
     final village = '${draft['village'] ?? ''}'.trim().toLowerCase();
     final phone = '${draft['phone'] ?? ''}'.replaceAll(RegExp(r'\D'), '');
     if (first.isEmpty || last.isEmpty) return _LostLookup.absent;
-    final remote = _asItems(
-        await _client.get('/dossiers', query: {'page': 1, 'limit': 100}));
+    final remote = await _pagedRows('/dossiers');
     final before = _knownBeforeOf(payload);
     final localId =
         payload['localId'] as String? ?? payload['clientCode'] as String?;

@@ -75,7 +75,7 @@ class _TechAgroBrowsePageState extends State<TechAgroBrowsePage> {
       });
     } on ApiException catch (e) {
       await _applyAgroCache();
-      if (!_fromCache) _error = e.isNetwork ? null : e.userMessage;
+      if (!_fromCache) _error = e.isRetryable ? null : e.userMessage;
     } finally {
       if (mounted) setState(() => _loading = false);
     }

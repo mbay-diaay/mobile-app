@@ -426,7 +426,7 @@ class PhoneController extends GetxController with SoftRegisterFlow {
       );
       return;
     }
-    if (e.isNetwork || e.code == 'RATE_LIMITED') {
+    if (e.isRetryable) {
       _fail(
         e.userMessage,
         actionLabel: 'Réessayer',
@@ -555,9 +555,7 @@ class PhoneController extends GetxController with SoftRegisterFlow {
       await _finish(auth, user);
     } on ApiException catch (e) {
       _applyApiError(e);
-      if (mode.value == LoginMode.password &&
-          !e.isNetwork &&
-          e.code != 'RATE_LIMITED') {
+      if (mode.value == LoginMode.password && !e.isRetryable) {
         code.clear();
         revision.value++;
       }
@@ -606,7 +604,9 @@ class PhoneController extends GetxController with SoftRegisterFlow {
     for (final node in _focusNodes) {
       try {
         node.unfocus();
-      } catch (_) {}
+      } catch (_) {
+        // Focus déjà détaché pendant le démontage.
+      }
     }
     phone.dispose();
     code.dispose();

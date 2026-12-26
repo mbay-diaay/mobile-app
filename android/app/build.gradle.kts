@@ -55,8 +55,8 @@ android {
         versionName = flutter.versionName
     }
 
-    // Release : si `android/key.properties` existe, on signe avec le keystore
-    // de production ; sinon (dev local) on garde la clé debug pour `flutter run --release`.
+    // Release : `android/key.properties` est obligatoire. Sans lui, la
+    // compilation s'arrête : jamais de signature debug sur un binaire release.
     // Ne jamais committer key.properties / *.jks (voir .gitignore).
     val keystorePropertiesFile = rootProject.file("key.properties")
     val keystoreProperties = Properties()
@@ -74,12 +74,28 @@ android {
 
     buildTypes {
         release {
-            signingConfig = if (keystorePropertiesFile.exists()) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            if (keystorePropertiesFile.exists()) {
+                signingConfig = signingConfigs.getByName("release")
             }
         }
+    }
+}
+
+// Uniquement les tâches release : le debug local reste possible sans keystore.
+gradle.taskGraph.whenReady {
+    val releaseBuild = allTasks.any { task ->
+        val n = task.name
+        n.contains("Release") &&
+            (n.startsWith("assemble") ||
+                n.startsWith("bundle") ||
+                n.startsWith("package") ||
+                n.contains("assemble") ||
+                n.contains("bundle"))
+    }
+    if (releaseBuild && !rootProject.file("key.properties").exists()) {
+        throw GradleException(
+            "android/key.properties manquant : la compilation release refuse la clé debug.",
+        )
     }
 }
 

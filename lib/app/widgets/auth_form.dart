@@ -26,7 +26,9 @@ mixin _FocusTracking<T extends StatefulWidget> on State<T> {
     try {
       final next = trackedFocus.hasFocus;
       if (next != focused) setState(() => focused = next);
-    } catch (_) {}
+    } catch (_) {
+      // Widget déjà démonté : ignorer le changement de focus.
+    }
   }
 
   void startTracking() {
@@ -37,7 +39,9 @@ mixin _FocusTracking<T extends StatefulWidget> on State<T> {
   void stopTracking(FocusNode node) {
     try {
       node.removeListener(_onFocus);
-    } catch (_) {}
+    } catch (_) {
+      // Focus déjà détaché pendant le démontage.
+    }
   }
 }
 
@@ -160,7 +164,9 @@ class _AuthCodeBoxesState extends State<AuthCodeBoxes> with _FocusTracking {
   void _detach(TextEditingController c) {
     try {
       c.removeListener(_onText);
-    } catch (_) {}
+    } catch (_) {
+      // Contrôleur déjà libéré pendant le démontage.
+    }
   }
 
   void _onText() {

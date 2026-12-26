@@ -954,7 +954,9 @@ class SessionService extends GetxService {
       for (final s in all) {
         if (s.id == scoopId) return s.name;
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[ERROR][SessionService._scoopNameOf] $e');
+    }
     return null;
   }
 
@@ -1750,7 +1752,9 @@ class SessionService extends GetxService {
           if (m is Map && m['clientCode'] != null) {
             codes.add('${m['clientCode']}');
           }
-        } catch (_) {}
+        } catch (_) {
+          // Payload illisible : on ignore cette ligne, sans bloquer la file.
+        }
       }
       return codes;
     } catch (_) {
@@ -1935,7 +1939,7 @@ class SessionService extends GetxService {
       debugPrint('[ERROR][SessionService._pushCreate] $e');
       // Réseau / erreur métier : outbox dossier — pas de POST /producers.
       lastSyncError.value = e.userMessage;
-      if (e.isNetwork || e.code == 'NETWORK') {
+      if (e.isRetryable) {
         if (Get.isRegistered<OutboxService>()) {
           unawaited(Get.find<OutboxService>().enqueueProducerCreate(payload));
         }
@@ -2187,7 +2191,7 @@ class SessionService extends GetxService {
           await _markOutboxSent(mutationId);
         } on ApiException catch (e) {
           lastSyncError.value = e.userMessage;
-          if (!e.isNetwork) rethrow;
+          if (!e.isRetryable) rethrow;
         }
       }
     }
@@ -2362,7 +2366,7 @@ class SessionService extends GetxService {
     } on ApiException catch (e) {
       debugPrint('[ERROR][SessionService.loadPlots] $e');
       await _applyLocalPlotsForOwner(p.code);
-      if (e.isNetwork) return;
+      if (e.isRetryable) return;
       rethrow;
     }
     final items = data['items'] as List? ?? const [];
@@ -2449,7 +2453,9 @@ class SessionService extends GetxService {
               if (m[k] != null) ids.add('${m[k]}');
             }
           }
-        } catch (_) {}
+        } catch (_) {
+          // Payload illisible : on ignore cette ligne, sans bloquer la file.
+        }
         if (e.clientMutationId.startsWith('plot-update:')) {
           ids.add(e.clientMutationId.substring('plot-update:'.length));
         }
@@ -3434,7 +3440,7 @@ class SessionService extends GetxService {
       await persistLocalPlot(owner, updated, syncStatus: 'synced');
       await _markOutboxSent(mutationId);
     } on ApiException catch (e) {
-      if (e.isNetwork || e.code == 'NETWORK') {
+      if (e.isRetryable) {
         lastSyncError.value = 'offline.kept'.tr;
         return;
       }
@@ -3822,7 +3828,7 @@ class SessionService extends GetxService {
     } on ApiException catch (e) {
       debugPrint('[ERROR][SessionService.submitCorrection] $e');
       lastSyncError.value = e.userMessage;
-      if (!e.isNetwork) rethrow;
+      if (!e.isRetryable) rethrow;
     }
   }
 
@@ -3836,7 +3842,9 @@ class SessionService extends GetxService {
     try {
       final raw = jsonDecode(e.payloadJson);
       if (raw is Map) return Map<String, dynamic>.from(raw);
-    } catch (_) {}
+    } catch (_) {
+      // Payload illisible : on ignore cette ligne, sans bloquer la file.
+    }
     return {};
   }
 

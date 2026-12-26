@@ -112,7 +112,9 @@ class SmsCodeController extends GetxController {
     _timer?.cancel();
     try {
       focus.unfocus();
-    } catch (_) {}
+    } catch (_) {
+      // Focus déjà détaché pendant le démontage.
+    }
     text.dispose();
     final node = focus;
     WidgetsBinding.instance.addPostFrameCallback((_) {

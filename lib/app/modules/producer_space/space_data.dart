@@ -991,7 +991,9 @@ class ProducerSpace extends GetxController {
   Future<void> _reloadSummary() async {
     try {
       _applySummary(await _api.summary());
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[ERROR][ProducerSpace._reloadSummary] $e');
+    }
   }
 
   Future<void> addExpense(Map<String, dynamic> body) async {
@@ -1461,7 +1463,9 @@ class ProducerSpace extends GetxController {
       if (e.code == 'CAMPAIGN_EXISTS' || e.status == 409) {
         try {
           await load();
-        } catch (_) {}
+        } catch (e) {
+          debugPrint('[ERROR][ProducerSpace.addCampaign.reload] $e');
+        }
         final same = campaigns.firstWhereOrNull((x) =>
             !x.id.startsWith('local:') &&
             x.personal &&
@@ -1881,7 +1885,9 @@ class ProducerSpace extends GetxController {
               ...summary,
             };
           }
-        } catch (_) {}
+        } catch (_) {
+          // Snapshot précédent illisible : on garde le résumé courant.
+        }
       }
       await prefs.setString(
           _kSnap,

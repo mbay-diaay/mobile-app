@@ -236,10 +236,10 @@ class ProducerRegisterController extends GetxController with SoftRegisterFlow {
         e.userMessage,
         shakeIt: !pending,
         tone: pending ? AuthBannerTone.waiting : AuthBannerTone.error,
-        actionLabel: e.isNetwork
+        actionLabel: e.isRetryable
             ? 'Réessayer'
             : (pending ? 'Compris' : 'Changer de coop'),
-        action: e.isNetwork
+        action: e.isRetryable
             ? () => unawaited(submit())
             : (pending ? _clearError : backToCoop),
       );
@@ -259,7 +259,9 @@ class ProducerRegisterController extends GetxController with SoftRegisterFlow {
     ]) {
       try {
         n.unfocus();
-      } catch (_) {}
+      } catch (_) {
+        // Focus déjà détaché pendant le démontage.
+      }
     }
     phone.dispose();
     first.dispose();

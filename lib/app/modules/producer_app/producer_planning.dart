@@ -974,14 +974,18 @@ class _ProducerDossierPageState extends State<ProducerDossierPage> {
         try {
           orgs.assignAll(
               await Get.find<AuthService>().listPublicOrganisations(scoopId));
-        } catch (_) {}
+        } catch (e) {
+          debugPrint('[ERROR][ProducerPlanning.orgs] $e');
+        }
       }
       if (knownOrg.isNotEmpty) {
         orgId.value = knownOrg;
       } else if (orgs.length == 1) {
         orgId.value = orgs.first.id;
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[ERROR][ProducerPlanning.prefill] $e');
+    }
   }
 
   String? get _selectedOrgName {

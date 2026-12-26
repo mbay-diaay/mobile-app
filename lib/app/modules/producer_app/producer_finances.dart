@@ -103,17 +103,28 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
       Map<String, dynamic>? summary;
       List<Map<String, dynamic>> expenseItems = const [];
       List<Map<String, dynamic>> saleItems = const [];
+      var moneyFailed = false;
       try {
         summary = await svc.summary().timeout(const Duration(seconds: 12));
-      } catch (_) {}
+      } catch (e) {
+        moneyFailed = true;
+        debugPrint('[ERROR][ProducerFinances.summary] $e');
+      }
       try {
         expenseItems =
             await svc.expenses().timeout(const Duration(seconds: 12));
-      } catch (_) {}
+      } catch (e) {
+        moneyFailed = true;
+        debugPrint('[ERROR][ProducerFinances.expenses] $e');
+      }
       try {
         saleItems = await svc.sales().timeout(const Duration(seconds: 12));
-      } catch (_) {}
-      if (summary == null && expenseItems.isEmpty && saleItems.isEmpty) {
+      } catch (e) {
+        moneyFailed = true;
+        debugPrint('[ERROR][ProducerFinances.sales] $e');
+      }
+      if (moneyFailed ||
+          (summary == null && expenseItems.isEmpty && saleItems.isEmpty)) {
         if (await _applyLocalMoney()) return;
         if (!mounted) return;
         setState(() {

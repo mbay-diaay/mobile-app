@@ -183,7 +183,7 @@ class ProducerDetailController extends GetxController {
       final restored = await _restoreAlertsCache(cacheKey);
       if (!restored) {
         alertsError.value =
-            e.isNetwork ? 'offline.neverLoaded'.tr : e.userMessage;
+            e.isRetryable ? 'offline.neverLoaded'.tr : e.userMessage;
       }
     } finally {
       loadingAlerts.value = false;

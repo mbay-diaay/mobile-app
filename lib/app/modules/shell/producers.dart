@@ -64,7 +64,7 @@ class ProducersController extends GetxController {
     } on ApiException catch (e) {
       debugPrint("[ERROR][ProducersController._searchServer] $e");
       serverResults.clear();
-      searchError.value = e.isNetwork ? null : e.userMessage;
+      searchError.value = e.isRetryable ? null : e.userMessage;
     } finally {
       searching.value = false;
     }

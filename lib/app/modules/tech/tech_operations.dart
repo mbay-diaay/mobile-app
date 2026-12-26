@@ -97,7 +97,7 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
       });
     } on ApiException catch (e) {
       await _applyOpsCache();
-      if (!_fromCache) _error = e.isNetwork ? null : e.userMessage;
+      if (!_fromCache) _error = e.isRetryable ? null : e.userMessage;
     } finally {
       if (mounted) setState(() => _loading = false);
     }

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 
 import 'api_client.dart';
@@ -93,7 +94,9 @@ class ProducersService extends GetxService {
     try {
       final me = await _client.get('/me');
       if (me is Map && me['scoopId'] != null) return me['scoopId'].toString();
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[ERROR][ProducersService._scoopId] $e');
+    }
     return null;
   }
 

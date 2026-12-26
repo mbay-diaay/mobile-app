@@ -94,7 +94,7 @@ class _TechAssistPlanPageState extends State<TechAssistPlanPage> {
         _fromCache = true;
         _error = null;
       } else {
-        _error = e.isNetwork ? null : e.userMessage;
+        _error = e.isRetryable ? null : e.userMessage;
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -245,7 +245,7 @@ class _TechAssistPlanPageState extends State<TechAssistPlanPage> {
                     }
                     Get.back(result: c);
                   } on ApiException catch (e) {
-                    if (e.isNetwork) {
+                    if (e.isRetryable) {
                       showToast('offline.kept'.tr,
                           icon: Symbols.cloud_off_rounded);
                       Get.back(result: {

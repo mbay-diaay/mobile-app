@@ -54,13 +54,19 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
       sex.value = '${me['sex'] ?? ''}';
       try {
         prefs = await _acc.preferences();
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[ERROR][AccountSettings.preferences] $e');
+      }
       try {
         branding = await _acc.branding();
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[ERROR][AccountSettings.branding] $e');
+      }
       try {
         settings = await _acc.publicSettings();
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[ERROR][AccountSettings.publicSettings] $e');
+      }
     } on ApiException catch (e) {
       final me = Get.isRegistered<SessionService>()
           ? Get.find<SessionService>().profile.value
@@ -120,7 +126,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
             await Get.find<OutboxService>().markSent('profile-prefs');
           }
         } on ApiException catch (e) {
-          if (!e.isNetwork) rethrow;
+          if (!e.isRetryable) rethrow;
           kept = true;
         }
       }

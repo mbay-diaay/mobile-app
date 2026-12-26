@@ -451,7 +451,7 @@ class ApiClient extends GetxService {
       return true;
     } on ApiException catch (e) {
       // Réseau coupé : on garde la session.
-      if (e.isNetwork) return true;
+      if (e.isRetryable) return true;
       // Autre erreur métier inattendue sur refresh : ne pas jeter la session
       // sauf codes d’auth explicites.
       if (e.code == 'REFRESH_INVALID' ||

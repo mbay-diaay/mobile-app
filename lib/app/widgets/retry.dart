@@ -20,8 +20,7 @@ Future<bool> runWithRetry(Future<void> Function() action,
     } catch (e) {
       debugPrint('[ERROR][runWithRetry] $e');
       final isNet = e is ApiException &&
-          (e.isNetwork ||
-              e.code == 'NETWORK' ||
+          (e.isRetryable ||
               (Get.isRegistered<NetworkService>() &&
                   !Get.find<NetworkService>().online.value));
       if (acceptNetworkAsSuccess && isNet) {

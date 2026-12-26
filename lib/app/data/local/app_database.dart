@@ -460,7 +460,9 @@ FROM local_crop_plans''');
     try {
       final m = jsonDecode(payloadJson);
       if (m is Map) return Map<String, dynamic>.from(m);
-    } catch (_) {}
+    } catch (_) {
+      // Payload illisible : on ignore cette ligne, sans bloquer la file.
+    }
     return null;
   }
 

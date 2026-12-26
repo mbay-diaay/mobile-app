@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 
 import 'api_client.dart';
@@ -244,7 +245,9 @@ class ProducerMeService extends GetxService {
     try {
       final me = await _client.get('/me');
       if (me is Map) return pick(Map<String, dynamic>.from(me));
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[ERROR][ProducerMeService.resolveProducerId] $e');
+    }
     return null;
   }
 

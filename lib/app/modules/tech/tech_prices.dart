@@ -82,7 +82,7 @@ class _TechPricesPageState extends State<TechPricesPage> {
       });
     } on ApiException catch (e) {
       await _applyPriceCache();
-      if (!_fromCache) _error = e.isNetwork ? null : e.userMessage;
+      if (!_fromCache) _error = e.isRetryable ? null : e.userMessage;
     } finally {
       if (mounted) setState(() => _loading = false);
     }

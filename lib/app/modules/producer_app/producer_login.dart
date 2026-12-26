@@ -158,7 +158,7 @@ class ProducerLoginController extends GetxController {
     } on ApiException catch (e) {
       error.value = e.userMessageDebug;
       shake.value++;
-      if (!e.isNetwork) _clearCode();
+      if (!e.isRetryable) _clearCode();
       debugPrint(
           '[ERROR][ProducerLogin.submit] code=${e.code} status=${e.status} '
           'msg=${e.message}');
@@ -177,7 +177,9 @@ class ProducerLoginController extends GetxController {
     try {
       phoneFocus.unfocus();
       passFocus.unfocus();
-    } catch (_) {}
+    } catch (_) {
+      // Focus déjà détaché pendant le démontage.
+    }
     phone.dispose();
     password.dispose();
     final nodes = [phoneFocus, passFocus];

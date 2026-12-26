@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -20,7 +21,9 @@ class ReadCache {
     try {
       await (await SharedPreferences.getInstance())
           .setString(_key(name), jsonEncode(value));
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[ERROR][ReadCache.save] $e');
+    }
   }
 
   static Future<dynamic> load(String name) async {
@@ -29,6 +32,7 @@ class ReadCache {
       if (raw == null) return null;
       return jsonDecode(raw);
     } catch (_) {
+      // Cache absent ou illisible : l'écran retombe sur le réseau ou l'état vide.
       return null;
     }
   }
@@ -39,6 +43,8 @@ class ReadCache {
       for (final k in prefs.getKeys().toList()) {
         if (k.startsWith('read_cache_')) await prefs.remove(k);
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[ERROR][ReadCache.clearAll] $e');
+    }
   }
 }

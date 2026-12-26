@@ -17,8 +17,21 @@ import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
 import '../../widgets/retry.dart';
 
-const _seasons = ['Campagne horticole 2026', 'Contre-saison 2026'];
-const _seasonShort = ['Horticole 2026', 'Contre-saison 2026'];
+int get _seasonYear => DateTime.now().year;
+
+List<String> get _seasons => [
+      'Campagne horticole $_seasonYear',
+      'Contre-saison $_seasonYear',
+    ];
+
+List<String> get _seasonShort => [
+      'Horticole $_seasonYear',
+      'Contre-saison $_seasonYear',
+    ];
+
+/// Libellés de saison, année courante (plus de millésime figé).
+List<String> cropSeasonLabels() => _seasons;
+List<String> cropSeasonShortLabels() => _seasonShort;
 
 String _ha(double v) => v > 0 && v < .01
     ? '< 0,01 ha'

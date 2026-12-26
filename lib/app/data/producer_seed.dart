@@ -4,7 +4,6 @@ import '../services/auth_service.dart';
 abstract final class ProducerSeed {
   static const phone = '770000000';
   static const phoneDisplay = '77 000 00 00';
-  static const password = 'Demonstration2026';
   static const id = 'seed-producer';
 
   static const user = AuthUser(
@@ -26,9 +25,4 @@ abstract final class ProducerSeed {
 
   static bool isSeedPhone(String phone) =>
       normalizePhone(phone) == ProducerSeed.phone;
-
-  /// Téléphone seed + mot de passe démo (espaces / casse MDP ignorés sur les bords).
-  static bool matches({required String phone, required String password}) {
-    return isSeedPhone(phone) && password.trim() == ProducerSeed.password;
-  }
 }
