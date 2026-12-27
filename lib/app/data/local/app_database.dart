@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 
 import 'tables.dart';
 
@@ -41,6 +42,7 @@ class AppDatabase extends _$AppDatabase {
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) => m.createAll(),
         beforeOpen: (details) async {
+          await _secureDelete();
           await repairMisattributedTechnicianOutbox();
         },
         onUpgrade: (m, from, to) async {
@@ -78,6 +80,26 @@ class AppDatabase extends _$AppDatabase {
           }
         },
       );
+
+  /// Marque (en-tête `application_id`) d'une base déjà compactée une fois.
+  /// Pas de table ni de migration : `user_version` reste à drift.
+  static const _vacuumedMarker = 0x4D444431;
+
+  /// Données effacées remplies de zéros (CNI retirée après envoi), puis un
+  /// `VACUUM` unique pour vider l'espace libre des bases plus anciennes.
+  /// Un échec (ex. stockage web) n'empêche jamais l'ouverture.
+  Future<void> _secureDelete() async {
+    try {
+      await customStatement('PRAGMA secure_delete = ON');
+      final row = await customSelect('PRAGMA application_id').getSingleOrNull();
+      final id = row?.data.values.firstOrNull;
+      if (id == _vacuumedMarker) return;
+      await customStatement('VACUUM');
+      await customStatement('PRAGMA application_id = $_vacuumedMarker');
+    } catch (e) {
+      debugPrint('[ERROR][AppDatabase.secureDelete] $e');
+    }
+  }
 
   Future<void> _recreateLocalPlotsV6() async {
     await customStatement('''

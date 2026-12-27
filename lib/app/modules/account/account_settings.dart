@@ -125,6 +125,12 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
             operation: 'patch',
             payload: {'method': 'PATCH', 'path': '/me', 'body': body},
           );
+          final open = await outbox.openPayload('profile-patch');
+          if (open?['body'] is Map) {
+            body
+              ..clear()
+              ..addAll(Map<String, dynamic>.from(open!['body'] as Map));
+          }
         }
         await outbox.enqueueOrReplace(
           clientMutationId: 'profile-prefs',

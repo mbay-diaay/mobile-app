@@ -184,13 +184,13 @@ class _TechPricesPageState extends State<TechPricesPage> {
                         if (note.text.trim().isNotEmpty)
                           'note': note.text.trim(),
                       };
-                      final ok = await _queueHttp(
+                      final w = await _queueWrite(
                         mutationId: 'price:${const Uuid().v4()}',
                         method: 'POST',
                         path: '/commercial/prices',
                         body: body,
                       );
-                      if (ok) Get.back(result: true);
+                      if (w != _Write.failed) _closeSheet(w, 'Prix enregistré');
                     }
                   : null,
             ),
@@ -199,26 +199,22 @@ class _TechPricesPageState extends State<TechPricesPage> {
       },
     );
     _disposeLater([product, market, price, note]);
-    if (saved == true) {
-      _toastOk('Prix enregistré');
-      await _load();
-    }
+    if (saved == true) await _load();
   }
 
   Future<void> _cancel(Map<String, dynamic> p) async {
     final reason = await _askReason(
         title: 'Annuler ce relevé ?', confirm: 'Glissez pour annuler');
     if (reason == null) return;
-    final ok = await _queueHttp(
+    final w = await _queueWrite(
       mutationId: 'price-cancel:${_s(p['id'])}',
       method: 'POST',
       path: '/commercial/prices/${_s(p['id'])}/cancel',
       body: {'reason': reason},
     );
-    if (ok) {
-      _toastOk(appOffline ? 'offline.kept'.tr : 'Relevé annulé');
-      await _load();
-    }
+    if (w == _Write.failed) return;
+    _toastOk(w == _Write.kept ? 'offline.kept'.tr : 'Relevé annulé');
+    await _load();
   }
 
   @override

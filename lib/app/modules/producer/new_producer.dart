@@ -16,8 +16,10 @@ import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
 import '../../io/local_fs.dart';
 import '../../services/api_client.dart';
+import '../../services/dossier_put.dart' show isUnknownCni;
 import '../../services/network_service.dart';
 import '../../services/outbox_service.dart';
+import '../../services/partial_patch.dart' show isMaskedPhone;
 import '../../services/producer_repository.dart';
 import '../../services/producers_service.dart';
 import '../../services/session_service.dart';
@@ -56,6 +58,11 @@ class NewProducerController extends GetxController {
 
   /// Valeurs lues à l'ouverture : seuls les écarts partent au serveur.
   Map<String, dynamic> _editOriginal = {};
+
+  /// Téléphone et CNI masqués par le serveur : champs vides, jamais renvoyés,
+  /// mais la fiche ne les compte pas comme manquants.
+  final phoneMasked = ''.obs;
+  String cniMasked = '';
 
   final first = TextEditingController();
   final last = TextEditingController();
@@ -135,16 +142,18 @@ class NewProducerController extends GetxController {
       'sex': switch (e.sex) { 'Femme' => 'F', 'Homme' => 'H', _ => null },
       'age': e.age > 0 ? e.age : null,
       'village': e.village,
-      'phone': e.phone.contains('•') ? '' : e.phone,
+      'phone': e.phone,
     };
     await _loadOrgs();
     final api = Get.find<ProducersService>();
     final id = e.remoteId;
+    var identityRead = id == null;
     if (id != null) {
       try {
         values = await api.detail(id);
         values['phone'] = '';
         values.addAll(await api.identity(id));
+        identityRead = true;
       } on ApiException catch (error) {
         debugPrint('[ERROR][NewProducer.loadForEdit] $error');
         showToast('Fiche non chargée en entier : ${error.userMessage}',
@@ -161,10 +170,20 @@ class NewProducerController extends GetxController {
       String two(int n) => n.toString().padLeft(2, '0');
       birth.text = '${two(born.day)}/${two(born.month)}/${born.year}';
     }
-    phone.text = PhoneSn.format(text('phone')
-        .replaceAll(RegExp(r'\D'), '')
-        .replaceFirst(RegExp(r'^221'), ''));
-    cni.text = text('cni');
+    // Masqué (« • » ou « * ») : champ vide, le numéro du serveur reste inchangé.
+    final rawPhone = text('phone').isNotEmpty ? text('phone') : e.phone;
+    phoneMasked.value = isMaskedPhone(rawPhone) ? rawPhone : '';
+    phone.text = isMaskedPhone(text('phone'))
+        ? ''
+        : PhoneSn.format(text('phone')
+            .replaceAll(RegExp(r'\D'), '')
+            .replaceFirst(RegExp(r'^221'), ''));
+    final rawCni = text('cni');
+    // CNI non lue (hors ligne) : on garde l'état connu de la fiche.
+    cniMasked = rawCni.isNotEmpty && isUnknownCni(rawCni)
+        ? rawCni
+        : (!identityRead && !e.missing.contains('CNI') ? '•' : '');
+    cni.text = isUnknownCni(rawCni) ? '' : rawCni;
     village.value = text('village');
     org.value =
         orgs.firstWhereOrNull((o) => o['id'] == text('orgId'))?['name'] ?? '';
@@ -402,10 +421,10 @@ class NewProducerController extends GetxController {
         org: org.value,
         sex: switch (sex.value) { 0 => 'Femme', 1 => 'Homme', _ => e.sex },
         age: ageValue,
-        phone: phone.text,
+        phone: phone.text.isEmpty ? phoneMasked.value : phone.text,
         missing: missingRecordFields({
-          'cniMasked': cni.text,
-          'phoneMasked': phone.text,
+          'cniMasked': cni.text.isEmpty ? cniMasked : cni.text,
+          'phoneMasked': phone.text.isEmpty ? phoneMasked.value : phone.text,
           'village': village.value,
           'age': ageValue,
         }),
@@ -887,15 +906,17 @@ class NewProducerView extends GetView<NewProducerController> {
                     ])),
                     const SizedBox(height: 18),
                   ],
-                  item(_Field(
-                    label: 'Téléphone *',
-                    controller: controller.phone,
-                    number: true,
-                    formatter: const _PhoneFormatter(),
-                    prefix: '+221',
-                    hint: '77 123 45 67',
-                    leading: const SenegalFlag(size: Size(18, 12)),
-                  )),
+                  item(Obx(() => _Field(
+                        label: 'Téléphone *',
+                        controller: controller.phone,
+                        number: true,
+                        formatter: const _PhoneFormatter(),
+                        prefix: '+221',
+                        hint: controller.phoneMasked.value.isEmpty
+                            ? '77 123 45 67'
+                            : 'Numéro masqué, laissez vide pour le garder',
+                        leading: const SenegalFlag(size: Size(18, 12)),
+                      ))),
                   const SizedBox(height: 18),
                   ...[
                     item(Obx(() => _Select(

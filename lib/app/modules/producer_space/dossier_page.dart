@@ -507,15 +507,19 @@ class _DossierController extends GetxController {
     };
   }
 
-  Future<bool> save(Map<String, dynamic> draft) async {
+  /// Enregistre puis renvoie le message à afficher une fois le formulaire
+  /// fermé, ou `null` si l'enregistrement a échoué.
+  Future<String?> save(Map<String, dynamic> draft) async {
     final c = current;
     try {
       if (c != null && c.editable) {
         c.raw['draft'] = applyDossierEditLocally(c.draft, draft);
         items.refresh();
         await _persistLocal();
+        var toSend = draft;
         if (Get.isRegistered<OutboxService>()) {
-          await Get.find<OutboxService>().enqueueOrReplace(
+          final outbox = Get.find<OutboxService>();
+          await outbox.enqueueOrReplace(
             clientMutationId: 'dossier-update:${c.id}',
             entity: 'dossier',
             operation: 'update',
@@ -527,13 +531,17 @@ class _DossierController extends GetxController {
               'lastName': '${c.draft['lastName'] ?? draft['lastName'] ?? ''}',
             },
           );
+          final open = await outbox.openPayload('dossier-update:${c.id}');
+          if (open?['draft'] is Map) {
+            toSend = Map<String, dynamic>.from(open!['draft'] as Map);
+          }
         }
         if (!appOffline &&
             !c.id.startsWith('local:') &&
             !(Get.isRegistered<OutboxService>() &&
                 await Get.find<OutboxService>()
                     .mutationHeldForAccount('dossier-update:${c.id}'))) {
-          await _me.updateDossier(c.id, draft);
+          await _me.updateDossier(c.id, toSend);
           if (Get.isRegistered<OutboxService>()) {
             await Get.find<OutboxService>().markSent('dossier-update:${c.id}');
           }
@@ -543,7 +551,7 @@ class _DossierController extends GetxController {
         if (scoopId.isEmpty) {
           showToast('Coopérative introuvable sur votre compte',
               icon: Symbols.error_rounded);
-          return false;
+          return null;
         }
         final localId = 'local:${const Uuid().v4()}';
         items.insert(
@@ -613,16 +621,11 @@ class _DossierController extends GetxController {
           }
         }
       }
-      showToast(appOffline ? 'offline.kept'.tr : 'Dossier enregistré',
-          icon: Symbols.check_circle_rounded);
-      return true;
+      return appOffline ? 'offline.kept'.tr : 'Dossier enregistré';
     } on ApiException catch (e) {
-      if (e.isRetryable) {
-        showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
-        return true;
-      }
+      if (e.isRetryable) return 'offline.kept'.tr;
       showToast(e.userMessage, icon: Symbols.error_rounded);
-      return false;
+      return null;
     }
   }
 
@@ -1670,15 +1673,18 @@ class _DossierFormState extends State<_DossierForm> {
       'createMember': createMember,
     };
     final editing = widget.controller.current?.editable == true;
-    final ok = await widget.controller.save(editing
+    final message = await widget.controller.save(editing
         ? buildDossierEditDraft(
             draft: init,
             typed: typed,
             cniUnknown: !isCompleteCni(init['cni']),
           )
         : typed);
-    if (ok) {
-      Get.back<void>();
+    if (message != null) {
+      final kept = message == 'offline.kept'.tr;
+      closeThenToast(message,
+          icon:
+              kept ? Symbols.cloud_off_rounded : Symbols.check_circle_rounded);
       return;
     }
     if (mounted) setState(() => _busy = false);

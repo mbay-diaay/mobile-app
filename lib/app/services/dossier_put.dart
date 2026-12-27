@@ -105,6 +105,36 @@ Map<String, dynamic> buildDossierEditDraft({
   return next;
 }
 
+/// Fusionne une modification de dossier encore en file avec la suivante.
+/// Les champs de la seconde l'emportent ; une CNI laissée vide (inconnue)
+/// ne retire pas celle saisie la première fois.
+Map<String, dynamic> mergeDossierEditDrafts(
+  Map<String, dynamic>? previous,
+  Map<String, dynamic> next,
+) {
+  if (previous == null || previous.isEmpty) return {...next};
+  final out = <String, dynamic>{
+    for (final e in previous.entries)
+      if (!e.key.startsWith('_') && e.key != 'cni') e.key: e.value,
+    for (final e in next.entries)
+      if (!e.key.startsWith('_') && e.key != 'cni') e.key: e.value,
+  };
+  if (isCompleteCni(next['cni'])) {
+    out['cni'] = _digits(next['cni']);
+  } else if (next['_cniCleared'] == true) {
+    out['cni'] = '';
+    out['_cniCleared'] = true;
+  } else if (isCompleteCni(previous['cni'])) {
+    out['cni'] = _digits(previous['cni']);
+  } else if (previous['_cniCleared'] == true) {
+    out['cni'] = '';
+    out['_cniCleared'] = true;
+  } else if (previous['_cniUnknown'] == true || next['_cniUnknown'] == true) {
+    out['_cniUnknown'] = true;
+  }
+  return out;
+}
+
 /// Applique une modification partielle sur le brouillon local (affichage).
 Map<String, dynamic> applyDossierEditLocally(
   Map<String, dynamic> current,

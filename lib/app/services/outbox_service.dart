@@ -238,26 +238,101 @@ class OutboxService extends GetxService {
   }
 
   /// Une seule entrée ouverte par identifiant stable (ex. cultures d'une parcelle).
+  /// Une modification partielle (dossier, PATCH, fiche producteur) encore en
+  /// attente est fusionnée avec la nouvelle au lieu d'être remplacée.
   Future<String> enqueueOrReplace({
     required String clientMutationId,
     required String entity,
     required String operation,
     required Map<String, dynamic> payload,
   }) async {
+    final merged = await _mergeWithOpenEdit(
+      clientMutationId: clientMutationId,
+      entity: entity,
+      operation: operation,
+      payload: payload,
+    );
     final account = await _accountForWrite(
       clientMutationId: clientMutationId,
       entity: entity,
-      payload: payload,
+      payload: merged,
     );
     await _db.upsertPendingOutbox(
       clientMutationId: clientMutationId,
       entity: entity,
       operation: operation,
-      payloadJson: jsonEncode(_tagged(payload, accountId: account)),
+      payloadJson: jsonEncode(_tagged(merged, accountId: account)),
       accountId: account,
     );
     await _afterWrite();
     return clientMutationId;
+  }
+
+  static const _mergeableStatuses = {'pending', 'error', 'dead'};
+
+  Future<Map<String, dynamic>> _mergeWithOpenEdit({
+    required String clientMutationId,
+    required String entity,
+    required String operation,
+    required Map<String, dynamic> payload,
+  }) async {
+    final method = '${payload['method'] ?? ''}'.toUpperCase();
+    final path = '${payload['path'] ?? ''}';
+    final dossierPut = entity == 'http' && isDossierDraftPut(method, path);
+    final httpPatch = entity == 'http' && method == 'PATCH';
+    final dossierUpdate = entity == 'dossier' && operation == 'update';
+    final meProducer = entity == 'me_producer' && operation == 'update';
+    if (!dossierPut && !httpPatch && !dossierUpdate && !meProducer) {
+      return payload;
+    }
+    final existing = await _db.outboxByMutationId(clientMutationId);
+    if (existing == null || !_mergeableStatuses.contains(existing.status)) {
+      return payload;
+    }
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(existing.payloadJson);
+    } catch (_) {
+      return payload;
+    }
+    if (decoded is! Map) return payload;
+    final prev = Map<String, dynamic>.from(decoded);
+    Map<String, dynamic>? mapOf(Object? v) =>
+        v is Map ? Map<String, dynamic>.from(v) : null;
+    if (dossierPut) {
+      if ('${prev['path'] ?? ''}' != path) return payload;
+      final body = mapOf(payload['body']) ?? <String, dynamic>{};
+      body['draft'] = mergeDossierEditDrafts(
+          draftFromPutBody(prev['body']), draftFromPutBody(body));
+      return {...payload, 'body': body};
+    }
+    if (dossierUpdate) {
+      return {
+        ...payload,
+        'draft': mergeDossierEditDrafts(
+            mapOf(prev['draft']), mapOf(payload['draft']) ?? {}),
+      };
+    }
+    if (httpPatch && '${prev['path'] ?? ''}' != path) return payload;
+    return {
+      ...payload,
+      'body':
+          mergePatchBodies(mapOf(prev['body']), mapOf(payload['body']) ?? {}),
+    };
+  }
+
+  /// Contenu d'une entrée encore à envoyer (après fusion), sinon `null`.
+  Future<Map<String, dynamic>?> openPayload(String clientMutationId) async {
+    final existing = await _db.outboxByMutationId(clientMutationId);
+    if (existing == null || !_mergeableStatuses.contains(existing.status)) {
+      return null;
+    }
+    try {
+      final decoded = jsonDecode(existing.payloadJson);
+      return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// L'envoi a été tenté : au prochain essai, relire avant de renvoyer.

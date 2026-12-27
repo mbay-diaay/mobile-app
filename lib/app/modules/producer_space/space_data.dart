@@ -2046,20 +2046,26 @@ class ProducerSpace extends GetxController {
     fiche.addAll(body);
     ficheMissing.removeWhere(body.containsKey);
     await _persistSnapshotNow();
+    var toSend = body;
     if (Get.isRegistered<OutboxService>()) {
-      await Get.find<OutboxService>().enqueueOrReplace(
+      final outbox = Get.find<OutboxService>();
+      await outbox.enqueueOrReplace(
         clientMutationId: 'me-producer',
         entity: 'me_producer',
         operation: 'update',
         payload: {'body': body},
       );
+      final open = await outbox.openPayload('me-producer');
+      if (open?['body'] is Map) {
+        toSend = Map<String, dynamic>.from(open!['body'] as Map);
+      }
     }
     if (appOffline) return;
     if (Get.isRegistered<OutboxService>() &&
         await Get.find<OutboxService>().mutationHeldForAccount('me-producer')) {
       return;
     }
-    await _api.patchMyProducer(body);
+    await _api.patchMyProducer(toSend);
     if (Get.isRegistered<OutboxService>()) {
       await Get.find<OutboxService>().markSent('me-producer');
     }

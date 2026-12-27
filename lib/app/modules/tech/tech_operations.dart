@@ -216,7 +216,7 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
               onConfirm: ok
                   ? () async {
                       try {
-                        final sent = await _queueHttp(
+                        final w = await _queueWrite(
                           mutationId: 'op:${const Uuid().v4()}',
                           method: 'POST',
                           path: '/agronomy/operations',
@@ -234,7 +234,9 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
                               'note': note.text.trim(),
                           },
                         );
-                        if (sent) Get.back(result: true);
+                        if (w != _Write.failed) {
+                          _closeSheet(w, 'Opération enregistrée');
+                        }
                       } on ApiException catch (e) {
                         _toastError(e);
                       }
@@ -246,10 +248,7 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
       },
     );
     _disposeLater([harvest, note]);
-    if (saved == true) {
-      _toastOk('Opération enregistrée');
-      await _load();
-    }
+    if (saved == true) await _load();
   }
 
   Future<void> _open(Map<String, dynamic> op) async {
@@ -310,7 +309,7 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
                         setState(() {});
                         return;
                       }
-                      Get.back(result: true);
+                      _closeSheet(_Write.sent, 'Opération mise à jour');
                     },
               child: _Row(
                 icon: Symbols.photo_camera_rounded,
@@ -372,7 +371,7 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
                         setState(() {});
                         return;
                       }
-                      Get.back(result: true);
+                      _closeSheet(_Write.sent, 'Opération mise à jour');
                     },
                     child: _Pill('Photo ${i + 1}  ✕',
                         bg: Colors.white, fg: AppColors.inkSoft),
@@ -384,16 +383,16 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
               label: 'Glissez pour enregistrer la note',
               busyLabel: 'Enregistrement…',
               onConfirm: () async {
-                final sent = await _queueHttp(
+                final w = await _queueWrite(
                   mutationId: 'op-note:${_s(op['id'])}',
                   method: 'PATCH',
                   path: '/agronomy/operations/${_s(op['id'])}',
                   body: {'note': note.text.trim()},
                 );
-                if (!sent) return;
+                if (w == _Write.failed) return;
                 op['note'] = note.text.trim();
                 await _saveOpsCache();
-                Get.back(result: true);
+                _closeSheet(w, 'Opération mise à jour');
               },
             ),
             const SizedBox(height: 10),
@@ -408,12 +407,17 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
                     icon: Symbols.delete_rounded,
                   );
                   if (!ok) return;
-                  final sent = await _queueHttp(
+                  final w = await _queueWrite(
                     mutationId: 'op-del:${_s(op['id'])}',
                     method: 'DELETE',
                     path: '/agronomy/operations/${_s(op['id'])}',
                   );
-                  if (sent) Get.back(result: true);
+                  if (w == _Write.failed) return;
+                  if (w == _Write.kept) {
+                    _ops.removeWhere((x) => _s(x['id']) == _s(op['id']));
+                    await _saveOpsCache();
+                  }
+                  _closeSheet(w, 'Opération supprimée');
                 },
                 child: Padding(
                   padding: const EdgeInsets.all(10),
@@ -428,10 +432,7 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
       },
     );
     _disposeLater([note]);
-    if (changed == true) {
-      _toastOk('Opération mise à jour');
-      await _load();
-    }
+    if (changed == true) await _load();
   }
 
   @override

@@ -66,6 +66,9 @@ void _toastError(ApiException e) =>
 
 void _toastOk(String m) => showToast(m, icon: Symbols.check_circle_rounded);
 
+/// Issue d'une écriture : refusée, reçue par le serveur, ou gardée sur le téléphone.
+enum _Write { failed, sent, kept }
+
 /// Écriture hub : file d'abord, puis tentative réseau.
 Future<bool> _queueHttp({
   required String mutationId,
@@ -73,8 +76,26 @@ Future<bool> _queueHttp({
   required String path,
   Map<String, dynamic>? body,
 }) async {
+  final w = await _queueWrite(
+      mutationId: mutationId, method: method, path: path, body: body);
+  if (w == _Write.kept) {
+    showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+  }
+  return w != _Write.failed;
+}
+
+/// Comme [_queueHttp], sans message « gardé sur le téléphone » : l'appelant
+/// ferme d'abord sa feuille (voir [_closeSheet]).
+Future<_Write> _queueWrite({
+  required String mutationId,
+  required String method,
+  required String path,
+  Map<String, dynamic>? body,
+}) async {
+  var toSend = body;
   if (Get.isRegistered<OutboxService>()) {
-    await Get.find<OutboxService>().enqueueOrReplace(
+    final outbox = Get.find<OutboxService>();
+    await outbox.enqueueOrReplace(
       clientMutationId: mutationId,
       entity: 'http',
       operation: method.toLowerCase(),
@@ -84,30 +105,38 @@ Future<bool> _queueHttp({
         if (body != null) 'body': body,
       },
     );
+    final open = await outbox.openPayload(mutationId);
+    if (open?['body'] is Map) {
+      toSend = Map<String, dynamic>.from(open!['body'] as Map);
+    }
   }
-  if (appOffline) {
-    showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
-    return true;
-  }
+  if (appOffline) return _Write.kept;
   try {
     if (isDossierDraftPut(method, path)) {
       final id = dossierIdFromPutPath(path)!;
-      await putDossierDraft(Get.find<ApiClient>(), id, draftFromPutBody(body));
+      await putDossierDraft(
+          Get.find<ApiClient>(), id, draftFromPutBody(toSend));
     } else {
-      await Get.find<ApiClient>().request(method, path, body: body);
+      await Get.find<ApiClient>().request(method, path, body: toSend);
     }
     if (Get.isRegistered<OutboxService>()) {
       await Get.find<OutboxService>().markSent(mutationId);
     }
-    return true;
+    return _Write.sent;
   } on ApiException catch (e) {
-    if (e.isRetryable) {
-      showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
-      return true;
-    }
+    if (e.isRetryable) return _Write.kept;
     _toastError(e);
-    return false;
+    return _Write.failed;
   }
+}
+
+/// Ferme la feuille puis affiche le message (`Get.back` fermerait le bandeau
+/// déjà ouvert à la place de la feuille).
+void _closeSheet(_Write w, String sentMessage, {dynamic result = true}) {
+  final kept = w == _Write.kept;
+  closeThenToast(kept ? 'offline.kept'.tr : sentMessage,
+      icon: kept ? Symbols.cloud_off_rounded : Symbols.check_circle_rounded,
+      result: result);
 }
 
 /// Photo ou pièce : copie locale, file, puis envoi. Renvoie le chemin gardé.

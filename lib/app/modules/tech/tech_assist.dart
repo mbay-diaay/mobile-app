@@ -224,9 +224,7 @@ class _TechAssistPlanPageState extends State<TechAssistPlanPage> {
                     );
                   }
                   if (appOffline) {
-                    showToast('offline.kept'.tr,
-                        icon: Symbols.cloud_off_rounded);
-                    Get.back(result: {
+                    _closeSheet(_Write.kept, '', result: {
                       ...body,
                       'id': 'local:$mutationId',
                       'status': 'planifiée',
@@ -246,9 +244,7 @@ class _TechAssistPlanPageState extends State<TechAssistPlanPage> {
                     Get.back(result: c);
                   } on ApiException catch (e) {
                     if (e.isRetryable) {
-                      showToast('offline.kept'.tr,
-                          icon: Symbols.cloud_off_rounded);
-                      Get.back(result: {
+                      _closeSheet(_Write.kept, '', result: {
                         ...body,
                         'id': 'local:$mutationId',
                         'status': 'planifiée',
@@ -263,7 +259,7 @@ class _TechAssistPlanPageState extends State<TechAssistPlanPage> {
     );
     _disposeLater([name]);
     if (created != null) {
-      _toastOk('Campagne créée');
+      if (!_s(created['id']).startsWith('local:')) _toastOk('Campagne créée');
       setState(() {
         _campaigns.insert(0, created);
         _campaign = created;
@@ -376,17 +372,15 @@ class _TechAssistPlanPageState extends State<TechAssistPlanPage> {
         'lines': _lines,
         if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
       };
-      final ok = await _queueHttp(
+      final w = await _queueWrite(
         mutationId: 'assist-plan:${const Uuid().v4()}',
         method: 'POST',
         path: '/agronomy/plans',
         body: body,
       );
-      if (!ok) return;
+      if (w == _Write.failed) return;
       HapticFeedback.mediumImpact();
-      Get.back();
-      _toastOk(
-          appOffline ? 'offline.kept'.tr : 'Plan créé pour ${_producer!.name}');
+      _closeSheet(w, 'Plan créé pour ${_producer!.name}', result: null);
     } on ApiException catch (e) {
       _toastError(e);
     }

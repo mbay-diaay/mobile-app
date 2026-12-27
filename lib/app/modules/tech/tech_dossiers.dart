@@ -639,6 +639,7 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
       ),
       'age': ('Âge', TextEditingController(text: _s(draft['age']))),
     };
+    var kept = false;
     final saved = await _sheet<bool>(
       title: 'Modifier le dossier',
       sub: 'Possible tant qu\'il n\'est pas examiné.',
@@ -674,7 +675,7 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
               typed: typed,
               cniUnknown: cniUnknown,
             );
-            final sent = await _queueHttp(
+            final w = await _queueWrite(
               mutationId: 'dossier-edit:${widget.id}',
               method: 'PUT',
               path: '/dossiers/${widget.id}',
@@ -684,8 +685,9 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
                 'lastName': _s(draft['lastName']),
               },
             );
-            if (!sent) return;
-            if (appOffline && _d != null) {
+            if (w == _Write.failed) return;
+            kept = w == _Write.kept;
+            if (kept && _d != null) {
               final cached = applyDossierEditLocally(draft, next);
               _d = {..._d!, 'draft': cached};
               await ReadCache.save(
@@ -695,16 +697,17 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
                     'pieces': _pieces,
                   }));
             }
-            Get.back(result: true);
+            _closeSheet(w, 'Dossier enregistré');
           },
         ),
       ]),
     );
     _disposeLater([for (final e in fields.values) e.$2]);
-    if (saved == true) {
-      _toastOk('Dossier enregistré');
-      await _load();
+    if (kept) {
+      if (mounted) setState(() {});
+      return;
     }
+    if (saved == true) await _load();
   }
 
   Future<void> _addDocument() async {

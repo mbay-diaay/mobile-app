@@ -2111,7 +2111,11 @@ class SessionService extends GetxService {
       org: org,
       sex: sex,
       age: age ?? 0,
-      phone: phone == null || phone.isEmpty ? '—' : '+221 $phone',
+      phone: phone == null || phone.isEmpty
+          ? '—'
+          : isMaskedPhone(phone)
+              ? (old.phone.isEmpty || old.phone == '—' ? phone : old.phone)
+              : '+221 $phone',
     );
     _replace(old, updated);
     unawaited(_persistProducerRow(updated));
@@ -3165,7 +3169,12 @@ class SessionService extends GetxService {
 
   /// Libellés mémoire déjà représentés par la file outbox (FR historique + i18n).
   bool _mirrorsOutboxPending(String label) {
-    const historical = ['Nouvelle fiche', 'Parcelle', 'CNI recto + verso'];
+    const historical = [
+      'Nouvelle fiche',
+      'Parcelle',
+      'CNI recto + verso',
+      'Modification · ',
+    ];
     if (historical.any(label.startsWith)) return true;
     const keys = [
       'offline.label.producerCreate',
@@ -4360,6 +4369,13 @@ class SessionService extends GetxService {
         detail = '${body['name'] ?? payload['name'] ?? ''}'.trim();
       case 'me_producer':
         detail = body.keys.take(3).join(', ');
+      case 'producer' when e.operation == 'update':
+        final owner = producerForAnyCode('${payload['clientCode'] ?? ''}',
+            remoteId: '${payload['remoteId'] ?? ''}');
+        final name = owner?.name ??
+            '${payload['clientCode'] ?? payload['remoteId'] ?? ''}'.trim();
+        // Même libellé que la ligne locale : une seule ligne dans Sync.
+        return name.isEmpty ? 'Modification' : 'Modification · $name';
       case 'producer':
         detail =
             '${payload['firstName'] ?? ''} ${payload['lastName'] ?? payload['clientCode'] ?? ''}'

@@ -231,8 +231,16 @@ class _EditProfileViewState extends State<EditProfileView> {
           }
         } catch (_) {}
       }
+      final session = Get.find<SessionService>();
+      final birth = _birth;
       if (body.isEmpty) {
-        if (mounted) setState(() => _busy = false);
+        // Même âge (ex. 12/03 → 14/03) : rien à envoyer, la date reste sur le téléphone.
+        if (birth != null) await session.saveBirthDate(birth);
+        HapticFeedback.mediumImpact();
+        if (!mounted) return;
+        Get.back();
+        showToast('Date de naissance enregistrée',
+            icon: Symbols.check_circle_rounded);
         return;
       }
       const mutationId = 'profile-patch';
@@ -244,7 +252,6 @@ class _EditProfileViewState extends State<EditProfileView> {
           payload: {'method': 'PATCH', 'path': '/me', 'body': body},
         );
       }
-      final session = Get.find<SessionService>();
       final current = session.profile.value;
       if (current != null) {
         await session.saveProfile(AuthUser(
@@ -260,7 +267,6 @@ class _EditProfileViewState extends State<EditProfileView> {
           age: body['age'] as int? ?? current.age,
         ));
       }
-      final birth = _birth;
       if (birth != null) {
         await session.saveBirthDate(birth);
       }
