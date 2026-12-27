@@ -115,8 +115,9 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     final prefBody = prefs != null
         ? {...prefs!, 'locale': prefs!['locale'] ?? 'fr'}
         : {'locale': 'fr'};
+    final queued = Get.isRegistered<OutboxService>();
     try {
-      if (Get.isRegistered<OutboxService>()) {
+      if (queued) {
         final outbox = Get.find<OutboxService>();
         if (body.isNotEmpty) {
           await outbox.enqueueOrReplace(
@@ -125,12 +126,6 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
             operation: 'patch',
             payload: {'method': 'PATCH', 'path': '/me', 'body': body},
           );
-          final open = await outbox.openPayload('profile-patch');
-          if (open?['body'] is Map) {
-            body
-              ..clear()
-              ..addAll(Map<String, dynamic>.from(open!['body'] as Map));
-          }
         }
         await outbox.enqueueOrReplace(
           clientMutationId: 'profile-prefs',
@@ -146,13 +141,24 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
       var kept = appOffline;
       if (!kept) {
         try {
-          if (body.isNotEmpty) await _acc.patchMe(body);
-          await _acc.putPreferences(prefBody);
-          if (Get.isRegistered<OutboxService>()) {
+          // Après un envoi de la file en cours, avec toutes les saisies en attente.
+          if (queued) {
+            final outbox = Get.find<OutboxService>();
             if (body.isNotEmpty) {
-              await Get.find<OutboxService>().markSent('profile-patch');
+              await outbox.sendOpen('profile-patch', (open) async {
+                await _acc.patchMe(open['body'] is Map
+                    ? Map<String, dynamic>.from(open['body'] as Map)
+                    : body);
+              });
             }
-            await Get.find<OutboxService>().markSent('profile-prefs');
+            await outbox.sendOpen('profile-prefs', (open) async {
+              await _acc.putPreferences(open['body'] is Map
+                  ? Map<String, dynamic>.from(open['body'] as Map)
+                  : prefBody);
+            });
+          } else {
+            if (body.isNotEmpty) await _acc.patchMe(body);
+            await _acc.putPreferences(prefBody);
           }
         } on ApiException catch (e) {
           if (!e.isRetryable) rethrow;

@@ -2211,10 +2211,9 @@ class SessionService extends GetxService {
     if (Get.isRegistered<AppDatabase>()) {
       try {
         final existing =
-            await Get.find<AppDatabase>().outboxByMutationId(mutationId);
-        if (existing != null &&
-            existing.status != 'sent' &&
-            existing.status != 'skipped') {
+            (await Get.find<AppDatabase>().openOutboxFor(mutationId))
+                .lastOrNull;
+        if (existing != null) {
           final prev = jsonDecode(existing.payloadJson);
           if (prev is Map) {
             merged = mergePatchBodies(
@@ -2259,21 +2258,29 @@ class SessionService extends GetxService {
     }
     final id = p.remoteId;
     if (id == null) return;
+    Future<void> send(Map<String, dynamic> fields) =>
+        Get.find<ProducersService>().update(
+          id,
+          firstName: fields['firstName'] as String?,
+          lastName: fields['lastName'] as String?,
+          village: fields['village'] as String?,
+          phone: isMaskedPhone(fields['phone'])
+              ? null
+              : fields['phone'] as String?,
+          sex: fields['sex'] as String?,
+          age: (fields['age'] as num?)?.toInt(),
+          orgId: fields['orgId'] as String?,
+          cni: isUnknownCni(fields['cni']) ? null : fields['cni'] as String?,
+          birthDate: fields['birthDate'] as String?,
+        );
     try {
-      await Get.find<ProducersService>().update(
-        id,
-        firstName: merged['firstName'] as String?,
-        lastName: merged['lastName'] as String?,
-        village: merged['village'] as String?,
-        phone: merged['phone'] as String?,
-        sex: merged['sex'] as String?,
-        age: (merged['age'] as num?)?.toInt(),
-        orgId: merged['orgId'] as String?,
-        cni: merged['cni'] as String?,
-        birthDate: merged['birthDate'] as String?,
-      );
+      // Après un envoi de la file en cours, avec toutes les saisies en attente.
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().sendOpen(mutationId, send);
+      } else {
+        await send(merged);
+      }
       pending.removeWhere((x) => x.label == 'Modification · ${p.name}');
-      await _markOutboxSent(mutationId);
     } on ApiException catch (e) {
       debugPrint('[ERROR][SessionService._pushUpdate] $e');
       lastSyncError.value = e.userMessage;
@@ -2417,10 +2424,9 @@ class SessionService extends GetxService {
     if (Get.isRegistered<AppDatabase>()) {
       try {
         final existing =
-            await Get.find<AppDatabase>().outboxByMutationId(mutationId);
-        if (existing != null &&
-            existing.status != 'sent' &&
-            existing.status != 'skipped') {
+            (await Get.find<AppDatabase>().openOutboxFor(mutationId))
+                .lastOrNull;
+        if (existing != null) {
           final prev = jsonDecode(existing.payloadJson);
           if (prev is Map && prev['body'] is Map) {
             body = mergePatchBodies(
@@ -2453,12 +2459,22 @@ class SessionService extends GetxService {
       return;
     }
     if (owner.remoteId != null && plot.remoteId != null && !appOffline) {
+      final path = '/producers/${owner.remoteId}/plots/${plot.remoteId}';
       try {
-        await Get.find<ApiClient>().patch(
-            '/producers/${owner.remoteId}/plots/${plot.remoteId}',
-            body: body);
+        // Après un envoi de la file en cours, avec toutes les saisies en attente.
+        if (Get.isRegistered<OutboxService>()) {
+          await Get.find<OutboxService>().sendOpen(mutationId, (open) async {
+            final all = open['body'] is Map
+                ? Map<String, dynamic>.from(open['body'] as Map)
+                : body;
+            if (all.isNotEmpty) {
+              await Get.find<ApiClient>().patch(path, body: all);
+            }
+          });
+        } else {
+          await Get.find<ApiClient>().patch(path, body: body);
+        }
         await persistLocalPlot(owner, updated ?? plot, syncStatus: 'synced');
-        await _markOutboxSent(mutationId);
       } on ApiException catch (e) {
         lastSyncError.value = e.userMessage;
         if (!e.isRetryable) rethrow;

@@ -8,6 +8,11 @@ import 'tables.dart';
 
 part 'app_database.g.dart';
 
+/// Identifiant d'origine d'une ligne d'outbox : retire le suffixe
+/// `-<horodatage ms>` d'une reprise (13 chiffres, jamais un segment d'uuid).
+String outboxBaseId(String clientMutationId) =>
+    clientMutationId.replaceFirst(RegExp(r'-\d{13}$'), '');
+
 @DriftDatabase(tables: [
   LocalProducers,
   OutboxEntries,
@@ -198,6 +203,26 @@ FROM local_crop_plans''');
             ..where((t) => t.clientMutationId.equals(clientMutationId)))
           .getSingleOrNull();
 
+  /// Lignes encore à envoyer pour [clientMutationId] : la ligne elle-même, ou
+  /// sa reprise `id-<horodatage>` créée une fois l'originale envoyée.
+  /// Les plus anciennes d'abord.
+  Future<List<OutboxEntry>> openOutboxFor(String clientMutationId) async {
+    final rows = await (select(outboxEntries)
+          ..where((t) =>
+              (t.clientMutationId.equals(clientMutationId) |
+                  t.clientMutationId.like('$clientMutationId-%')) &
+              t.status.isIn(const ['pending', 'error', 'dead']))
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.createdAt),
+            (t) => OrderingTerm.asc(t.id),
+          ]))
+        .get();
+    return [
+      for (final e in rows)
+        if (outboxBaseId(e.clientMutationId) == clientMutationId) e,
+    ];
+  }
+
   Future<void> enqueueOutbox({
     required String clientMutationId,
     required String entity,
@@ -227,7 +252,10 @@ FROM local_crop_plans''');
     required String payloadJson,
     String accountId = '',
   }) async {
-    final existing = await outboxByMutationId(clientMutationId);
+    final open = await openOutboxFor(clientMutationId);
+    final existing = open.isNotEmpty
+        ? open.last
+        : await outboxByMutationId(clientMutationId);
     if (existing == null) {
       await enqueueOutbox(
         clientMutationId: clientMutationId,

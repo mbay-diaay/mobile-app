@@ -92,10 +92,19 @@ Future<_Write> _queueWrite({
   required String path,
   Map<String, dynamic>? body,
 }) async {
-  var toSend = body;
-  if (Get.isRegistered<OutboxService>()) {
-    final outbox = Get.find<OutboxService>();
-    await outbox.enqueueOrReplace(
+  Future<void> send(Map<String, dynamic>? toSend) async {
+    if (isDossierDraftPut(method, path)) {
+      final id = dossierIdFromPutPath(path)!;
+      await putDossierDraft(
+          Get.find<ApiClient>(), id, draftFromPutBody(toSend));
+    } else {
+      await Get.find<ApiClient>().request(method, path, body: toSend);
+    }
+  }
+
+  final queued = Get.isRegistered<OutboxService>();
+  if (queued) {
+    await Get.find<OutboxService>().enqueueOrReplace(
       clientMutationId: mutationId,
       entity: 'http',
       operation: method.toLowerCase(),
@@ -105,22 +114,18 @@ Future<_Write> _queueWrite({
         if (body != null) 'body': body,
       },
     );
-    final open = await outbox.openPayload(mutationId);
-    if (open?['body'] is Map) {
-      toSend = Map<String, dynamic>.from(open!['body'] as Map);
-    }
   }
   if (appOffline) return _Write.kept;
   try {
-    if (isDossierDraftPut(method, path)) {
-      final id = dossierIdFromPutPath(path)!;
-      await putDossierDraft(
-          Get.find<ApiClient>(), id, draftFromPutBody(toSend));
+    // Après un envoi de la file en cours, avec toutes les saisies en attente.
+    if (queued) {
+      await Get.find<OutboxService>().sendOpen(mutationId, (open) async {
+        await send(open['body'] is Map
+            ? Map<String, dynamic>.from(open['body'] as Map)
+            : null);
+      });
     } else {
-      await Get.find<ApiClient>().request(method, path, body: toSend);
-    }
-    if (Get.isRegistered<OutboxService>()) {
-      await Get.find<OutboxService>().markSent(mutationId);
+      await send(body);
     }
     return _Write.sent;
   } on ApiException catch (e) {

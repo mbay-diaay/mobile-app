@@ -1105,11 +1105,15 @@ class NewCampaignSheetState extends State<NewCampaignSheet> {
           }
         }
         try {
-          await Get.find<ProducerMeService>().updateCampaign(edit.id,
-              name: n, startDate: isoDay(start), endDate: isoDay(end));
+          Future<void> send() =>
+              Get.find<ProducerMeService>().updateCampaign(edit.id,
+                  name: n, startDate: isoDay(start), endDate: isoDay(end));
+          // Après un envoi de la file en cours pour cette période.
           if (Get.isRegistered<OutboxService>()) {
             await Get.find<OutboxService>()
-                .markSent('me-campaign-update:${edit.id}');
+                .sendOpen('me-campaign-update:${edit.id}', (_) => send());
+          } else {
+            await send();
           }
           closeThenToast('Période modifiée',
               icon: Symbols.check_circle_rounded, result: true);

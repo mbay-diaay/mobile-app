@@ -516,11 +516,11 @@ class _DossierController extends GetxController {
         c.raw['draft'] = applyDossierEditLocally(c.draft, draft);
         items.refresh();
         await _persistLocal();
-        var toSend = draft;
-        if (Get.isRegistered<OutboxService>()) {
-          final outbox = Get.find<OutboxService>();
-          await outbox.enqueueOrReplace(
-            clientMutationId: 'dossier-update:${c.id}',
+        final mutationId = 'dossier-update:${c.id}';
+        final queued = Get.isRegistered<OutboxService>();
+        if (queued) {
+          await Get.find<OutboxService>().enqueueOrReplace(
+            clientMutationId: mutationId,
             entity: 'dossier',
             operation: 'update',
             payload: {
@@ -531,19 +531,23 @@ class _DossierController extends GetxController {
               'lastName': '${c.draft['lastName'] ?? draft['lastName'] ?? ''}',
             },
           );
-          final open = await outbox.openPayload('dossier-update:${c.id}');
-          if (open?['draft'] is Map) {
-            toSend = Map<String, dynamic>.from(open!['draft'] as Map);
-          }
         }
         if (!appOffline &&
             !c.id.startsWith('local:') &&
-            !(Get.isRegistered<OutboxService>() &&
+            !(queued &&
                 await Get.find<OutboxService>()
-                    .mutationHeldForAccount('dossier-update:${c.id}'))) {
-          await _me.updateDossier(c.id, toSend);
-          if (Get.isRegistered<OutboxService>()) {
-            await Get.find<OutboxService>().markSent('dossier-update:${c.id}');
+                    .mutationHeldForAccount(mutationId))) {
+          // Après un envoi de la file en cours, avec toutes les saisies en attente.
+          if (queued) {
+            await Get.find<OutboxService>().sendOpen(mutationId, (open) async {
+              await _me.updateDossier(
+                  c.id,
+                  open['draft'] is Map
+                      ? Map<String, dynamic>.from(open['draft'] as Map)
+                      : draft);
+            });
+          } else {
+            await _me.updateDossier(c.id, draft);
           }
           await load();
         }

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,7 +9,6 @@ import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../core/phone_sn.dart';
-import '../../data/local/app_database.dart';
 import '../../routes/app_routes.dart';
 import '../../services/account_service.dart';
 import '../../services/api_client.dart';
@@ -216,18 +214,13 @@ class _EditProfileViewState extends State<EditProfileView> {
             ? (_birthAge ?? _age)
             : _age0,
       );
-      if (Get.isRegistered<AppDatabase>()) {
+      if (Get.isRegistered<OutboxService>()) {
         try {
-          final existing =
-              await Get.find<AppDatabase>().outboxByMutationId('profile-patch');
-          if (existing != null &&
-              existing.status != 'sent' &&
-              existing.status != 'skipped') {
-            final decoded = jsonDecode(existing.payloadJson);
-            final prevBody = decoded is Map && decoded['body'] is Map
-                ? Map<String, dynamic>.from(decoded['body'] as Map)
-                : null;
-            body = mergePatchBodies(prevBody, body);
+          final open =
+              await Get.find<OutboxService>().openPayload('profile-patch');
+          if (open?['body'] is Map) {
+            body = mergePatchBodies(
+                Map<String, dynamic>.from(open!['body'] as Map), body);
           }
         } catch (_) {}
       }
@@ -273,9 +266,15 @@ class _EditProfileViewState extends State<EditProfileView> {
       var kept = appOffline;
       if (!kept) {
         try {
-          await Get.find<AccountService>().patchMe(body);
+          // Après un envoi de la file en cours, avec toutes les saisies en attente.
           if (Get.isRegistered<OutboxService>()) {
-            await Get.find<OutboxService>().markSent(mutationId);
+            await Get.find<OutboxService>().sendOpen(mutationId, (open) async {
+              await Get.find<AccountService>().patchMe(open['body'] is Map
+                  ? Map<String, dynamic>.from(open['body'] as Map)
+                  : body);
+            });
+          } else {
+            await Get.find<AccountService>().patchMe(body);
           }
           await session.loadProfile();
         } on ApiException catch (e) {

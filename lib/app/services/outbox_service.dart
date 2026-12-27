@@ -42,6 +42,101 @@ class OutboxService extends GetxService {
   /// Fiches que l'écran est en train d'envoyer : la file ne les reprend pas.
   final _heldByScreen = <String>{};
 
+  /// Nombre de saisies par identifiant d'origine : une saisie arrivée pendant
+  /// un envoi empêche de marquer l'entrée envoyée avec l'ancien contenu.
+  final _editRevision = <String, int>{};
+
+  /// Un seul envoi à la fois par identifiant d'origine (file ou écran).
+  final _sendLocks = <String, Future<void>>{};
+
+  int _revisionOf(String clientMutationId) =>
+      _editRevision[outboxBaseId(clientMutationId)] ?? 0;
+
+  void _noteEdit(String clientMutationId) {
+    final base = outboxBaseId(clientMutationId);
+    _editRevision[base] = (_editRevision[base] ?? 0) + 1;
+  }
+
+  Future<void Function()> _acquire(String clientMutationId) async {
+    final base = outboxBaseId(clientMutationId);
+    final previous = _sendLocks[base];
+    final done = Completer<void>();
+    _sendLocks[base] = done.future;
+    if (previous != null) await previous;
+    return () {
+      done.complete();
+      if (identical(_sendLocks[base], done.future)) _sendLocks.remove(base);
+    };
+  }
+
+  Future<T> _serial<T>(
+      String clientMutationId, Future<T> Function() body) async {
+    final release = await _acquire(clientMutationId);
+    try {
+      return await body();
+    } finally {
+      release();
+    }
+  }
+
+  Future<OutboxEntry?> _openRow(String clientMutationId) async =>
+      (await _db.openOutboxFor(clientMutationId)).lastOrNull;
+
+  /// Envoie maintenant tout ce qui attend pour [clientMutationId] (saisies
+  /// fusionnées), après un envoi de la file déjà en cours pour la même entrée.
+  /// [send] reçoit le contenu à envoyer, sans les marques internes.
+  /// `false` : plus rien à envoyer (la file l'a déjà fait).
+  /// Une saisie arrivée pendant l'envoi laisse l'entrée ouverte pour la suivante.
+  Future<bool> sendOpen(String clientMutationId,
+      Future<void> Function(Map<String, dynamic> payload) send) {
+    return _serial(clientMutationId, () async {
+      final row = await _openRow(clientMutationId);
+      if (row == null) return false;
+      final revision = _revisionOf(clientMutationId);
+      final decoded = jsonDecode(row.payloadJson);
+      final payload = <String, dynamic>{
+        if (decoded is Map)
+          for (final e in decoded.entries)
+            if (!'${e.key}'.startsWith('_')) '${e.key}': e.value,
+      };
+      try {
+        await send(payload);
+      } on ApiException catch (e) {
+        if (e.isRetryable) scheduleRetrySoon();
+        rethrow;
+      }
+      await _finishSent(row, revision);
+      return true;
+    });
+  }
+
+  /// Marque [row] envoyée, sauf si une saisie est arrivée depuis [revision] :
+  /// elle reste alors à envoyer, avec tout son contenu.
+  Future<bool> _finishSent(OutboxEntry row, int revision,
+      {int? attempts, bool refresh = true}) async {
+    if (_revisionOf(row.clientMutationId) != revision) {
+      final fresh = await _db.outboxByMutationId(row.clientMutationId);
+      // Déjà envoyée par l'écran pendant notre envoi : notre contenu, plus
+      // ancien, a pu arriver après. On renvoie le dernier (sans re-créer).
+      final overtaken =
+          fresh != null && fresh.status == 'sent' && _replayable(fresh);
+      if (fresh != null &&
+          (_mergeableStatuses.contains(fresh.status) || overtaken)) {
+        await _db.markOutbox(row.id,
+            status: 'pending', attempts: 0, clearNextAttempt: true);
+        scheduleRetrySoon();
+      }
+      if (refresh) await _afterWrite();
+      return false;
+    }
+    await _scrubSentCni(
+        await _db.outboxByMutationId(row.clientMutationId) ?? row);
+    await _db.markOutbox(row.id,
+        status: 'sent', attempts: attempts, clearNextAttempt: true);
+    if (refresh) await _afterWrite();
+    return true;
+  }
+
   static const maxAttempts = OutboxRetry.maxAttempts;
 
   @override
@@ -121,7 +216,8 @@ class OutboxService extends GetxService {
     required Map<String, dynamic> payload,
   }) async {
     if (!_producerSession) return '';
-    final existing = await _db.outboxByMutationId(clientMutationId);
+    final existing = await _openRow(clientMutationId) ??
+        await _db.outboxByMutationId(clientMutationId);
     if (existing != null &&
         existing.status != 'sent' &&
         existing.status != 'skipped') {
@@ -177,7 +273,8 @@ class OutboxService extends GetxService {
   /// Entrée producteur encore sans compte : garder en local, ne pas envoyer.
   Future<bool> mutationHeldForAccount(String clientMutationId) async {
     if (!_producerSession) return false;
-    final e = await _db.outboxByMutationId(clientMutationId);
+    final e = await _openRow(clientMutationId) ??
+        await _db.outboxByMutationId(clientMutationId);
     if (e == null) return false;
     return e.accountId.isEmpty && await _db.isProducerScopedOutbox(e);
   }
@@ -246,17 +343,33 @@ class OutboxService extends GetxService {
     required String operation,
     required Map<String, dynamic> payload,
   }) async {
-    final merged = await _mergeWithOpenEdit(
-      clientMutationId: clientMutationId,
-      entity: entity,
-      operation: operation,
-      payload: payload,
-    );
+    final open = await _db.openOutboxFor(clientMutationId);
+    var merged = payload;
+    final folded = <OutboxEntry>[];
+    if (_isPartialEdit(entity, operation, payload)) {
+      Map<String, dynamic>? pending;
+      for (final row in open) {
+        final prev = _decodedPayload(row);
+        if (prev == null) continue;
+        final next = pending == null
+            ? prev
+            : _mergePartialEdit(entity, operation, pending, prev);
+        if (next == null) continue;
+        pending = next;
+        folded.add(row);
+      }
+      if (pending != null) {
+        merged =
+            _mergePartialEdit(entity, operation, pending, payload) ?? payload;
+        if (identical(merged, payload)) folded.clear();
+      }
+    }
     final account = await _accountForWrite(
       clientMutationId: clientMutationId,
       entity: entity,
       payload: merged,
     );
+    _noteEdit(clientMutationId);
     await _db.upsertPendingOutbox(
       clientMutationId: clientMutationId,
       entity: entity,
@@ -264,66 +377,102 @@ class OutboxService extends GetxService {
       payloadJson: jsonEncode(_tagged(merged, accountId: account)),
       accountId: account,
     );
+    // Anciennes lignes ouvertes déjà reprises dans la dernière.
+    for (final row in folded) {
+      if (row.id == open.last.id) continue;
+      await _db.markOutbox(row.id, status: 'replaced', clearNextAttempt: true);
+    }
     await _afterWrite();
     return clientMutationId;
   }
 
   static const _mergeableStatuses = {'pending', 'error', 'dead'};
 
-  Future<Map<String, dynamic>> _mergeWithOpenEdit({
-    required String clientMutationId,
-    required String entity,
-    required String operation,
-    required Map<String, dynamic> payload,
-  }) async {
+  /// Modification partielle d'une même entité : les saisies s'additionnent.
+  static bool _isPartialEdit(
+      String entity, String operation, Map<String, dynamic> payload) {
     final method = '${payload['method'] ?? ''}'.toUpperCase();
     final path = '${payload['path'] ?? ''}';
-    final dossierPut = entity == 'http' && isDossierDraftPut(method, path);
-    final httpPatch = entity == 'http' && method == 'PATCH';
-    final dossierUpdate = entity == 'dossier' && operation == 'update';
-    final meProducer = entity == 'me_producer' && operation == 'update';
-    if (!dossierPut && !httpPatch && !dossierUpdate && !meProducer) {
-      return payload;
+    if (entity == 'http') {
+      return isDossierDraftPut(method, path) || method == 'PATCH';
     }
-    final existing = await _db.outboxByMutationId(clientMutationId);
-    if (existing == null || !_mergeableStatuses.contains(existing.status)) {
-      return payload;
+    return operation == 'update' &&
+        (entity == 'dossier' ||
+            entity == 'me_producer' ||
+            entity == 'producer' ||
+            entity == 'plot');
+  }
+
+  /// Renvoyer le dernier contenu ne crée rien de plus (modification, statut).
+  static bool _replayable(OutboxEntry row) {
+    final payload = _decodedPayload(row) ?? const <String, dynamic>{};
+    if (_isPartialEdit(row.entity, row.operation, payload)) return true;
+    if (row.entity == 'http') {
+      final method = '${payload['method'] ?? ''}'.toUpperCase();
+      return payload['filePath'] == null && method == 'PUT';
     }
-    final Object? decoded;
+    return row.operation == 'update' || row.operation == 'status';
+  }
+
+  static Map<String, dynamic>? _decodedPayload(OutboxEntry row) {
     try {
-      decoded = jsonDecode(existing.payloadJson);
+      final decoded = jsonDecode(row.payloadJson);
+      return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
     } catch (_) {
-      return payload;
+      return null;
     }
-    if (decoded is! Map) return payload;
-    final prev = Map<String, dynamic>.from(decoded);
+  }
+
+  /// [prev] puis [next] ; `null` si elles ne visent pas la même ressource.
+  static Map<String, dynamic>? _mergePartialEdit(String entity,
+      String operation, Map<String, dynamic> prev, Map<String, dynamic> next) {
     Map<String, dynamic>? mapOf(Object? v) =>
         v is Map ? Map<String, dynamic>.from(v) : null;
-    if (dossierPut) {
-      if ('${prev['path'] ?? ''}' != path) return payload;
-      final body = mapOf(payload['body']) ?? <String, dynamic>{};
-      body['draft'] = mergeDossierEditDrafts(
-          draftFromPutBody(prev['body']), draftFromPutBody(body));
-      return {...payload, 'body': body};
+    final fields = <String, dynamic>{
+      for (final e in prev.entries)
+        if (!e.key.startsWith('_')) e.key: e.value,
+    };
+    if (entity == 'http') {
+      final method = '${next['method'] ?? ''}'.toUpperCase();
+      final path = '${next['path'] ?? ''}';
+      if ('${prev['path'] ?? ''}' != path) return null;
+      final body = mapOf(next['body']) ?? <String, dynamic>{};
+      if (isDossierDraftPut(method, path)) {
+        body['draft'] = mergeDossierEditDrafts(
+            draftFromPutBody(prev['body']), draftFromPutBody(body));
+        return {...next, 'body': body};
+      }
+      return {...next, 'body': mergePatchBodies(mapOf(prev['body']), body)};
     }
-    if (dossierUpdate) {
+    if (entity == 'dossier') {
       return {
-        ...payload,
+        ...next,
         'draft': mergeDossierEditDrafts(
-            mapOf(prev['draft']), mapOf(payload['draft']) ?? {}),
+            mapOf(prev['draft']), mapOf(next['draft']) ?? {}),
       };
     }
-    if (httpPatch && '${prev['path'] ?? ''}' != path) return payload;
-    return {
-      ...payload,
-      'body':
-          mergePatchBodies(mapOf(prev['body']), mapOf(payload['body']) ?? {}),
-    };
+    if (entity == 'me_producer') {
+      return {
+        ...next,
+        'body': mergePatchBodies(
+            mapOf(prev['body']), mapOf(next['body']) ?? const {}),
+      };
+    }
+    if (entity == 'plot') {
+      return {
+        ...fields,
+        ...next,
+        'body': mergePatchBodies(
+            mapOf(prev['body']), mapOf(next['body']) ?? const {}),
+      };
+    }
+    // Fiche producteur : champs modifiés à plat, à côté de clientCode/remoteId.
+    return {...fields, ...next};
   }
 
   /// Contenu d'une entrée encore à envoyer (après fusion), sinon `null`.
   Future<Map<String, dynamic>?> openPayload(String clientMutationId) async {
-    final existing = await _db.outboxByMutationId(clientMutationId);
+    final existing = await _openRow(clientMutationId);
     if (existing == null || !_mergeableStatuses.contains(existing.status)) {
       return null;
     }
@@ -691,110 +840,125 @@ class OutboxService extends GetxService {
         return c != 0 ? c : a.createdAt.compareTo(b.createdAt);
       });
       final now = DateTime.now();
-      for (final entry in pending) {
-        if (_heldByScreen.contains(entry.clientMutationId)) {
+      for (final listed in pending) {
+        if (_heldByScreen.contains(listed.clientMutationId)) {
           continue;
         }
-        if (entry.nextAttemptAt != null && entry.nextAttemptAt!.isAfter(now)) {
-          soonestRetry = _earlier(soonestRetry, entry.nextAttemptAt);
-          continue;
-        }
-        if (!await _db.outboxSendableBy(
-          entry: entry,
-          producerSession: _producerSession,
-          accountId: _producerSession ? _accountId : '',
-        )) {
-          continue;
-        }
-        final attempts =
-            entry.attempts > 0 ? entry.attempts : _attemptsOf(entry);
-        if (attempts >= maxAttempts && entry.status == 'error') {
-          await _db.markOutbox(entry.id,
-              status: 'dead',
-              error: 'Trop de tentatives ($attempts)',
-              attempts: attempts);
-          continue;
-        }
+        // Un envoi de l'écran sur la même entrée passe d'abord ; on relit
+        // ensuite la ligne (contenu fusionné, ou déjà envoyée).
+        final release = await _acquire(listed.clientMutationId);
         try {
-          await _dispatch(entry);
-          if (entry.entity == 'producer' && entry.operation == 'create') {
-            final fresh =
-                await _db.outboxByMutationId(entry.clientMutationId) ?? entry;
-            await _scrubProducerSecrets(fresh);
-          }
-          await _scrubSentCni(
-              await _db.outboxByMutationId(entry.clientMutationId) ?? entry);
-          await _db.markOutbox(entry.id,
-              status: 'sent', attempts: attempts, clearNextAttempt: true);
-          ok++;
-        } catch (e) {
-          debugPrint('[ERROR][OutboxService.flush] $e');
-          if (await _reconcileAlreadyReceived(entry, e)) {
-            await _scrubSentCni(
-                await _db.outboxByMutationId(entry.clientMutationId) ?? entry);
-            await _db.markOutbox(entry.id,
-                status: 'sent', attempts: attempts, clearNextAttempt: true);
-            ok++;
+          final entry = await _db.outboxByMutationId(listed.clientMutationId);
+          if (entry == null ||
+              (entry.status != 'pending' && entry.status != 'error')) {
             continue;
           }
-          if (await _dropSubmittedDossierPhoto(entry, e)) {
-            ok++;
+          if (entry.nextAttemptAt != null &&
+              entry.nextAttemptAt!.isAfter(now)) {
+            soonestRetry = _earlier(soonestRetry, entry.nextAttemptAt);
             continue;
           }
-          if (await _dropRefusedCampaign(entry, e)) {
-            lastError.value = Get.isRegistered<ProducerSpace>() &&
-                    Get.find<ProducerSpace>().planNeedsPeriodNotice.value !=
-                        null
-                ? 'prod.campaigns.planKeptAfterRefuse'.tr
-                : 'prod.campaigns.nameRefused'.tr;
+          final revision = _revisionOf(entry.clientMutationId);
+          if (!await _db.outboxSendableBy(
+            entry: entry,
+            producerSession: _producerSession,
+            accountId: _producerSession ? _accountId : '',
+          )) {
             continue;
           }
-          if (await _dropRefusedExpense(entry, e)) {
-            lastError.value = Get.isRegistered<ProducerSpace>()
-                ? (Get.find<ProducerSpace>().lastExpenseRefusal.value ??
-                    'prod.money.expenseRefused'.tr)
-                : 'prod.money.expenseRefused'.tr;
-            continue;
-          }
-          if (await _dropRefusedSale(entry, e)) {
-            lastError.value = Get.isRegistered<ProducerSpace>()
-                ? (Get.find<ProducerSpace>()
-                        .lastSaleRefusalNotice
-                        .value
-                        ?.reason ??
-                    'prod.money.saleRefused'.tr)
-                : 'prod.money.saleRefused'.tr;
-            continue;
-          }
-          final msg = _readableFlushError(entry, e);
-          final missingRoute = OutboxRetry.isMissingWriteRoute(
-                  entry.entity, msg) ||
-              (e is ApiException &&
-                  (e.code == 'NOT_FOUND' || e.status == 404) &&
-                  OutboxRetry.isMissingWriteRoute(entry.entity, e.toString()));
-          final transient = missingRoute ||
-              OutboxRetry.isTransient(msg) ||
-              (e is ApiException && e.isRetryable);
-          final nextAttempts = attempts + 1;
-          if (!transient && nextAttempts >= maxAttempts) {
+          final attempts =
+              entry.attempts > 0 ? entry.attempts : _attemptsOf(entry);
+          if (attempts >= maxAttempts && entry.status == 'error') {
             await _db.markOutbox(entry.id,
                 status: 'dead',
+                error: 'Trop de tentatives ($attempts)',
+                attempts: attempts);
+            continue;
+          }
+          try {
+            await _dispatch(entry);
+            if (entry.entity == 'producer' && entry.operation == 'create') {
+              final fresh =
+                  await _db.outboxByMutationId(entry.clientMutationId) ?? entry;
+              await _scrubProducerSecrets(fresh);
+            }
+            if (await _finishSent(entry, revision,
+                attempts: attempts, refresh: false)) {
+              ok++;
+            }
+          } catch (e) {
+            debugPrint('[ERROR][OutboxService.flush] $e');
+            if (await _reconcileAlreadyReceived(entry, e)) {
+              await _scrubSentCni(
+                  await _db.outboxByMutationId(entry.clientMutationId) ??
+                      entry);
+              await _db.markOutbox(entry.id,
+                  status: 'sent', attempts: attempts, clearNextAttempt: true);
+              ok++;
+              continue;
+            }
+            if (await _dropSubmittedDossierPhoto(entry, e)) {
+              ok++;
+              continue;
+            }
+            if (await _dropRefusedCampaign(entry, e)) {
+              lastError.value = Get.isRegistered<ProducerSpace>() &&
+                      Get.find<ProducerSpace>().planNeedsPeriodNotice.value !=
+                          null
+                  ? 'prod.campaigns.planKeptAfterRefuse'.tr
+                  : 'prod.campaigns.nameRefused'.tr;
+              continue;
+            }
+            if (await _dropRefusedExpense(entry, e)) {
+              lastError.value = Get.isRegistered<ProducerSpace>()
+                  ? (Get.find<ProducerSpace>().lastExpenseRefusal.value ??
+                      'prod.money.expenseRefused'.tr)
+                  : 'prod.money.expenseRefused'.tr;
+              continue;
+            }
+            if (await _dropRefusedSale(entry, e)) {
+              lastError.value = Get.isRegistered<ProducerSpace>()
+                  ? (Get.find<ProducerSpace>()
+                          .lastSaleRefusalNotice
+                          .value
+                          ?.reason ??
+                      'prod.money.saleRefused'.tr)
+                  : 'prod.money.saleRefused'.tr;
+              continue;
+            }
+            final msg = _readableFlushError(entry, e);
+            final missingRoute =
+                OutboxRetry.isMissingWriteRoute(entry.entity, msg) ||
+                    (e is ApiException &&
+                        (e.code == 'NOT_FOUND' || e.status == 404) &&
+                        OutboxRetry.isMissingWriteRoute(
+                            entry.entity, e.toString()));
+            final transient = missingRoute ||
+                OutboxRetry.isTransient(msg) ||
+                (e is ApiException && e.isRetryable);
+            final nextAttempts = attempts + 1;
+            if (!transient && nextAttempts >= maxAttempts) {
+              await _db.markOutbox(entry.id,
+                  status: 'dead',
+                  error: 'attempt=$nextAttempts|$msg',
+                  attempts: nextAttempts,
+                  clearNextAttempt: true);
+            } else {
+              final wait = OutboxRetry.delayFor(nextAttempts);
+              final nextAt = DateTime.now().add(wait);
+              await _db.markOutbox(
+                entry.id,
+                status: transient ? 'pending' : 'error',
                 error: 'attempt=$nextAttempts|$msg',
                 attempts: nextAttempts,
-                clearNextAttempt: true);
-          } else {
-            final wait = OutboxRetry.delayFor(nextAttempts);
-            final nextAt = DateTime.now().add(wait);
-            await _db.markOutbox(
-              entry.id,
-              status: transient ? 'pending' : 'error',
-              error: 'attempt=$nextAttempts|$msg',
-              attempts: nextAttempts,
-              nextAttemptAt: nextAt,
-            );
-            soonestRetry = _earlier(soonestRetry, nextAt);
+                nextAttemptAt: nextAt,
+              );
+              soonestRetry = _earlier(soonestRetry, nextAt);
+            }
+            lastError.value = msg;
           }
-          lastError.value = msg;
+        } finally {
+          release();
         }
       }
     } finally {

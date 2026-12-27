@@ -2046,28 +2046,29 @@ class ProducerSpace extends GetxController {
     fiche.addAll(body);
     ficheMissing.removeWhere(body.containsKey);
     await _persistSnapshotNow();
-    var toSend = body;
-    if (Get.isRegistered<OutboxService>()) {
-      final outbox = Get.find<OutboxService>();
-      await outbox.enqueueOrReplace(
+    final queued = Get.isRegistered<OutboxService>();
+    if (queued) {
+      await Get.find<OutboxService>().enqueueOrReplace(
         clientMutationId: 'me-producer',
         entity: 'me_producer',
         operation: 'update',
         payload: {'body': body},
       );
-      final open = await outbox.openPayload('me-producer');
-      if (open?['body'] is Map) {
-        toSend = Map<String, dynamic>.from(open!['body'] as Map);
-      }
     }
     if (appOffline) return;
-    if (Get.isRegistered<OutboxService>() &&
+    if (queued &&
         await Get.find<OutboxService>().mutationHeldForAccount('me-producer')) {
       return;
     }
-    await _api.patchMyProducer(toSend);
-    if (Get.isRegistered<OutboxService>()) {
-      await Get.find<OutboxService>().markSent('me-producer');
+    // Après un envoi de la file en cours, avec toutes les saisies en attente.
+    if (queued) {
+      await Get.find<OutboxService>().sendOpen('me-producer', (open) async {
+        await _api.patchMyProducer(open['body'] is Map
+            ? Map<String, dynamic>.from(open['body'] as Map)
+            : body);
+      });
+    } else {
+      await _api.patchMyProducer(body);
     }
     await loadFiche();
   }
