@@ -88,7 +88,10 @@ class Producer {
     String? photoUrl,
   }) =>
       Producer(
-        initials: initials ?? this.initials,
+        initials: initials ??
+            (name == null || name == this.name || this.initials == 'MOI'
+                ? this.initials
+                : initialsOf(name, fallback: this.initials)),
         name: name ?? this.name,
         village: village ?? this.village,
         age: age ?? this.age,
@@ -109,6 +112,15 @@ class Producer {
         missing: missing ?? this.missing,
         photoUrl: photoUrl ?? this.photoUrl,
       );
+
+  /// Initiales d'un nom complet : premier et dernier mot (« Modou Fall » → MF).
+  static String initialsOf(String name, {String fallback = '?'}) {
+    final parts =
+        name.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    if (parts.isEmpty) return fallback;
+    final first = parts.first[0];
+    return (parts.length == 1 ? first : '$first${parts.last[0]}').toUpperCase();
+  }
 
   /// Date d'enregistrement de la fiche.
   DateTime get registeredAt =>

@@ -444,7 +444,7 @@ Future<void> _producerSave(Map<String, dynamic> change) async {
   final last = parts.skip(1).join(' ');
   await _session.saveProducerEdit(
     cur,
-    first: first,
+    first: change['first'] as String? ?? first,
     last: last,
     village: change['village'] as String? ?? cur.village,
     org: cur.org,
@@ -1136,6 +1136,40 @@ void main() {
 
       expect(c.p.value.village, 'Mboro', reason: 'la page garde « Interdit »');
       expect(c.record.value?['village'], 'Mboro');
+    });
+
+    test('prénom refusé, fiche ouverte : nom et initiales reviennent partout',
+        () async {
+      await _withOwner();
+      _session.visit(_session.producers.first);
+      final c = ProducerDetailController();
+      c.p.value = _session.producers.first;
+
+      final r = await refusedLater(() async {
+        await _producerSave({'first': 'Interdit'});
+        c.p.value = _session.producers.first;
+        expect(c.p.value.name, 'Interdit Diop');
+        expect(c.p.value.initials, 'ID');
+      });
+      await c.onQueueRefusal(r);
+
+      expect(c.p.value.name, 'Awa Diop');
+      expect(c.p.value.initials, 'AD', reason: 'le rond affiche encore « ID »');
+      expect(_session.producers.first.initials, 'AD', reason: 'liste');
+      expect(_session.recent.first.initials, 'AD', reason: 'récents');
+    });
+
+    test('initiales : suivent le nom, sauf « MOI » ou initiales données', () {
+      expect(_owner.copyWith(name: 'Modou Fall').initials, 'MF');
+      expect(_owner.copyWith(name: 'Rama Sy Ndiaye').initials, 'RN');
+      expect(_owner.copyWith(name: 'Rama').initials, 'R');
+      expect(_owner.copyWith(village: 'Thies').initials, 'AD');
+      expect(
+          _owner.copyWith(name: 'Modou Fall', initials: 'XY').initials, 'XY');
+      expect(
+          _owner.copyWith(initials: 'MOI').copyWith(name: 'Rama Sy').initials,
+          'MOI');
+      expect(Producer.initialsOf('  '), '?');
     });
 
     test('parcelle : la fiche du propriétaire est visée, nom d’origine',
