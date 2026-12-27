@@ -5,13 +5,13 @@ import '../core/app_colors.dart';
 import '../core/app_text.dart';
 import '../services/api_config.dart';
 
-/// Bandeau web : sans `API_URL`, l'app ne vise pas la production.
-class WebApiMissingBanner extends StatelessWidget {
-  const WebApiMissingBanner({super.key});
+/// Bandeau web et APK de test : sans `API_URL`, l'app ne vise pas la production.
+class ApiMissingBanner extends StatelessWidget {
+  const ApiMissingBanner({super.key});
 
   @override
   Widget build(BuildContext context) {
-    if (!ApiConfig.webApiMissing) return const SizedBox.shrink();
+    if (!ApiConfig.apiMissing) return const SizedBox.shrink();
     return Material(
       color: AppColors.amberSoft,
       child: SizedBox(

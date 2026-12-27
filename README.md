@@ -36,6 +36,10 @@ Flutter **3.27+** (Dart ≥ 3.6). Polices embarquées (Plus Jakarta Sans, JetBra
 flutter run --dart-define=API_URL=http://10.0.2.2:3000/v1
 ```
 
+Sans `API_URL`, seul un binaire **release** (signé avec `android/key.properties`)
+vise la production. Le web et les builds debug / profile n'appellent aucun
+serveur et affichent un bandeau « Adresse du serveur de test manquante ».
+
 ## Identité visuelle
 
 Le logo officiel (charte V2, front Angular) est embarqué :
@@ -92,10 +96,15 @@ assets/
 
 ## Build partageable
 
+APK de test (signé avec la clé debug, aucun `key.properties` nécessaire) :
+
 ```bash
-flutter build apk --debug --dart-define=API_URL=https://api.mbaydiaay.com/v1
-# → build/app/outputs/flutter-apk/app-debug.apk
+flutter build apk --profile --dart-define=API_URL=<adresse du serveur de test>/v1
+# → build/app/outputs/flutter-apk/app-profile.apk
 ```
+
+Un `--release` exige `android/key.properties` (clé du store) : il est réservé
+au Play Store.
 
 Captures équipe : dossier `dist/captures-mobile/` (quand généré).
 
