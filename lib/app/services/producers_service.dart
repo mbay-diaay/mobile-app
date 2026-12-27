@@ -4,7 +4,9 @@ import 'package:get/get.dart';
 import '../data/mock_data.dart';
 import 'api_client.dart';
 import 'api_config.dart';
+import 'dossier_put.dart';
 import 'network_service.dart';
+import 'partial_patch.dart';
 
 /// Appels API producteurs — création **uniquement** via `POST /dossiers` (choix A Aldrich).
 class ProducersService extends GetxService {
@@ -152,12 +154,13 @@ class ProducersService extends GetxService {
   }) async {
     await _client.patch('/producers/$producerId', body: {
       if (orgId != null && orgId.isNotEmpty) 'orgId': orgId,
-      if (cni != null && cni.isNotEmpty) 'cni': cni,
+      if (isCompleteCni(cni)) 'cni': '$cni'.replaceAll(RegExp(r'\D'), ''),
       if (birthDate != null) 'birthDate': birthDate,
       if (firstName != null) 'firstName': firstName,
       if (lastName != null) 'lastName': lastName,
       if (village != null) 'village': village,
-      if (phone != null && phone.isNotEmpty) 'phone': _normalizePhone(phone),
+      if (phone != null && phone.isNotEmpty && !isMaskedPhone(phone))
+        'phone': _normalizePhone(phone),
       if (sex != null) 'sex': sex,
       if (age != null) 'age': age,
       if (status != null) 'status': status,

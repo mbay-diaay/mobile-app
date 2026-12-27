@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,12 +10,14 @@ import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../core/phone_sn.dart';
+import '../../data/local/app_database.dart';
 import '../../routes/app_routes.dart';
 import '../../services/account_service.dart';
 import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
 import '../../services/offline.dart';
 import '../../services/outbox_service.dart';
+import '../../services/partial_patch.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/auth_form.dart'
@@ -201,12 +204,37 @@ class _EditProfileViewState extends State<EditProfileView> {
       _error = null;
     });
     try {
-      final body = <String, dynamic>{
-        'name': _fullName,
-        if (_phone.text.trim().isNotEmpty) 'phone': PhoneSn.forApi(_phone.text),
-        if (_sex == 'F' || _sex == 'H') 'sex': _sex,
-        if ((_birthAge ?? _age) != null) 'age': _birthAge ?? _age,
-      };
+      var body = buildProfilePatch(
+        name0: '${_first0.trim()} ${_last0.trim()}'.trim(),
+        name: _fullName,
+        phone0: _phone0,
+        phone: _phone.text,
+        sex0: _sex0,
+        sex: _sex,
+        age0: _age0,
+        age: (_birthKey != _birth0 && !_birthEmpty)
+            ? (_birthAge ?? _age)
+            : _age0,
+      );
+      if (Get.isRegistered<AppDatabase>()) {
+        try {
+          final existing =
+              await Get.find<AppDatabase>().outboxByMutationId('profile-patch');
+          if (existing != null &&
+              existing.status != 'sent' &&
+              existing.status != 'skipped') {
+            final decoded = jsonDecode(existing.payloadJson);
+            final prevBody = decoded is Map && decoded['body'] is Map
+                ? Map<String, dynamic>.from(decoded['body'] as Map)
+                : null;
+            body = mergePatchBodies(prevBody, body);
+          }
+        } catch (_) {}
+      }
+      if (body.isEmpty) {
+        if (mounted) setState(() => _busy = false);
+        return;
+      }
       const mutationId = 'profile-patch';
       if (Get.isRegistered<OutboxService>()) {
         await Get.find<OutboxService>().enqueueOrReplace(

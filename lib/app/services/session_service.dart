@@ -21,6 +21,7 @@ import 'dossier_put.dart';
 import 'network_service.dart';
 import 'offline.dart';
 import 'outbox_service.dart';
+import 'partial_patch.dart';
 import 'producer_api_body.dart';
 import 'producer_repository.dart';
 import 'producers_service.dart';
@@ -2116,7 +2117,28 @@ class SessionService extends GetxService {
     unawaited(_persistProducerRow(updated));
     if (push) {
       _queue(Symbols.edit_rounded, 'Modification · ${updated.name}');
-      unawaited(_pushUpdate(updated, first, last, phone));
+      final parts = old.name.trim().split(RegExp(r'\s+'));
+      unawaited(_pushUpdate(
+        updated,
+        buildProducerEditPatch(
+          original: {
+            'firstName': parts.isEmpty ? old.name : parts.first,
+            'lastName': parts.length > 1 ? parts.sublist(1).join(' ') : '',
+            'village': old.village,
+            'phone': old.phone,
+            'sex': old.sex,
+            'age': old.age > 0 ? old.age : null,
+          },
+          typed: {
+            'firstName': first,
+            'lastName': last,
+            'village': village,
+            'phone': phone,
+            'sex': sex,
+            'age': age,
+          },
+        ),
+      ));
     }
     return updated;
   }
@@ -2178,33 +2200,54 @@ class SessionService extends GetxService {
   }
 
   /// Envoie la modification (fiche déjà connue de l'API) via `PATCH /producers/{id}`.
-  Future<void> _pushUpdate(Producer p, String first, String last, String? phone,
-      {Map<String, dynamic>? extra}) async {
-    final sexApi = switch (p.sex) {
-      'Femme' => 'F',
-      'Homme' => 'H',
-      _ => null,
-    };
+  /// [patch] ne contient que les champs réellement modifiés.
+  Future<void> _pushUpdate(Producer p, Map<String, dynamic> patch) async {
+    var merged = Map<String, dynamic>.from(patch);
+    final mutationId = 'producer-update:${p.code}';
+    if (Get.isRegistered<AppDatabase>()) {
+      try {
+        final existing =
+            await Get.find<AppDatabase>().outboxByMutationId(mutationId);
+        if (existing != null &&
+            existing.status != 'sent' &&
+            existing.status != 'skipped') {
+          final prev = jsonDecode(existing.payloadJson);
+          if (prev is Map) {
+            merged = mergePatchBodies(
+              {
+                for (final e in prev.entries)
+                  if ('${e.key}' != 'clientCode' &&
+                      '${e.key}' != 'remoteId' &&
+                      !'${e.key}'.startsWith('_'))
+                    '${e.key}': e.value,
+              },
+              patch,
+            );
+          }
+        }
+      } catch (e) {
+        debugPrint('[ERROR][SessionService._pushUpdate.merge] $e');
+      }
+    }
+    merged.removeWhere((k, v) {
+      if (k == 'phone') return isMaskedPhone(v);
+      if (k == 'cni') return isUnknownCni(v);
+      return false;
+    });
     final payload = <String, dynamic>{
       'clientCode': p.code,
       if (p.remoteId != null) 'remoteId': p.remoteId,
-      'firstName': first,
-      if (last.isNotEmpty) 'lastName': last,
-      'village': p.village,
-      if (ProducerRepository.apiPhone(phone) != null)
-        'phone': ProducerRepository.apiPhone(phone),
-      if (p.age > 0) 'age': p.age,
-      if (sexApi != null) 'sex': sexApi,
-      ...?extra,
+      ...merged,
     };
     if (Get.isRegistered<OutboxService>()) {
       await Get.find<OutboxService>().enqueueOrReplace(
-        clientMutationId: 'producer-update:${p.code}',
+        clientMutationId: mutationId,
         entity: 'producer',
         operation: 'update',
         payload: payload,
       );
     }
+    if (merged.isEmpty) return;
     if (appOffline) {
       lastSyncError.value =
           'Pas de réseau : la modification est gardée sur le téléphone.';
@@ -2215,18 +2258,18 @@ class SessionService extends GetxService {
     try {
       await Get.find<ProducersService>().update(
         id,
-        firstName: first,
-        lastName: last.isEmpty ? null : last,
-        village: p.village,
-        phone: phone,
-        sex: sexApi,
-        age: p.age > 0 ? p.age : null,
-        orgId: extra?['orgId'] as String?,
-        cni: extra?['cni'] as String?,
-        birthDate: extra?['birthDate'] as String?,
+        firstName: merged['firstName'] as String?,
+        lastName: merged['lastName'] as String?,
+        village: merged['village'] as String?,
+        phone: merged['phone'] as String?,
+        sex: merged['sex'] as String?,
+        age: (merged['age'] as num?)?.toInt(),
+        orgId: merged['orgId'] as String?,
+        cni: merged['cni'] as String?,
+        birthDate: merged['birthDate'] as String?,
       );
       pending.removeWhere((x) => x.label == 'Modification · ${p.name}');
-      await _markOutboxSent('producer-update:${p.code}');
+      await _markOutboxSent(mutationId);
     } on ApiException catch (e) {
       debugPrint('[ERROR][SessionService._pushUpdate] $e');
       lastSyncError.value = e.userMessage;
@@ -2266,6 +2309,7 @@ class SessionService extends GetxService {
     String? orgId,
     String? cni,
     String? birthDate,
+    Map<String, dynamic>? original,
   }) async {
     final updated = updateProducer(
       old,
@@ -2281,11 +2325,32 @@ class SessionService extends GetxService {
     );
     _queue(Symbols.edit_rounded, 'Modification · ${updated.name}');
     await _persistProducerRow(updated);
-    await _pushUpdate(updated, first, last, phone, extra: {
-      if (orgId != null) 'orgId': orgId,
-      if (cni != null) 'cni': cni,
-      if (birthDate != null) 'birthDate': birthDate,
-    });
+    final parts = old.name.trim().split(RegExp(r'\s+'));
+    final orig = original ??
+        <String, dynamic>{
+          'firstName': parts.isEmpty ? old.name : parts.first,
+          'lastName': parts.length > 1 ? parts.sublist(1).join(' ') : '',
+          'village': old.village,
+          'phone': old.phone,
+          'sex': old.sex,
+          'age': old.age > 0 ? old.age : null,
+          'orgId': orgId,
+        };
+    final patch = buildProducerEditPatch(
+      original: orig,
+      typed: {
+        'firstName': first,
+        'lastName': last,
+        'village': village,
+        'orgId': orgId ?? orig['orgId'],
+        'sex': sex,
+        'age': age,
+        'phone': phone,
+        'cni': cni,
+        'birthDate': birthDate,
+      },
+    );
+    await _pushUpdate(updated, patch);
     return updated;
   }
 
@@ -2338,9 +2403,35 @@ class SessionService extends GetxService {
       await persistLocalPlot(owner, updated,
           syncStatus: updated.remoteId == null ? 'pending' : 'pending');
     }
+    var body = buildPlotEditPatch(
+      name0: plot.title,
+      area0: plot.areaHa,
+      name: name,
+      areaHa: areaHa,
+    );
+    final mutationId = 'plot-update:${plot.localId}';
+    if (Get.isRegistered<AppDatabase>()) {
+      try {
+        final existing =
+            await Get.find<AppDatabase>().outboxByMutationId(mutationId);
+        if (existing != null &&
+            existing.status != 'sent' &&
+            existing.status != 'skipped') {
+          final prev = jsonDecode(existing.payloadJson);
+          if (prev is Map && prev['body'] is Map) {
+            body = mergePatchBodies(
+              Map<String, dynamic>.from(prev['body'] as Map),
+              body,
+            );
+          }
+        }
+      } catch (e) {
+        debugPrint('[ERROR][SessionService.updatePlot.merge] $e');
+      }
+    }
     if (Get.isRegistered<OutboxService>()) {
       await Get.find<OutboxService>().enqueueOrReplace(
-        clientMutationId: 'plot-update:${plot.localId}',
+        clientMutationId: mutationId,
         entity: 'plot',
         operation: 'update',
         payload: {
@@ -2348,11 +2439,12 @@ class SessionService extends GetxService {
           if (owner.remoteId != null) 'ownerRemoteId': owner.remoteId,
           'plotClientId': plot.localId,
           if (plot.remoteId != null) 'plotRemoteId': plot.remoteId,
-          'body': {'name': name, 'areaHa': areaHa},
+          'body': body,
         },
       );
     }
-    if (await producerMutationHeld('plot-update:${plot.localId}')) {
+    if (body.isEmpty) return;
+    if (await producerMutationHeld(mutationId)) {
       lastSyncError.value = 'offline.awaitAccount'.tr;
       return;
     }
@@ -2360,9 +2452,9 @@ class SessionService extends GetxService {
       try {
         await Get.find<ApiClient>().patch(
             '/producers/${owner.remoteId}/plots/${plot.remoteId}',
-            body: {'name': name, 'areaHa': areaHa});
+            body: body);
         await persistLocalPlot(owner, updated ?? plot, syncStatus: 'synced');
-        await _markOutboxSent('plot-update:${plot.localId}');
+        await _markOutboxSent(mutationId);
       } on ApiException catch (e) {
         lastSyncError.value = e.userMessage;
         if (!e.isRetryable) rethrow;

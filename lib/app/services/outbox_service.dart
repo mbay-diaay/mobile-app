@@ -13,6 +13,7 @@ import 'api_client.dart';
 import 'dossier_put.dart';
 import 'network_service.dart';
 import 'outbox_retry.dart';
+import 'partial_patch.dart';
 import 'producer_api_body.dart';
 import 'producers_service.dart';
 import 'session_service.dart';
@@ -1930,16 +1931,18 @@ class OutboxService extends GetxService {
     if (id == null || id.isEmpty) {
       throw StateError('WAIT: Modification en attente de fiche ($clientCode)');
     }
+    final phone = payload['phone'] as String?;
+    final cni = payload['cni'] as String?;
     await Get.find<ProducersService>().update(
       id,
       firstName: payload['firstName'] as String?,
       lastName: payload['lastName'] as String?,
       village: payload['village'] as String?,
-      phone: payload['phone'] as String?,
+      phone: isMaskedPhone(phone) ? null : phone,
       sex: payload['sex'] as String?,
-      age: payload['age'] as int?,
+      age: (payload['age'] as num?)?.toInt(),
       orgId: payload['orgId'] as String?,
-      cni: payload['cni'] as String?,
+      cni: isUnknownCni(cni) ? null : cni,
       birthDate: payload['birthDate'] as String?,
     );
   }
@@ -1963,9 +1966,13 @@ class OutboxService extends GetxService {
     if (ownerRemoteId == null || plotRemoteId == null) {
       throw StateError('WAIT: Modification parcelle en attente d’ids serveur');
     }
+    final body = payload['body'] is Map
+        ? Map<String, dynamic>.from(payload['body'] as Map)
+        : <String, dynamic>{};
+    if (body.isEmpty) return;
     await _client.patch(
       '/producers/$ownerRemoteId/plots/$plotRemoteId',
-      body: payload['body'] as Map<String, dynamic>? ?? const {},
+      body: body,
     );
   }
 

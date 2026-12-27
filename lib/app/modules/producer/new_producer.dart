@@ -54,6 +54,9 @@ class NewProducerController extends GetxController {
   final dirty = false.obs;
   String _initial = '';
 
+  /// Valeurs lues à l'ouverture : seuls les écarts partent au serveur.
+  Map<String, dynamic> _editOriginal = {};
+
   final first = TextEditingController();
   final last = TextEditingController();
   final age = TextEditingController();
@@ -165,6 +168,17 @@ class NewProducerController extends GetxController {
     village.value = text('village');
     org.value =
         orgs.firstWhereOrNull((o) => o['id'] == text('orgId'))?['name'] ?? '';
+    _editOriginal = {
+      'firstName': first.text.trim(),
+      'lastName': last.text.trim(),
+      'village': village.value,
+      'orgId': orgId.isNotEmpty ? orgId : text('orgId'),
+      'sex': values['sex'],
+      'age': ageValue,
+      'phone': phone.text,
+      'cni': cni.text.trim(),
+      'birthDate': birthDateIso ?? '',
+    };
     _initial = _snapshot();
     loadingRecord.value = false;
     for (final c in [first, last, age, birth, phone, cni]) {
@@ -398,6 +412,7 @@ class NewProducerController extends GetxController {
         orgId: orgId,
         cni: cni.text.trim().isEmpty ? null : cni.text.trim(),
         birthDate: birthDateIso,
+        original: _editOriginal,
       );
       // Après la fermeture : une notification ouverte intercepterait le retour.
       Get.back(result: updated);
