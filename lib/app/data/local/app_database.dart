@@ -759,11 +759,13 @@ FROM local_crop_plans''');
           .get();
 
   /// Annule les mutations encore ouvertes dont le payload contient [needle]
-  /// (ex. parcelle jamais envoyée, puis supprimée).
-  Future<int> cancelPendingContaining(String needle) {
+  /// (ex. parcelle jamais envoyée, puis supprimée), sauf celles de [except].
+  Future<int> cancelPendingContaining(String needle,
+      {Set<String> except = const {}}) {
     return (update(outboxEntries)
           ..where((t) =>
               t.payloadJson.contains(needle) &
+              t.clientMutationId.isNotIn(except) &
               (t.status.equals('pending') | t.status.equals('error'))))
         .write(OutboxEntriesCompanion(
       status: const Value('sent'),

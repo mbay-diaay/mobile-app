@@ -2641,6 +2641,17 @@ class SessionService extends GetxService {
         if (!samePlot(pl, plot)) pl
     ];
     cropPlans.remove(plot.code);
+    var plotRemoteId = plot.remoteId;
+    // Création peut-être reçue (réponse perdue) : la suppression attend l'id.
+    var awaitingId = false;
+    var keep = const <String>{};
+    if (plotRemoteId == null && Get.isRegistered<OutboxService>()) {
+      final settled = await Get.find<OutboxService>()
+          .settlePlotCreateForDelete(plot.localId);
+      plotRemoteId = settled.remoteId;
+      awaitingId = plotRemoteId == null && settled.waiting;
+      keep = settled.keep;
+    }
     if (Get.isRegistered<AppDatabase>()) {
       final db = Get.find<AppDatabase>();
       var account = owner.code == 'MOI' ? producerAccountId : '';
@@ -2654,12 +2665,15 @@ class SessionService extends GetxService {
       await db.deleteCropPlans(plot.code,
           tenantId: _activeTenantId, accountId: account);
       await db.deletePlot(plot.localId, accountId: account);
-      // Création jamais partie : on retire l’envoi, pas de DELETE serveur.
-      if (plot.remoteId == null) {
-        await Get.find<AppDatabase>().cancelPendingContaining(plot.localId);
+      // Pas d'id serveur : on retire les envois de la parcelle. Une création
+      // tentée sans réponse reste en file, sans renvoi, pour la relecture.
+      if (plotRemoteId == null) {
+        await Get.find<AppDatabase>()
+            .cancelPendingContaining(plot.localId, except: keep);
       }
     }
-    if (owner.remoteId != null && plot.remoteId != null) {
+    if ((owner.remoteId != null && plotRemoteId != null) ||
+        (awaitingId && owner.code != 'MOI')) {
       final mutationId = 'plot-delete:${plot.localId}';
       if (Get.isRegistered<OutboxService>()) {
         await Get.find<OutboxService>().enqueueOrReplace(
@@ -2667,23 +2681,32 @@ class SessionService extends GetxService {
           entity: 'plot',
           operation: 'delete',
           payload: {
-            'ownerRemoteId': owner.remoteId,
-            'plotRemoteId': plot.remoteId,
+            if (owner.remoteId != null) 'ownerRemoteId': owner.remoteId,
+            'ownerClientId': owner.code,
+            if (plotRemoteId != null) 'plotRemoteId': plotRemoteId,
             'plotClientId': plot.localId,
           },
         );
       }
       if (await producerMutationHeld(mutationId)) {
         lastSyncError.value = 'offline.awaitAccount'.tr;
-      } else if (!appOffline) {
+      } else if (!appOffline &&
+          owner.remoteId != null &&
+          plotRemoteId != null) {
+        final path = '/producers/${owner.remoteId}/plots/$plotRemoteId';
         try {
-          await Get.find<ApiClient>().request(
-              'DELETE', '/producers/${owner.remoteId}/plots/${plot.remoteId}');
-          await _markOutboxSent(mutationId);
+          if (Get.isRegistered<OutboxService>()) {
+            await Get.find<OutboxService>().sendOpen(mutationId,
+                (_) => Get.find<ApiClient>().request('DELETE', path));
+          } else {
+            await Get.find<ApiClient>().request('DELETE', path);
+          }
         } on ApiException catch (e) {
           lastSyncError.value = e.userMessage;
           if (!e.isRetryable) rethrow;
         }
+      } else if (awaitingId && Get.isRegistered<OutboxService>()) {
+        Get.find<OutboxService>().scheduleRetrySoon();
       }
     }
     refreshTodoCount();
@@ -3878,31 +3901,35 @@ class SessionService extends GetxService {
             stored.localId, 'syncing',
             accountId: plotAccount);
       }
-      if (Get.isRegistered<OutboxService>()) {
-        final outbox = Get.find<OutboxService>();
-        await outbox.noteSendAttempted(mutationId);
-        if (!await outbox.knownBeforeReady(mutationId)) {
-          lastSyncError.value =
-              'Pas de réseau : la parcelle est gardée sur le téléphone.';
-          outbox.retryAfterPanne();
-          return null;
+      Future<String?> post() async {
+        final data = await Get.find<ApiClient>()
+            .post(path, body: isOwn ? plotBodyForApi(body) : body);
+        final id = data is Map ? data['id']?.toString() : null;
+        if (id != null) {
+          reconcilePlotCreate(
+              clientId: stored.localId, remoteId: id, accountId: plotAccount);
+          if (Get.isRegistered<OutboxService>()) {
+            await Get.find<OutboxService>().updatePayload(mutationId, {
+              ...payload,
+              'plotRemoteId': id,
+            });
+          }
+          // Marque l’entrée outbox fraîche comme envoyée (évite double POST).
+          await _markLatestPlotOutboxSent(mutationId);
         }
-        await outbox.notePostAttempted(mutationId);
+        return id;
       }
-      final data = await Get.find<ApiClient>()
-          .post(path, body: isOwn ? plotBodyForApi(body) : body);
-      final id = data is Map ? data['id']?.toString() : null;
-      if (id != null) {
-        reconcilePlotCreate(
-            clientId: stored.localId, remoteId: id, accountId: plotAccount);
-        if (Get.isRegistered<OutboxService>()) {
-          await Get.find<OutboxService>().updatePayload(mutationId, {
-            ...payload,
-            'plotRemoteId': id,
-          });
-        }
-        // Marque l’entrée outbox fraîche comme envoyée (évite double POST).
-        await _markLatestPlotOutboxSent(mutationId);
+
+      if (!Get.isRegistered<OutboxService>()) return await post();
+      final outbox = Get.find<OutboxService>();
+      var posted = false;
+      final id = await outbox.sendCreateDirect(mutationId, () {
+        posted = true;
+        return post();
+      });
+      if (!posted) {
+        lastSyncError.value =
+            'Pas de réseau : la parcelle est gardée sur le téléphone.';
       }
       return id;
     } on ApiException catch (e) {
@@ -4008,9 +4035,14 @@ class SessionService extends GetxService {
       return;
     }
     try {
-      await Get.find<ApiClient>().post(path);
-      await persistLocalPlot(owner, updated, syncStatus: 'synced');
-      await _markOutboxSent(mutationId);
+      // Sous le verrou de l'entrée : jamais en même temps que la file.
+      final sent = !Get.isRegistered<OutboxService>()
+          ? await Get.find<ApiClient>().post(path).then((_) => true)
+          : await Get.find<OutboxService>()
+              .sendOpen(mutationId, (_) => Get.find<ApiClient>().post(path));
+      if (sent) {
+        await persistLocalPlot(owner, updated, syncStatus: 'synced');
+      }
     } on ApiException catch (e) {
       if (e.isRetryable) {
         lastSyncError.value = 'offline.kept'.tr;
@@ -4243,41 +4275,24 @@ class SessionService extends GetxService {
       return;
     }
 
-    final api = Get.find<ApiClient>();
     try {
-      final keep = {
-        for (final l in cropPlans[plotCode]?.values ?? const <List<Crop>>[])
-          for (final c in l) c.remoteId
-      };
-      for (final c in removed) {
-        if (c.remoteId != null && !keep.contains(c.remoteId)) {
-          await api.request('DELETE', '/producers/$pid/crops/${c.remoteId}');
-        }
+      // Même chemin que la file, sous le verrou de l'entrée : jamais deux
+      // envois des mêmes cultures en même temps.
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>()
+            .dispatchNow('crops:$plotCode', dropOnRefusal: false);
+      } else {
+        await _postCropsDirect(pid, plotId, plotCode, removed);
       }
       _removedCrops = const [];
-      final plan = cropPlans[plotCode] ?? const <int, List<Crop>>{};
-      for (final e in plan.entries) {
-        for (final c in e.value) {
-          final body = {
-            'name': c.name,
-            if (c.variety.isNotEmpty) 'variety': c.variety,
-            'season': _seasonLabels[e.key],
-            'sharePct': c.share,
-          };
-          if (c.remoteId == null) {
-            final data = await api.post('/producers/$pid/crops',
-                body: {...body, 'plotId': plotId}) as Map<String, dynamic>;
-            c.remoteId = data['id'].toString();
-          } else {
-            await api.patch('/producers/$pid/crops/${c.remoteId}', body: body);
-          }
-        }
-      }
       await persistCropPlans(owner, plotCode, syncStatus: 'synced');
       await markCropsSynced(plotCode);
       await _markCropsOutboxSent(plotCode);
       lastSyncError.value = null;
       pending.removeWhere((x) => x.label.startsWith('Cultures déclarées'));
+    } on StateError catch (e) {
+      debugPrint('[SessionService._pushCrops] $e');
+      lastSyncError.value = 'offline.cropsWait'.tr;
     } on ApiException catch (e) {
       debugPrint('[ERROR][SessionService._pushCrops] $e');
       lastSyncError.value = e.code == 'NOT_FOUND'
@@ -4291,6 +4306,59 @@ class SessionService extends GetxService {
     }
   }
 
+  /// Sans file (tests isolés) : envoi direct des cultures.
+  Future<void> _postCropsDirect(
+      String pid, String plotId, String plotCode, List<Crop> removed) async {
+    final api = Get.find<ApiClient>();
+    final keep = {
+      for (final l in cropPlans[plotCode]?.values ?? const <List<Crop>>[])
+        for (final c in l) c.remoteId
+    };
+    for (final c in removed) {
+      if (c.remoteId != null && !keep.contains(c.remoteId)) {
+        await api.request('DELETE', '/producers/$pid/crops/${c.remoteId}');
+      }
+    }
+    final plan = cropPlans[plotCode] ?? const <int, List<Crop>>{};
+    for (final e in plan.entries) {
+      for (final c in e.value) {
+        final body = {
+          'name': c.name,
+          if (c.variety.isNotEmpty) 'variety': c.variety,
+          'season': _seasonLabels[e.key],
+          'sharePct': c.share,
+        };
+        if (c.remoteId == null) {
+          final data = await api.post('/producers/$pid/crops',
+              body: {...body, 'plotId': plotId}) as Map<String, dynamic>;
+          c.remoteId = data['id'].toString();
+        } else {
+          await api.patch('/producers/$pid/crops/${c.remoteId}', body: body);
+        }
+      }
+    }
+  }
+
+  /// Culture créée sur le serveur par la file : son id est gardé (mémoire et
+  /// téléphone), un prochain envoi la modifie au lieu de la recréer.
+  Future<void> rememberCropRemoteId({
+    required String ownerClientId,
+    required String plotCode,
+    required int season,
+    required String name,
+    required String variety,
+    required String remoteId,
+  }) async {
+    final list = cropPlans[plotCode]?[season];
+    final crop = list?.firstWhereOrNull(
+        (c) => c.remoteId == null && c.name == name && c.variety == variety);
+    if (crop == null) return;
+    crop.remoteId = remoteId;
+    cropPlans.refresh();
+    final owner = producers.firstWhereOrNull((p) => p.code == ownerClientId);
+    if (owner != null) await persistCropPlans(owner, plotCode);
+  }
+
   Map<String, dynamic> _cropsPayload(
     Producer owner,
     String plotCode,
@@ -4298,6 +4366,10 @@ class SessionService extends GetxService {
     List<Crop> removed,
   ) {
     final plan = cropPlans[plotCode] ?? const <int, List<Crop>>{};
+    final kept = {
+      for (final l in plan.values)
+        for (final c in l) c.remoteId
+    };
     return {
       'plotCode': plotCode,
       'plotClientId': plot?.localId ?? plotCode,
@@ -4306,7 +4378,7 @@ class SessionService extends GetxService {
       if (owner.remoteId != null) 'ownerRemoteId': owner.remoteId,
       'removed': [
         for (final c in removed)
-          if (c.remoteId != null) c.remoteId,
+          if (c.remoteId != null && !kept.contains(c.remoteId)) c.remoteId,
       ],
       'crops': [
         for (final e in plan.entries)
