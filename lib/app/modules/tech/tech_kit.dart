@@ -135,6 +135,44 @@ Future<_Write> _queueWrite({
   }
 }
 
+/// Création (prix, opération, campagne, plan) : file d'abord, puis envoi par
+/// la file. Avant un renvoi, la file relit la liste du serveur : une réponse
+/// perdue ne crée pas de doublon. Renvoie aussi la réponse du serveur.
+Future<(_Write, Map<String, dynamic>?)> _queueCreate({
+  required String mutationId,
+  required String path,
+  required Map<String, dynamic> body,
+}) async {
+  if (!Get.isRegistered<OutboxService>()) {
+    try {
+      final r = await Get.find<ApiClient>().post(path, body: body);
+      return (_Write.sent, r is Map ? Map<String, dynamic>.from(r) : null);
+    } on ApiException catch (e) {
+      if (e.isRetryable) return (_Write.kept, null);
+      _toastError(e);
+      return (_Write.failed, null);
+    }
+  }
+  final outbox = Get.find<OutboxService>();
+  await outbox.enqueueGeneric(
+    clientMutationId: mutationId,
+    entity: 'http',
+    operation: 'post',
+    payload: {'method': 'POST', 'path': path, 'body': body},
+  );
+  if (appOffline) return (_Write.kept, null);
+  try {
+    return (_Write.sent, await outbox.dispatchNow(mutationId));
+  } on ApiException catch (e) {
+    if (e.isRetryable) return (_Write.kept, null);
+    _toastError(e);
+    return (_Write.failed, null);
+  } on StateError {
+    // Liste du serveur pas encore lisible : la file réessaie.
+    return (_Write.kept, null);
+  }
+}
+
 /// Ferme la feuille puis affiche le message (`Get.back` fermerait le bandeau
 /// déjà ouvert à la place de la feuille).
 void _closeSheet(_Write w, String sentMessage, {dynamic result = true}) {
@@ -174,14 +212,16 @@ Future<String?> _queueHttpFile({
     return stored;
   }
   try {
-    final api = Get.find<ApiClient>();
-    if (method == 'PUT') {
-      await api.putFile(path, stored);
-    } else {
-      await api.postFile(path, stored, fields: fields ?? const {});
-    }
     if (Get.isRegistered<OutboxService>()) {
-      await Get.find<OutboxService>().markSent(mutationId);
+      // Par la file : un refus retire la pièce de la file (motif affiché).
+      await Get.find<OutboxService>().dispatchNow(mutationId);
+    } else {
+      final api = Get.find<ApiClient>();
+      if (method == 'PUT') {
+        await api.putFile(path, stored);
+      } else {
+        await api.postFile(path, stored, fields: fields ?? const {});
+      }
     }
     return stored;
   } on ApiException catch (e) {
@@ -191,6 +231,9 @@ Future<String?> _queueHttpFile({
     }
     _toastError(e);
     return null;
+  } on StateError {
+    showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+    return stored;
   }
 }
 

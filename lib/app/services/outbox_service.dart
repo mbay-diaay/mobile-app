@@ -21,6 +21,16 @@ import 'session_service.dart';
 /// Synchro réelle : file Drift → endpoints API (producteurs d’abord).
 enum _LostLookup { absent, found, unsure, confirm }
 
+/// Contenu de la ligne avant une saisie, pour la retirer si le serveur la refuse.
+class _Undo {
+  const _Undo(this.rowId, this.revision, this.prior);
+  final int rowId;
+  final int revision;
+
+  /// `null` : rien n'attendait avant cette saisie.
+  final String? prior;
+}
+
 class OutboxService extends GetxService {
   OutboxService({AppDatabase? db, ApiClient? client})
       : _db = db ?? Get.find<AppDatabase>(),
@@ -48,6 +58,16 @@ class OutboxService extends GetxService {
 
   /// Un seul envoi à la fois par identifiant d'origine (file ou écran).
   final _sendLocks = <String, Future<void>>{};
+
+  /// Dernière saisie de chaque identifiant d'origine : ce qui attendait avant.
+  final _undo = <String, List<_Undo>>{};
+
+  /// Saisies propres (numérotées) : une saisie arrivée pendant un envoi
+  /// refusé repart seule, sans la valeur refusée.
+  final _ownEdits = <String, List<(int, Map<String, dynamic>)>>{};
+
+  /// Réponse du serveur à une création envoyée par [dispatchNow].
+  final _created = <String, Map<String, dynamic>>{};
 
   int _revisionOf(String clientMutationId) =>
       _editRevision[outboxBaseId(clientMutationId)] ?? 0;
@@ -102,12 +122,275 @@ class OutboxService extends GetxService {
       try {
         await send(payload);
       } on ApiException catch (e) {
-        if (e.isRetryable) scheduleRetrySoon();
+        if (e.isRetryable) {
+          scheduleRetrySoon();
+        } else if (isRefusal(e)) {
+          await _dropRefused(row, revision, e, keep: false);
+        }
         rethrow;
       }
       await _finishSent(row, revision);
       return true;
     });
+  }
+
+  /// Envoie tout de suite une saisie de la file, par le même chemin que la
+  /// file (relecture de la liste avant un renvoi de création).
+  /// Renvoie la réponse du serveur pour une création, sinon `null`.
+  /// Panne ou attente : la saisie reste en file ([ApiException] retryable ou
+  /// [StateError] `WAIT:`). Refus : la saisie quitte la file, l'erreur remonte.
+  Future<Map<String, dynamic>?> dispatchNow(String clientMutationId) {
+    return _serial(clientMutationId, () async {
+      final entry = await _openRow(clientMutationId);
+      if (entry == null) return _created.remove(clientMutationId);
+      final revision = _revisionOf(clientMutationId);
+      try {
+        await _dispatch(entry);
+      } on ApiException catch (e) {
+        if (e.isRetryable) {
+          scheduleRetrySoon();
+        } else if (_looksAlreadyReceived(e) && _isLostCreate(entry)) {
+          await _db.markOutbox(entry.id,
+              status: 'error',
+              error: 'UNSURE_ALREADY_EXISTS',
+              attempts: entry.attempts + 1,
+              clearNextAttempt: true);
+          await _afterWrite();
+          throw StateError('WAIT: UNSURE_ALREADY_EXISTS');
+        } else if (isRefusal(e)) {
+          await _dropRefused(entry, revision, e, keep: false);
+        }
+        rethrow;
+      } on StateError {
+        scheduleRetrySoon();
+        rethrow;
+      }
+      await _finishSent(entry, revision);
+      return _created.remove(clientMutationId);
+    });
+  }
+
+  /// Refus définitif du serveur (erreur métier 4xx) : ni panne, ni session.
+  static bool isRefusal(Object e) {
+    if (e is! ApiException || e.isRetryable) return false;
+    const session = {
+      'UNAUTHORIZED',
+      'UNAUTHENTICATED',
+      'REFRESH_INVALID',
+      'DEVICE_REVOKED',
+      'DEVICE_SIGNED_OUT',
+      'TENANT_FORBIDDEN',
+      'NO_API_URL',
+    };
+    if (session.contains(e.code)) return false;
+    final s = e.status;
+    return s != null && s >= 400 && s < 500 && s != 401;
+  }
+
+  /// Renvoi d'une action déjà faite (réponse perdue) : suppression dont la
+  /// cible n'existe plus, annulation déjà faite, dossier déjà soumis.
+  /// C'est reçu, pas refusé.
+  static bool alreadyApplied(OutboxEntry entry, Object e) {
+    if (e is! ApiException || e.isRetryable) return false;
+    final p = _decodedPayload(entry) ?? const <String, dynamic>{};
+    final http = entry.entity == 'http';
+    final method = '${p['method'] ?? ''}'.toUpperCase();
+    final path = '${p['path'] ?? ''}';
+    final deletes = http
+        ? method == 'DELETE'
+        : entry.operation == 'delete' || entry.operation == 'delete_photo';
+    if (deletes && _targetGone(e)) return true;
+    final cancels =
+        http ? path.endsWith('/cancel') : entry.operation == 'cancel';
+    if (cancels && e.status == 409 && e.code.endsWith('ALREADY_CANCELLED')) {
+      return true;
+    }
+    final submits = http
+        ? path.endsWith('/submit')
+        : entry.entity == 'dossier' && entry.operation == 'submit';
+    return submits && e.status == 409 && e.code == 'DOSSIER_NOT_EDITABLE';
+  }
+
+  /// 404 métier (« Opération introuvable ») : la route existe, la cible non.
+  /// Une route absente (« Cannot DELETE … ») reste une panne.
+  static bool _targetGone(ApiException e) {
+    if (e.status != 404) return false;
+    final m = e.message.toLowerCase();
+    if (m.startsWith('cannot ')) return false;
+    return (e.code.endsWith('_NOT_FOUND') && e.code != 'NOT_FOUND') ||
+        m.contains('introuvable');
+  }
+
+  /// Saisie refusée par le serveur. Elle ne reste jamais mêlée à une autre :
+  /// ce qui attendait avant elle, et ce qui est arrivé pendant l'envoi,
+  /// repartent sans elle. [keep] : elle reste visible dans Sync (« Corriger »,
+  /// « Abandonner ») ; sinon l'écran ouvert affiche le motif et elle disparaît.
+  Future<void> _dropRefused(OutboxEntry sent, int revision, ApiException e,
+      {required bool keep, bool refresh = true}) async {
+    final base = outboxBaseId(sent.clientMutationId);
+    final undo = (_undo[base] ?? const <_Undo>[])
+        .where((u) => u.rowId == sent.id && u.revision == revision)
+        .lastOrNull;
+    final prior = undo?.prior;
+    final later = [
+      for (final (rev, p)
+          in _ownEdits[base] ?? const <(int, Map<String, dynamic>)>[])
+        if (rev > revision) p
+    ];
+    final priorMap = prior == null ? null : _decodedJson(prior);
+    final reopened = _foldEdits(sent.entity, sent.operation,
+        [if (priorMap != null) priorMap, ...later]);
+    _undo[base]?.removeWhere((u) => u.revision <= revision);
+    _ownEdits[base]?.removeWhere((x) => x.$1 <= revision);
+    String retag(Map<String, dynamic> p) =>
+        jsonEncode(_tagged(p, accountId: sent.accountId));
+    if (keep) {
+      await _db.updateOutboxPayload(sent.id, sent.payloadJson);
+      await _scrubSentCni(sent);
+      await _db.markOutbox(sent.id,
+          status: 'refused', error: e.userMessage, clearNextAttempt: true);
+      if (reopened != null) {
+        await _db.upsertPendingOutbox(
+          clientMutationId: base,
+          entity: sent.entity,
+          operation: sent.operation,
+          payloadJson: retag(reopened),
+          accountId: sent.accountId,
+        );
+      }
+    } else if (reopened != null) {
+      await _db.updateOutboxPayload(sent.id, retag(reopened));
+      await _db.markOutbox(sent.id,
+          status: 'pending', attempts: 0, clearNextAttempt: true);
+    } else {
+      await _scrubSentCni(
+          await _db.outboxByMutationId(sent.clientMutationId) ?? sent);
+      await _db.markOutbox(sent.id,
+          status: 'replaced', error: e.userMessage, clearNextAttempt: true);
+    }
+    if (reopened != null) scheduleRetrySoon();
+    if (refresh) await _afterWrite();
+  }
+
+  /// Saisies successives d'une même entrée, la dernière gagnant.
+  static Map<String, dynamic>? _foldEdits(
+      String entity, String operation, List<Map<String, dynamic>> edits) {
+    if (edits.isEmpty) return null;
+    var acc = edits.first;
+    for (final next in edits.skip(1)) {
+      acc = (_isPartialEdit(entity, operation, next)
+              ? _mergePartialEdit(entity, operation, acc, next)
+              : null) ??
+          next;
+    }
+    return acc;
+  }
+
+  static Map<String, dynamic>? _decodedJson(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Refus venu de la file : l'écran reprend la valeur du serveur.
+  Future<void> _restoreAfterRefusal(OutboxEntry entry) async {
+    if (!Get.isRegistered<SessionService>()) return;
+    final payload = _decodedPayload(entry);
+    if (payload == null) return;
+    try {
+      await Get.find<SessionService>()
+          .restoreAfterRefusal(entry.entity, entry.operation, payload);
+    } catch (e) {
+      debugPrint('[Outbox] valeur serveur non relue après refus : $e');
+    }
+  }
+
+  /// Saisie refusée que l'utilisateur ne veut plus envoyer.
+  Future<void> abandonRefused(String clientMutationId) async {
+    final e = await _db.outboxByMutationId(clientMutationId);
+    if (e == null || e.status != 'refused') return;
+    await _db.markOutbox(e.id,
+        status: 'replaced', error: e.lastError, clearNextAttempt: true);
+    await _afterWrite();
+  }
+
+  /// Une nouvelle saisie envoyée remplace les refus qu'elle corrige (mêmes
+  /// champs) ; un refus sur d'autres champs reste visible dans Sync.
+  Future<void> _supersedeRefused(OutboxEntry sent) async {
+    final base = outboxBaseId(sent.clientMutationId);
+    final refused = await _db.refusedOutboxFor(base);
+    if (refused.isEmpty) return;
+    final sentFields = editedFields(sent);
+    for (final r in refused) {
+      if (r.id == sent.id) continue;
+      final fields = editedFields(r);
+      final covered = sentFields == null ||
+          (fields != null && fields.difference(sentFields).isEmpty);
+      if (!covered) continue;
+      await _db.markOutbox(r.id,
+          status: 'replaced', error: r.lastError, clearNextAttempt: true);
+    }
+  }
+
+  /// Champs touchés par une modification ; `null` : l'entrée entière.
+  static Set<String>? editedFields(OutboxEntry e) {
+    final payload = _decodedPayload(e);
+    if (payload == null) return null;
+    Set<String>? keysOf(Object? m) => m is Map
+        ? {
+            for (final k in m.keys)
+              if (!'$k'.startsWith('_')) '$k'
+          }
+        : null;
+    if (e.entity == 'http') {
+      final method = '${payload['method'] ?? ''}'.toUpperCase();
+      final path = '${payload['path'] ?? ''}';
+      if (isDossierDraftPut(method, path)) {
+        return keysOf(draftFromPutBody(payload['body']));
+      }
+      if (method == 'PATCH') return keysOf(payload['body']);
+      return null;
+    }
+    if (e.operation != 'update') return null;
+    return switch (e.entity) {
+      'dossier' => keysOf(payload['draft']),
+      'me_producer' || 'plot' => keysOf(payload['body']),
+      'producer' => {
+          for (final k in payload.keys)
+            if (k != 'clientCode' && k != 'remoteId' && !k.startsWith('_')) k
+        },
+      _ => null,
+    };
+  }
+
+  /// Saisies qu'un refus de la file garde à part, avec « Corriger » et
+  /// « Abandonner » (jamais renvoyées seules).
+  static bool refusableInQueue(OutboxEntry e) {
+    if (e.entity == 'http') return true;
+    final payload = _decodedPayload(e) ?? const <String, dynamic>{};
+    if (_isPartialEdit(e.entity, e.operation, payload)) return true;
+    return switch ('${e.entity}/${e.operation}') {
+      'me_campaign/update' ||
+      'me_campaign/status' ||
+      'me_campaign/delete' ||
+      'me_plan/update' ||
+      'me_expense/cancel' ||
+      'me_sale/cancel' ||
+      'plot/delete' ||
+      'plot/validate' ||
+      'producer_piece/upload' ||
+      'producer_piece/delete' ||
+      'producer_piece/delete_photo' ||
+      'me_piece/upload' ||
+      'correction/create' ||
+      'me_correction/create' ||
+      'dossier/submit' =>
+        true,
+      _ => false,
+    };
   }
 
   /// Marque [row] envoyée, sauf si une saisie est arrivée depuis [revision] :
@@ -133,6 +416,10 @@ class OutboxService extends GetxService {
         await _db.outboxByMutationId(row.clientMutationId) ?? row);
     await _db.markOutbox(row.id,
         status: 'sent', attempts: attempts, clearNextAttempt: true);
+    final base = outboxBaseId(row.clientMutationId);
+    _ownEdits.remove(base);
+    _undo.remove(base);
+    await _supersedeRefused(row);
     if (refresh) await _afterWrite();
     return true;
   }
@@ -171,6 +458,7 @@ class OutboxService extends GetxService {
   static const _kKnownBeforeUnknown = '_knownBeforeUnknown';
   static const _kListSkipRead = '_listSkipRead';
   static const _kPostAttempted = '_postAttempted';
+  static const _kCreatedId = '_createdId';
   static const _kFoundDossier = '_foundDossierId';
   static const _kRejectedDossiers = '_rejectedDossierIds';
 
@@ -346,6 +634,7 @@ class OutboxService extends GetxService {
     final open = await _db.openOutboxFor(clientMutationId);
     var merged = payload;
     final folded = <OutboxEntry>[];
+    String? prior;
     if (_isPartialEdit(entity, operation, payload)) {
       Map<String, dynamic>? pending;
       for (final row in open) {
@@ -361,15 +650,25 @@ class OutboxService extends GetxService {
       if (pending != null) {
         merged =
             _mergePartialEdit(entity, operation, pending, payload) ?? payload;
-        if (identical(merged, payload)) folded.clear();
+        if (identical(merged, payload)) {
+          folded.clear();
+        } else {
+          prior = jsonEncode(pending);
+        }
       }
     }
+    if (prior == null && open.isNotEmpty) prior = open.last.payloadJson;
     final account = await _accountForWrite(
       clientMutationId: clientMutationId,
       entity: entity,
       payload: merged,
     );
     _noteEdit(clientMutationId);
+    final revision = _revisionOf(clientMutationId);
+    final base = outboxBaseId(clientMutationId);
+    final own = _ownEdits.putIfAbsent(base, () => []);
+    own.add((revision, payload));
+    if (own.length > 20) own.removeAt(0);
     await _db.upsertPendingOutbox(
       clientMutationId: clientMutationId,
       entity: entity,
@@ -381,6 +680,12 @@ class OutboxService extends GetxService {
     for (final row in folded) {
       if (row.id == open.last.id) continue;
       await _db.markOutbox(row.id, status: 'replaced', clearNextAttempt: true);
+    }
+    final row = await _openRow(clientMutationId);
+    if (row != null) {
+      final undo = _undo.putIfAbsent(base, () => []);
+      undo.add(_Undo(row.id, revision, prior));
+      if (undo.length > 20) undo.removeAt(0);
     }
     await _afterWrite();
     return clientMutationId;
@@ -470,6 +775,22 @@ class OutboxService extends GetxService {
     return {...fields, ...next};
   }
 
+  /// Envois directs encore en file dont l'identifiant commence par [prefix]
+  /// (prix, opérations…), du plus ancien au plus récent.
+  Future<List<({String id, Map<String, dynamic> body})>> openHttpWrites(
+      String prefix) async {
+    final out = <({String id, Map<String, dynamic> body})>[];
+    for (final e in await _db.unfinishedOutbox()) {
+      if (e.entity != 'http' || !e.clientMutationId.startsWith(prefix)) {
+        continue;
+      }
+      final p = _decodedPayload(e);
+      if (p == null) continue;
+      out.add((id: e.clientMutationId, body: _bodyMap(p)));
+    }
+    return out;
+  }
+
   /// Contenu d'une entrée encore à envoyer (après fusion), sinon `null`.
   Future<Map<String, dynamic>?> openPayload(String clientMutationId) async {
     final existing = await _openRow(clientMutationId);
@@ -552,10 +873,7 @@ class OutboxService extends GetxService {
 
   Future<void> _captureKnownBefore(
       OutboxEntry entry, Map<String, dynamic> payload) async {
-    if (!_lostCreateEntities.contains(entry.entity) ||
-        entry.operation != 'create') {
-      return;
-    }
+    if (!_isLostCreate(entry)) return;
     try {
       payload[_kKnownBefore] = await _remoteIdsFor(entry.entity, payload);
       payload.remove(_kKnownBeforeUnknown);
@@ -625,6 +943,17 @@ class OutboxService extends GetxService {
 
   Future<List<String>> _remoteIdsFor(
       String entity, Map<String, dynamic> payload) async {
+    if (entity == 'http') {
+      final kind = httpCreateKind(
+          '${payload['method'] ?? ''}', '${payload['path'] ?? ''}');
+      if (kind == null) return const [];
+      final body = _bodyMap(payload);
+      return [
+        for (final row in await _pagedRows(_httpListPath(kind),
+            extra: _httpListQuery(kind, body)))
+          if ('${row['id'] ?? ''}'.isNotEmpty) '${row['id']}',
+      ];
+    }
     if (entity == 'me_expense' || entity == 'me_sale') {
       final path = entity == 'me_sale' ? '/me/sales' : '/me/expenses';
       return [
@@ -804,6 +1133,7 @@ class OutboxService extends GetxService {
     flushing.value = true;
     lastError.value = null;
     var ok = 0;
+    var refusedN = 0;
     DateTime? soonestRetry;
     try {
       await _db.repairMisattributedTechnicianOutbox();
@@ -926,13 +1256,32 @@ class OutboxService extends GetxService {
                   : 'prod.money.saleRefused'.tr;
               continue;
             }
+            if (alreadyApplied(entry, e)) {
+              if (await _finishSent(entry, revision,
+                  attempts: attempts, refresh: false)) {
+                ok++;
+              }
+              continue;
+            }
             final msg = _readableFlushError(entry, e);
-            final missingRoute =
-                OutboxRetry.isMissingWriteRoute(entry.entity, msg) ||
+            final missingRoute = !(e is ApiException && _targetGone(e)) &&
+                (OutboxRetry.isMissingWriteRoute(entry.entity, msg) ||
                     (e is ApiException &&
                         (e.code == 'NOT_FOUND' || e.status == 404) &&
                         OutboxRetry.isMissingWriteRoute(
-                            entry.entity, e.toString()));
+                            entry.entity, e.toString())));
+            if (!missingRoute &&
+                e is ApiException &&
+                isRefusal(e) &&
+                refusableInQueue(entry) &&
+                !(_looksAlreadyReceived(e) && _isLostCreate(entry))) {
+              await _dropRefused(entry, revision, e,
+                  keep: true, refresh: false);
+              await _restoreAfterRefusal(entry);
+              refusedN++;
+              lastError.value = e.userMessage;
+              continue;
+            }
             final transient = missingRoute ||
                 OutboxRetry.isTransient(msg) ||
                 (e is ApiException && e.isRetryable);
@@ -970,7 +1319,7 @@ class OutboxService extends GetxService {
       if (!_closed && Get.isRegistered<ProducerSpace>()) {
         final space = Get.find<ProducerSpace>();
         await space.absorbReconciledIds();
-        if (ok > 0 || space.error.value != null) {
+        if (ok > 0 || refusedN > 0 || space.error.value != null) {
           unawaited(space.load());
         }
       }
@@ -1488,7 +1837,161 @@ class OutboxService extends GetxService {
     if (entry.entity == 'dossier' || entry.entity == 'producer') {
       return _lookupLostDossier(entry, payload);
     }
+    if (entry.entity == 'http') return _lookupLostHttp(entry, payload);
     return _LostLookup.absent;
+  }
+
+  /// Création qu'une réponse perdue pourrait doubler au renvoi.
+  static bool _isLostCreate(OutboxEntry e) {
+    if (e.operation == 'create' && _lostCreateEntities.contains(e.entity)) {
+      return true;
+    }
+    if (e.entity != 'http') return false;
+    final p = _decodedPayload(e) ?? const <String, dynamic>{};
+    return httpCreateKind('${p['method'] ?? ''}', '${p['path'] ?? ''}') != null;
+  }
+
+  /// Créations de l'espace technicien passées par la file « http ».
+  static String? httpCreateKind(String method, String path) {
+    if (method.toUpperCase() != 'POST') return null;
+    return switch (path) {
+      '/commercial/prices' => 'price',
+      '/agronomy/operations' => 'operation',
+      '/agronomy/campaigns' => 'campaign',
+      '/agronomy/plans' => 'plan',
+      _ => null,
+    };
+  }
+
+  static String _httpListPath(String kind) => switch (kind) {
+        'price' => '/commercial/prices',
+        'operation' => '/agronomy/operations',
+        'campaign' => '/agronomy/campaigns',
+        _ => '/agronomy/plans',
+      };
+
+  /// Liste restreinte (même filtre avant l'envoi et à la relecture).
+  static Map<String, String>? _httpListQuery(
+      String kind, Map<String, dynamic> body) {
+    String s(String k) => '${body[k] ?? ''}'.trim();
+    final q = <String, String>{};
+    switch (kind) {
+      case 'price':
+        if (s('product').isNotEmpty) q['product'] = s('product');
+        final day = s('observedAt').length >= 10
+            ? s('observedAt').substring(0, 10)
+            : '';
+        if (day.isNotEmpty) {
+          q['fromDate'] = day;
+          q['toDate'] = day;
+        }
+      case 'operation':
+        if (s('planId').isNotEmpty) q['planId'] = s('planId');
+        if (s('kind').isNotEmpty) q['kind'] = s('kind');
+      case 'plan' || 'campaign':
+        if (s('producerId').isNotEmpty) q['producerId'] = s('producerId');
+    }
+    return q.isEmpty ? null : q;
+  }
+
+  static Map<String, dynamic> _bodyMap(Map<String, dynamic> payload) =>
+      payload['body'] is Map
+          ? Map<String, dynamic>.from(payload['body'] as Map)
+          : <String, dynamic>{};
+
+  Future<_LostLookup> _lookupLostHttp(
+      OutboxEntry entry, Map<String, dynamic> payload) async {
+    final kind = httpCreateKind(
+        '${payload['method'] ?? ''}', '${payload['path'] ?? ''}');
+    if (kind == null) return _LostLookup.absent;
+    final body = _bodyMap(payload);
+    final remote = await _pagedRows(_httpListPath(kind),
+        extra: _httpListQuery(kind, body));
+    final before = _knownBeforeOf(payload);
+    final claimed = await _claimedHttpIds(kind, entry.id);
+    final matches = [
+      for (final row in remote)
+        if (_isCandidateRemote('${row['id'] ?? ''}', before, claimed) &&
+            _sameHttpCreate(kind, body, row))
+          row
+    ];
+    if (matches.isEmpty) return _LostLookup.absent;
+    if (before == null) return _LostLookup.unsure;
+    if (matches.length != 1) return _LostLookup.unsure;
+    final id = '${matches.first['id'] ?? ''}';
+    if (id.isEmpty) return _LostLookup.unsure;
+    await _rememberCreated(entry, payload, id, matches.first);
+    return _LostLookup.found;
+  }
+
+  /// Identifiants serveur déjà pris par une autre création du téléphone.
+  Future<Set<String>> _claimedHttpIds(String kind, int rowId) async {
+    final out = <String>{};
+    for (final e in await _db.allOutboxOf('http')) {
+      if (e.id == rowId) continue;
+      final p = _decodedPayload(e);
+      if (p == null) continue;
+      if (httpCreateKind('${p['method'] ?? ''}', '${p['path'] ?? ''}') !=
+          kind) {
+        continue;
+      }
+      final id = '${p[_kCreatedId] ?? ''}';
+      if (id.isNotEmpty) out.add(id);
+    }
+    return out;
+  }
+
+  Future<void> _rememberCreated(OutboxEntry entry, Map<String, dynamic> payload,
+      String id, Object? response) async {
+    if (response is Map) {
+      _created[entry.clientMutationId] = Map<String, dynamic>.from(response);
+    }
+    final next = Map<String, dynamic>.from(payload)
+      ..remove('_plotAccount')
+      ..[_kCreatedId] = id;
+    await updatePayload(entry.clientMutationId, next);
+  }
+
+  bool _sameHttpCreate(
+      String kind, Map<String, dynamic> body, Map<String, dynamic> row) {
+    String t(Object? v) =>
+        '${v ?? ''}'.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+    num? n(Object? v) => v is num ? v : num.tryParse('${v ?? ''}');
+    bool same(String key) => t(body[key]) == t(row[key]);
+    bool sameIfSent(String key) =>
+        !body.containsKey(key) || row[key] == null || same(key);
+    bool sameNumIfSent(String key) =>
+        body[key] == null || row[key] == null || n(body[key]) == n(row[key]);
+    switch (kind) {
+      case 'price':
+        return same('product') &&
+            same('market') &&
+            same('unit') &&
+            n(body['priceFcfa']) == n(row['priceFcfa']) &&
+            _day(body['observedAt']) == _day(row['observedAt']) &&
+            sameIfSent('note');
+      case 'operation':
+        return same('planId') &&
+            (n(body['lineIndex']) ?? 0) == (n(row['lineIndex']) ?? 0) &&
+            same('kind') &&
+            _day(body['doneAt']) == _day(row['doneAt']) &&
+            sameNumIfSent('harvestKg') &&
+            sameIfSent('stepId') &&
+            sameIfSent('note');
+      case 'campaign':
+        return same('producerId') &&
+            same('name') &&
+            _day(body['startDate']) == _day(row['startDate']) &&
+            _day(body['endDate']) == _day(row['endDate']);
+      case 'plan':
+        if (!same('producerId') || !same('campaign')) return false;
+        Set<String> crops(Object? lines) => {
+              for (final l in lines is List ? lines : const [])
+                if (l is Map) t(l['crop'])
+            };
+        return crops(row['lines']).containsAll(crops(body['lines']));
+    }
+    return false;
   }
 
   Future<_LostLookup> _lookupLostMoney(
@@ -1943,8 +2446,7 @@ class OutboxService extends GetxService {
     payload['_plotAccount'] = entry.accountId;
     await _client.inTenant(tenant, () async {
       var live = payload;
-      if (entry.operation == 'create' &&
-          _lostCreateEntities.contains(entry.entity)) {
+      if (_isLostCreate(entry)) {
         await noteSendAttempted(entry.clientMutationId);
         final fresh = await _db.outboxByMutationId(entry.clientMutationId);
         if (fresh != null) {
@@ -2133,7 +2635,7 @@ class OutboxService extends GetxService {
       return;
     }
     if (entry.entity == 'http') {
-      await _sendHttp(payload);
+      await _sendHttp(payload, entry: entry);
       return;
     }
     if (entry.entity == 'crops') {
@@ -2582,7 +3084,8 @@ class OutboxService extends GetxService {
     await putDossierDraft(_client, id, draft);
   }
 
-  Future<void> _sendHttp(Map<String, dynamic> payload) async {
+  Future<void> _sendHttp(Map<String, dynamic> payload,
+      {OutboxEntry? entry}) async {
     final method = (payload['method'] as String?) ?? 'POST';
     final path = payload['path'] as String?;
     if (path == null) throw StateError('HTTP outbox sans path');
@@ -2606,8 +3109,16 @@ class OutboxService extends GetxService {
       await putDossierDraft(_client, id, draftFromPutBody(payload['body']));
       return;
     }
-    await _client.request(method, path,
+    final res = await _client.request(method, path,
         body: payload['body'] as Map<String, dynamic>?);
+    if (entry != null && httpCreateKind(method, path) != null) {
+      final id = res is Map ? '${res['id'] ?? ''}' : '';
+      if (id.isNotEmpty) {
+        await _rememberCreated(entry, payload, id, res);
+      } else if (res is Map) {
+        _created[entry.clientMutationId] = Map<String, dynamic>.from(res);
+      }
+    }
   }
 
   /// Résout ownerRemoteId si besoin, POST plot, reconcile remoteId local.
@@ -3231,6 +3742,11 @@ class OutboxService extends GetxService {
     if (entry.entity != 'producer_piece' &&
         entry.entity != 'producer' &&
         entry.entity != 'http') {
+      return false;
+    }
+    // Une modification de dossier refusée n'est pas une photo : motif dans Sync.
+    if (entry.entity == 'http' &&
+        (_decodedPayload(entry) ?? const {})['filePath'] == null) {
       return false;
     }
     lastError.value =

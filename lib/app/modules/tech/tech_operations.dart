@@ -68,7 +68,10 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
 
   Future<void> _saveOpsCache() => ReadCache.save('tech_operations', {
         'upcoming': _upcoming,
-        'ops': _ops,
+        'ops': [
+          for (final o in _ops)
+            if (o['_pending'] != true) o
+        ],
         'plans': _plans.values.toList(),
       });
 
@@ -99,8 +102,25 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
       await _applyOpsCache();
       if (!_fromCache) _error = e.isRetryable ? null : e.userMessage;
     } finally {
+      await _withPending();
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  /// Opérations notées encore sur le téléphone, en tête des réalisées.
+  Future<void> _withPending() async {
+    if (!Get.isRegistered<OutboxService>()) return;
+    final outbox = Get.find<OutboxService>();
+    final deleted = {
+      for (final d in await outbox.openHttpWrites('op-del:'))
+        d.id.substring('op-del:'.length)
+    };
+    _ops = [
+      for (final c in (await outbox.openHttpWrites('op:')).reversed)
+        {...c.body, 'id': 'local:${c.id}', '_pending': true},
+      for (final op in _ops)
+        if (!deleted.contains(_s(op['id']))) op,
+    ];
   }
 
   List<Map<String, dynamic>> get _steps => [
@@ -216,9 +236,8 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
               onConfirm: ok
                   ? () async {
                       try {
-                        final w = await _queueWrite(
+                        final (w, _) = await _queueCreate(
                           mutationId: 'op:${const Uuid().v4()}',
-                          method: 'POST',
                           path: '/agronomy/operations',
                           body: {
                             'planId': _s(plan!['id']),
@@ -566,12 +585,16 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
           offset: Offset.zero,
           delay: Motion.stagger(i.clamp(0, 8), base: 60, step: 40),
           child: _Card(
-            onTap: () => _open(op),
+            // Pas encore reçue par le serveur : ni note, ni photo, ni suppression.
+            onTap: op['_pending'] == true ? null : () => _open(op),
             child: _Row(
-              icon: _opIcon(_s(op['kind'])),
+              icon: op['_pending'] == true
+                  ? Symbols.schedule_rounded
+                  : _opIcon(_s(op['kind'])),
               title:
                   '${_cap(_s(op['kind']))} · ${_planLabel(_s(op['planId']), _n(op['lineIndex']).toInt())}',
               sub: [
+                if (op['_pending'] == true) 'en attente d\'envoi',
                 _date(op['doneAt']),
                 if (op['harvestKg'] != null) '${_int(_n(op['harvestKg']))} kg',
                 if ((op['photos'] as List? ?? const []).isNotEmpty)

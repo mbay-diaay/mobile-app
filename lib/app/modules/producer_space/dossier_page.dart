@@ -511,6 +511,7 @@ class _DossierController extends GetxController {
   /// fermé, ou `null` si l'enregistrement a échoué.
   Future<String?> save(Map<String, dynamic> draft) async {
     final c = current;
+    final before = c?.raw['draft'];
     try {
       if (c != null && c.editable) {
         c.raw['draft'] = applyDossierEditLocally(c.draft, draft);
@@ -628,6 +629,12 @@ class _DossierController extends GetxController {
       return appOffline ? 'offline.kept'.tr : 'Dossier enregistré';
     } on ApiException catch (e) {
       if (e.isRetryable) return 'offline.kept'.tr;
+      // Refusée : le dossier reprend son état d'avant cette saisie.
+      if (c != null && c.editable && OutboxService.isRefusal(e)) {
+        c.raw['draft'] = before;
+        items.refresh();
+        await _persistLocal();
+      }
       showToast(e.userMessage, icon: Symbols.error_rounded);
       return null;
     }

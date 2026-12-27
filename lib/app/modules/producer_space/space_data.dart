@@ -2043,6 +2043,8 @@ class ProducerSpace extends GetxController {
   }
 
   Future<void> patchFicheLocal(Map<String, dynamic> body) async {
+    final before = Map<String, dynamic>.from(fiche);
+    final missingBefore = ficheMissing.toList();
     fiche.addAll(body);
     ficheMissing.removeWhere(body.containsKey);
     await _persistSnapshotNow();
@@ -2060,15 +2062,25 @@ class ProducerSpace extends GetxController {
         await Get.find<OutboxService>().mutationHeldForAccount('me-producer')) {
       return;
     }
-    // Après un envoi de la file en cours, avec toutes les saisies en attente.
-    if (queued) {
-      await Get.find<OutboxService>().sendOpen('me-producer', (open) async {
-        await _api.patchMyProducer(open['body'] is Map
-            ? Map<String, dynamic>.from(open['body'] as Map)
-            : body);
-      });
-    } else {
-      await _api.patchMyProducer(body);
+    try {
+      // Après un envoi de la file en cours, avec toutes les saisies en attente.
+      if (queued) {
+        await Get.find<OutboxService>().sendOpen('me-producer', (open) async {
+          await _api.patchMyProducer(open['body'] is Map
+              ? Map<String, dynamic>.from(open['body'] as Map)
+              : body);
+        });
+      } else {
+        await _api.patchMyProducer(body);
+      }
+    } on ApiException catch (e) {
+      // Refusée : la fiche reprend son état d'avant cette saisie.
+      if (OutboxService.isRefusal(e)) {
+        fiche.assignAll(before);
+        ficheMissing.assignAll(missingBefore);
+        await _persistSnapshotNow();
+      }
+      rethrow;
     }
     await loadFiche();
   }

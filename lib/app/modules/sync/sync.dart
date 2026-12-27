@@ -13,6 +13,7 @@ import '../../services/network_service.dart';
 import '../../services/outbox_service.dart';
 import '../../services/session_service.dart';
 import '../producer_space/unconfirmed_panel.dart';
+import '../tech/tech_field_pages.dart' show TechDossierDetailPage;
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
@@ -514,7 +515,19 @@ class SyncView extends GetView<SyncController> {
                             _PendingRow(
                                 item: it,
                                 last: i == refusedItems.length - 1,
-                                state: 3),
+                                state: 3,
+                                onFix: it.refusedEdit && it.fixTarget != null
+                                    ? () => _openFix(s, it.fixTarget!)
+                                    : null,
+                                onAbandon: it.refusedEdit &&
+                                        it.mutationId != null &&
+                                        outbox != null
+                                    ? () async {
+                                        await outbox
+                                            .abandonRefused(it.mutationId!);
+                                        await s.refreshPendingFromOutbox();
+                                      }
+                                    : null),
                         ]),
                       ),
                     ),
@@ -551,6 +564,42 @@ class SyncView extends GetView<SyncController> {
         ]),
       ),
     );
+  }
+}
+
+/// Ouvre l'écran où corriger une saisie refusée par le serveur.
+void _openFix(SessionService s, String target) {
+  final sep = target.indexOf(':');
+  final kind = sep < 0 ? target : target.substring(0, sep);
+  final arg = sep < 0 ? '' : target.substring(sep + 1);
+  switch (kind) {
+    case 'producer':
+      final p = s.producerForAnyCode(arg);
+      if (p != null) Get.toNamed(Routes.producer, arguments: p);
+    case 'dossier':
+      Get.to(() => TechDossierDetailPage(id: arg));
+    case 'prices':
+      Get.toNamed(Routes.techPrices);
+    case 'operations':
+      Get.toNamed(Routes.techOperations);
+    case 'assist':
+      Get.toNamed(Routes.techAssist);
+    case 'profile':
+      Get.toNamed(Routes.accountEdit);
+    case 'settings':
+      Get.toNamed(Routes.accountSettings);
+    case 'fiche':
+      Get.toNamed(Routes.accountFiche);
+    case 'myDossier':
+      Get.toNamed(Routes.producerDossier);
+    case 'myPlots':
+      Get.toNamed(Routes.producerPlotsMap);
+    case 'campaigns':
+      Get.toNamed(Routes.producerCampaigns);
+    case 'plans':
+      Get.toNamed(Routes.producerPlans);
+    case 'finances':
+      Get.toNamed(Routes.producerFinances);
   }
 }
 
@@ -636,6 +685,8 @@ class _PendingRow extends StatelessWidget {
     this.onRetakePhoto,
     this.onConfirmDossier,
     this.onRejectDossier,
+    this.onFix,
+    this.onAbandon,
   });
   final PendingItem item;
   final bool last;
@@ -645,6 +696,8 @@ class _PendingRow extends StatelessWidget {
   final VoidCallback? onRetakePhoto;
   final Future<void> Function()? onConfirmDossier;
   final Future<void> Function()? onRejectDossier;
+  final VoidCallback? onFix;
+  final Future<void> Function()? onAbandon;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -691,7 +744,9 @@ class _PendingRow extends StatelessWidget {
                 onAlreadyReceived != null ||
                 onRetakePhoto != null ||
                 onConfirmDossier != null ||
-                onRejectDossier != null) ...[
+                onRejectDossier != null ||
+                onFix != null ||
+                onAbandon != null) ...[
               const SizedBox(height: 8),
               Wrap(
                 spacing: 12,
@@ -733,6 +788,22 @@ class _PendingRow extends StatelessWidget {
                     Pressable(
                       onTap: () => onRejectDossier!(),
                       child: Text('offline.dossierNotThis'.tr,
+                          style: jakarta(12,
+                              weight: FontWeight.w700,
+                              color: AppColors.inkSoft)),
+                    ),
+                  if (onFix != null)
+                    Pressable(
+                      onTap: onFix,
+                      child: Text('Corriger',
+                          style: jakarta(12,
+                              weight: FontWeight.w800,
+                              color: AppColors.forest)),
+                    ),
+                  if (onAbandon != null)
+                    Pressable(
+                      onTap: () => onAbandon!(),
+                      child: Text('Abandonner',
                           style: jakarta(12,
                               weight: FontWeight.w700,
                               color: AppColors.inkSoft)),

@@ -19,6 +19,7 @@ import '../../services/api_client.dart';
 import '../../services/api_config.dart';
 import '../../services/offline.dart';
 import '../../services/outbox_service.dart';
+import '../../services/partial_patch.dart' show isMaskedPhone;
 import '../../services/producers_service.dart';
 import '../../services/quality_service.dart';
 import '../../services/read_cache.dart';
@@ -58,6 +59,7 @@ class ProducerDetailController extends GetxController {
     recordError.value = null;
     if (appOffline) {
       await _restoreRecordCache(id);
+      await _overlayPending();
       return;
     }
     try {
@@ -77,6 +79,34 @@ class ProducerDetailController extends GetxController {
       final ok = await _restoreRecordCache(id);
       if (!ok) recordError.value = e.userMessage;
     }
+    await _overlayPending();
+  }
+
+  /// Modification encore sur le téléphone : elle prime sur la fiche lue.
+  Future<void> _overlayPending() async {
+    if (!Get.isRegistered<OutboxService>() || record.value == null) return;
+    final open = await Get.find<OutboxService>()
+        .openPayload('producer-update:${p.value.code}');
+    if (open == null) return;
+    final next = {...record.value!};
+    for (final k in const [
+      'firstName',
+      'lastName',
+      'village',
+      'sex',
+      'age',
+      'phone',
+      'birthDate',
+    ]) {
+      final v = open[k];
+      if (v == null || (k == 'phone' && isMaskedPhone(v))) continue;
+      next[k] = v;
+    }
+    if ('${open['orgId'] ?? ''}'.isNotEmpty) {
+      next['orgId'] = open['orgId'];
+      if (p.value.org.trim().isNotEmpty) orgName.value = p.value.org;
+    }
+    record.value = next;
   }
 
   String _recordKey(String id) => 'producer_record_cache_$id';

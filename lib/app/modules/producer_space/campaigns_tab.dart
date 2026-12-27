@@ -1118,7 +1118,14 @@ class NewCampaignSheetState extends State<NewCampaignSheet> {
           closeThenToast('Période modifiée',
               icon: Symbols.check_circle_rounded, result: true);
         } on ApiException catch (e) {
-          if (!e.isRetryable) rethrow;
+          if (!e.isRetryable) {
+            // Refusée : la période reprend son état d'avant cette saisie.
+            if (OutboxService.isRefusal(e) && i >= 0) {
+              d.campaigns[i] = edit;
+              await d.persistCampaigns();
+            }
+            rethrow;
+          }
           closeThenToast('offline.kept'.tr,
               icon: Symbols.cloud_off_rounded, result: true);
         }

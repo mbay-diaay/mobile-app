@@ -157,6 +157,8 @@ class PendingItem {
     this.photoIssue = false,
     this.dossierConfirm = false,
     this.clientCode,
+    this.refusedEdit = false,
+    this.fixTarget,
   });
   final IconData icon;
   final String label;
@@ -165,6 +167,12 @@ class PendingItem {
   final bool photoIssue;
   final bool dossierConfirm;
   final String? clientCode;
+
+  /// Saisie refusée par le serveur : « Corriger » ou « Abandonner ».
+  final bool refusedEdit;
+
+  /// Écran où corriger la saisie refusée (`producer:<code>`, `prices`, …).
+  final String? fixTarget;
 }
 
 class Plot {

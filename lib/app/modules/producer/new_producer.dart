@@ -132,6 +132,20 @@ class NewProducerController extends GetxController {
   /// Chargement de la fiche à modifier : tant qu'il dure, rien n'est à enregistrer.
   final loadingRecord = false.obs;
 
+  /// Fiche gardée par l'écran « Fiche producteur » à sa dernière lecture.
+  Future<Map<String, dynamic>?> _cachedRecord(String id) async {
+    try {
+      final raw = (await SharedPreferences.getInstance())
+          .getString('producer_record_cache_$id');
+      if (raw == null) return null;
+      final m = jsonDecode(raw);
+      if (m is! Map || m['values'] is! Map) return null;
+      return Map<String, dynamic>.from(m['values'] as Map);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _loadForEdit() async {
     final e = editing!;
     loadingRecord.value = true;
@@ -156,8 +170,33 @@ class NewProducerController extends GetxController {
         identityRead = true;
       } on ApiException catch (error) {
         debugPrint('[ERROR][NewProducer.loadForEdit] $error');
-        showToast('Fiche non chargée en entier : ${error.userMessage}',
-            icon: Symbols.cloud_off_rounded);
+        // Hors ligne : la fiche lue la dernière fois (sans la CNI).
+        final cached = await _cachedRecord(id);
+        if (cached != null) {
+          values = {...values, ...cached}..remove('cni');
+        } else {
+          showToast('Fiche non chargée en entier : ${error.userMessage}',
+              icon: Symbols.cloud_off_rounded);
+        }
+      }
+    }
+    // Modification encore sur le téléphone : c'est elle qu'on reprend.
+    if (Get.isRegistered<OutboxService>()) {
+      final open = await Get.find<OutboxService>()
+          .openPayload('producer-update:${e.code}');
+      for (final k in const [
+        'firstName',
+        'lastName',
+        'village',
+        'sex',
+        'age',
+        'phone',
+        'birthDate',
+        'orgId',
+      ]) {
+        final v = open?[k];
+        if (v == null || (k == 'phone' && isMaskedPhone(v))) continue;
+        values[k] = v;
       }
     }
     String text(String key) => (values[key] ?? '').toString();
@@ -185,8 +224,10 @@ class NewProducerController extends GetxController {
         : (!identityRead && !e.missing.contains('CNI') ? '•' : '');
     cni.text = isUnknownCni(rawCni) ? '' : rawCni;
     village.value = text('village');
+    // Liste des GIE non lue (hors ligne) : garder celui de la fiche.
     org.value =
-        orgs.firstWhereOrNull((o) => o['id'] == text('orgId'))?['name'] ?? '';
+        orgs.firstWhereOrNull((o) => o['id'] == text('orgId'))?['name'] ??
+            (orgs.isEmpty && e.org != '—' ? e.org : '');
     _editOriginal = {
       'firstName': first.text.trim(),
       'lastName': last.text.trim(),
@@ -413,7 +454,7 @@ class NewProducerController extends GetxController {
     saving.value = true;
     // Local-first : Drift + outbox, même hors ligne.
     try {
-      final updated = await Get.find<SessionService>().saveProducerEdit(
+      final outcome = await Get.find<SessionService>().saveProducerEditOutcome(
         e,
         first: _cap(first.text),
         last: last.text.trim().isEmpty ? '' : _cap(last.text),
@@ -428,13 +469,26 @@ class NewProducerController extends GetxController {
           'village': village.value,
           'age': ageValue,
         }),
-        orgId: orgId,
+        // Liste des GIE non lue : le GIE de la fiche ne change pas.
+        orgId: orgs.isEmpty && orgId.isEmpty ? null : orgId,
         cni: cni.text.trim().isEmpty ? null : cni.text.trim(),
         birthDate: birthDateIso,
         original: _editOriginal,
       );
+      final refused = outcome.refused;
+      if (refused != null) {
+        // Refusée par le serveur : le formulaire reste ouvert avec le motif.
+        saving.value = false;
+        showToast(refused, icon: Symbols.error_rounded);
+        return;
+      }
+      final updated = outcome.producer;
       // Après la fermeture : une notification ouverte intercepterait le retour.
       Get.back(result: updated);
+      if (outcome.kept) {
+        showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+        return;
+      }
       showSuccess(
           updated.missing.isEmpty ? 'Dossier complet' : 'Dossier enregistré',
           updated.missing.isEmpty

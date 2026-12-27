@@ -193,9 +193,13 @@ FROM local_crop_plans''');
             ..limit(limit))
           .get();
 
-  /// Toutes les saisies déjà envoyées, pour retirer une CNI restante.
+  /// Toutes les saisies terminées (envoyées, remplacées, refusées), pour
+  /// retirer une CNI restante.
   Future<List<OutboxEntry>> allSentOutbox() => (select(outboxEntries)
-        ..where((t) => t.status.equals('sent') | t.status.equals('replaced')))
+        ..where((t) =>
+            t.status.equals('sent') |
+            t.status.equals('replaced') |
+            t.status.equals('refused')))
       .get();
 
   Future<OutboxEntry?> outboxByMutationId(String clientMutationId) =>
@@ -222,6 +226,24 @@ FROM local_crop_plans''');
         if (outboxBaseId(e.clientMutationId) == clientMutationId) e,
     ];
   }
+
+  /// Saisies refusées par le serveur pour [clientMutationId] (et ses reprises).
+  Future<List<OutboxEntry>> refusedOutboxFor(String clientMutationId) async {
+    final rows = await (select(outboxEntries)
+          ..where((t) =>
+              (t.clientMutationId.equals(clientMutationId) |
+                  t.clientMutationId.like('$clientMutationId-%')) &
+              t.status.equals('refused')))
+        .get();
+    return [
+      for (final e in rows)
+        if (outboxBaseId(e.clientMutationId) == clientMutationId) e,
+    ];
+  }
+
+  /// Toutes les lignes, quel que soit leur état (ids serveur déjà rattachés).
+  Future<List<OutboxEntry>> allOutboxOf(String entity) =>
+      (select(outboxEntries)..where((t) => t.entity.equals(entity))).get();
 
   Future<void> enqueueOutbox({
     required String clientMutationId,
@@ -267,7 +289,10 @@ FROM local_crop_plans''');
       return;
     }
     // `skipped` : anciennes lignes déjà en base, encore lues pour ne pas les rejouer.
-    if (existing.status == 'sent' || existing.status == 'skipped') {
+    // `refused` : la saisie refusée reste à part, jamais mêlée à la nouvelle.
+    if (existing.status == 'sent' ||
+        existing.status == 'skipped' ||
+        existing.status == 'refused') {
       await enqueueOutbox(
         clientMutationId:
             '$clientMutationId-${DateTime.now().millisecondsSinceEpoch}',

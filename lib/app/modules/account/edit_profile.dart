@@ -202,7 +202,7 @@ class _EditProfileViewState extends State<EditProfileView> {
       _error = null;
     });
     try {
-      var body = buildProfilePatch(
+      final own = buildProfilePatch(
         name0: '${_first0.trim()} ${_last0.trim()}'.trim(),
         name: _fullName,
         phone0: _phone0,
@@ -214,6 +214,7 @@ class _EditProfileViewState extends State<EditProfileView> {
             ? (_birthAge ?? _age)
             : _age0,
       );
+      var body = own;
       if (Get.isRegistered<OutboxService>()) {
         try {
           final open =
@@ -242,7 +243,8 @@ class _EditProfileViewState extends State<EditProfileView> {
           clientMutationId: mutationId,
           entity: 'http',
           operation: 'patch',
-          payload: {'method': 'PATCH', 'path': '/me', 'body': body},
+          // Cette saisie seule : la file y ajoute ce qui attend déjà.
+          payload: {'method': 'PATCH', 'path': '/me', 'body': own},
         );
       }
       final current = session.profile.value;
@@ -278,7 +280,13 @@ class _EditProfileViewState extends State<EditProfileView> {
           }
           await session.loadProfile();
         } on ApiException catch (e) {
-          if (!e.isRetryable) rethrow;
+          if (!e.isRetryable) {
+            // Refusée : le profil reprend son état d'avant cette saisie.
+            if (current != null && OutboxService.isRefusal(e)) {
+              await session.saveProfile(current);
+            }
+            rethrow;
+          }
           kept = true;
         }
       }

@@ -211,48 +211,21 @@ class _TechAssistPlanPageState extends State<TechAssistPlanPage> {
                     'endDate': end,
                   };
                   final mutationId = 'assist-camp:${const Uuid().v4()}';
-                  if (Get.isRegistered<OutboxService>()) {
-                    await Get.find<OutboxService>().enqueueOrReplace(
-                      clientMutationId: mutationId,
-                      entity: 'http',
-                      operation: 'post',
-                      payload: {
-                        'method': 'POST',
-                        'path': '/agronomy/campaigns',
-                        'body': body,
-                      },
-                    );
-                  }
-                  if (appOffline) {
-                    _closeSheet(_Write.kept, '', result: {
-                      ...body,
-                      'id': 'local:$mutationId',
-                      'status': 'planifiée',
-                    });
+                  final (w, c) = await _queueCreate(
+                    mutationId: mutationId,
+                    path: '/agronomy/campaigns',
+                    body: body,
+                  );
+                  if (w == _Write.failed) return;
+                  if (w == _Write.sent && c != null && _s(c['id']).isNotEmpty) {
+                    Get.back(result: c);
                     return;
                   }
-                  try {
-                    final c = await _tech.createAssistedCampaign(
-                      producerId: _producer!.remoteId!,
-                      name: name.text.trim(),
-                      startDate: start,
-                      endDate: end,
-                    );
-                    if (Get.isRegistered<OutboxService>()) {
-                      await Get.find<OutboxService>().markSent(mutationId);
-                    }
-                    Get.back(result: c);
-                  } on ApiException catch (e) {
-                    if (e.isRetryable) {
-                      _closeSheet(_Write.kept, '', result: {
-                        ...body,
-                        'id': 'local:$mutationId',
-                        'status': 'planifiée',
-                      });
-                      return;
-                    }
-                    _toastError(e);
-                  }
+                  _closeSheet(_Write.kept, '', result: {
+                    ...body,
+                    'id': 'local:$mutationId',
+                    'status': 'planifiée',
+                  });
                 },
         ),
       ]),
@@ -372,9 +345,8 @@ class _TechAssistPlanPageState extends State<TechAssistPlanPage> {
         'lines': _lines,
         if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
       };
-      final w = await _queueWrite(
+      final (w, _) = await _queueCreate(
         mutationId: 'assist-plan:${const Uuid().v4()}',
-        method: 'POST',
         path: '/agronomy/plans',
         body: body,
       );
