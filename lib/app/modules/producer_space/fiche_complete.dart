@@ -170,6 +170,15 @@ class _FicheCompleteViewState extends State<FicheCompleteView> {
       showToast(appOffline ? 'offline.kept'.tr : 'Photo de la CNI envoyée',
           icon: Symbols.check_circle_rounded);
     } on ApiException catch (e) {
+      if (e.isRetryable) {
+        showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+        return;
+      }
+      // Refusée : le motif est affiché ici, la photo ne repart pas en file.
+      if (OutboxService.isRefusal(e) && Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>()
+            .dropAfterDirectRefusal('me-piece:cni', e.userMessage);
+      }
       showToast(e.userMessage, icon: Symbols.error_rounded);
     } finally {
       if (mounted) setState(() => uploading = false);

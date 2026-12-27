@@ -2357,7 +2357,27 @@ class SessionService extends GetxService {
     }
     if (entity == 'http') {
       final method = '${payload['method'] ?? ''}'.toUpperCase();
-      if (method == 'PATCH' && payload['path'] == '/me') await loadProfile();
+      if (method != 'PATCH' || payload['path'] != '/me') return;
+      await loadProfile();
+      // Une saisie valide encore en attente reste affichée.
+      final open = Get.isRegistered<OutboxService>()
+          ? await Get.find<OutboxService>().openPayload('profile-patch')
+          : null;
+      final body = open?['body'];
+      final cur = profile.value;
+      if (body is! Map || cur == null) return;
+      await saveProfile(AuthUser(
+        id: cur.id,
+        email: cur.email,
+        name: body['name'] as String? ?? cur.name,
+        role: cur.role,
+        scoopId: cur.scoopId,
+        scoopName: cur.scoopName,
+        permissions: cur.permissions,
+        phone: body['phone'] as String? ?? cur.phone,
+        sex: body['sex'] as String? ?? cur.sex,
+        age: (body['age'] as num?)?.toInt() ?? cur.age,
+      ));
     }
   }
 
@@ -4499,7 +4519,8 @@ class SessionService extends GetxService {
       'producer_piece' ||
       'correction' =>
         code.isEmpty || code == 'MOI' ? null : 'producer:$code',
-      'plot' => code.isEmpty || code == 'MOI' ? 'myPlots' : 'producer:$code',
+      'plot' =>
+        code.isEmpty || code == 'MOI' ? 'myPlots' : 'producerPlots:$code',
       'dossier' || 'dossier_document' => 'myDossier',
       'me_producer' || 'me_piece' || 'me_correction' => 'fiche',
       'me_campaign' => 'campaigns',

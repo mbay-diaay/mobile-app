@@ -551,11 +551,26 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
   String? _error;
   bool _loading = true;
   bool _fromCache = false;
+  Worker? _refusals;
 
   @override
   void initState() {
     super.initState();
     _load();
+    if (Get.isRegistered<OutboxService>()) {
+      // Modification refusée par la file : la page reprend le dossier du
+      // serveur tout de suite (le motif est affiché par l'app).
+      _refusals =
+          ever<OutboxRefusal?>(Get.find<OutboxService>().queueRefusal, (r) {
+        if (mounted && r?.dossierId == widget.id) _load();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _refusals?.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {

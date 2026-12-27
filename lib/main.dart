@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:material_symbols_icons/symbols.dart';
 
 import 'app/core/app_theme.dart';
 import 'app/i18n/app_translations.dart';
@@ -12,6 +13,7 @@ import 'app/routes/app_routes.dart';
 import 'app/data/local/app_database.dart';
 import 'app/services/api_client.dart';
 import 'app/services/api_config.dart';
+import 'app/widgets/layout.dart' show showToast;
 import 'app/widgets/web_api_banner.dart';
 import 'app/services/auth_service.dart';
 import 'app/services/locale_service.dart';
@@ -45,6 +47,10 @@ Future<void> main() async {
   Get.put(TechnicianApiService(), permanent: true);
   Get.put(AccountService(), permanent: true);
   Get.put(OutboxService(), permanent: true);
+  // Refus venu de la file : le motif s'affiche sur l'écran ouvert.
+  ever<OutboxRefusal?>(Get.find<OutboxService>().queueRefusal, (r) {
+    if (r != null) showToast(r.reason, icon: Symbols.error_rounded);
+  });
   Get.put(QualityService(), permanent: true);
   final session = Get.find<SessionService>();
   final role = session.appRole.value;

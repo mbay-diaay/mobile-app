@@ -260,11 +260,29 @@ class _DossierController extends GetxController {
   final fromPhone = false.obs;
 
   Dossier? get current => items.isEmpty ? null : items.first;
+  Worker? _refusals;
 
   @override
   void onInit() {
     super.onInit();
     load();
+    if (Get.isRegistered<OutboxService>()) {
+      _refusals = ever(Get.find<OutboxService>().queueRefusal, onQueueRefusal);
+    }
+  }
+
+  @override
+  void onClose() {
+    _refusals?.dispose();
+    super.onClose();
+  }
+
+  /// Modification refusée par la file : la page reprend le dossier du
+  /// serveur tout de suite (le motif est affiché par l'app).
+  Future<void> onQueueRefusal(OutboxRefusal? r) async {
+    final id = r?.dossierId;
+    if (id == null || items.every((d) => d.id != id)) return;
+    await load();
   }
 
   Future<void> load() async {
@@ -451,6 +469,15 @@ class _DossierController extends GetxController {
         await Get.find<OutboxService>().markSent('dossier-doc:${c.id}:$kind');
       }
     } on ApiException catch (e) {
+      if (e.isRetryable) {
+        showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+        return;
+      }
+      // Refusée : le motif est affiché ici, la pièce ne repart pas en file.
+      if (OutboxService.isRefusal(e) && Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>()
+            .dropAfterDirectRefusal('dossier-doc:${c.id}:$kind', e.userMessage);
+      }
       showToast(
           e.code == 'DOSSIER_PIECES_LIMIT'
               ? '6 pièces au plus par dossier'

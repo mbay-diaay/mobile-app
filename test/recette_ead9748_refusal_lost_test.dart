@@ -11,7 +11,9 @@ import 'package:mbay_diaay/app/data/local/app_database.dart';
 import 'package:mbay_diaay/app/data/mock_data.dart';
 import 'package:mbay_diaay/app/i18n/app_translations.dart';
 import 'package:mbay_diaay/app/modules/producer/producer_detail.dart';
+import 'package:mbay_diaay/app/modules/sync/sync.dart';
 import 'package:mbay_diaay/app/modules/tech/tech_field_pages.dart';
+import 'package:mbay_diaay/app/routes/app_routes.dart';
 import 'package:mbay_diaay/app/services/api_client.dart';
 import 'package:mbay_diaay/app/services/auth_service.dart';
 import 'package:mbay_diaay/app/services/dossier_put.dart';
@@ -19,6 +21,7 @@ import 'package:mbay_diaay/app/services/network_service.dart';
 import 'package:mbay_diaay/app/services/offline.dart';
 import 'package:mbay_diaay/app/services/outbox_service.dart';
 import 'package:mbay_diaay/app/services/producers_service.dart';
+import 'package:mbay_diaay/app/services/quality_service.dart';
 import 'package:mbay_diaay/app/services/read_cache.dart';
 import 'package:mbay_diaay/app/services/session_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -317,6 +320,17 @@ Future<void> _saveRefused(Future<void> Function() save) async {
   } on ApiException catch (e) {
     if (!OutboxService.isRefusal(e)) rethrow;
   }
+}
+
+/// Fiche ouverte par « Corriger » : propriétaire et onglet affichés.
+class _OwnerPage extends GetView<ProducerDetailController> {
+  const _OwnerPage();
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: Obx(() => Text(
+            '${controller.p.value.name} · onglet ${controller.tab.value}')),
+      );
 }
 
 const _owner = Producer(
@@ -1056,6 +1070,173 @@ void main() {
       await c.loadRecord();
       expect(c.record.value?['age'], 59, reason: 'la fiche montre 51');
       expect(c.orgName.value, 'GIE Ndiaye');
+    });
+  });
+
+  group('refus depuis la file, page restée ouverte', () {
+    late AppDatabase db;
+    late _Server api;
+    final seen = <OutboxRefusal>[];
+    Worker? watch;
+
+    setUp(() async {
+      db = AppDatabase(NativeDatabase.memory());
+      api = _Server();
+      await _boot(api, db);
+      seen.clear();
+      watch = ever<OutboxRefusal?>(_outbox.queueRefusal, (r) {
+        if (r != null) seen.add(r);
+      });
+    });
+    tearDown(() async {
+      watch?.dispose();
+      await _close(db);
+    });
+
+    /// Saisie faite serveur en panne, refusée quand il revient.
+    Future<OutboxRefusal> refusedLater(Future<void> Function() save) async {
+      _offline();
+      await save();
+      await _goOnline();
+      await _drain();
+      expect(seen, hasLength(1), reason: 'aucun motif pour l’écran ouvert');
+      expect(seen.single.reason, _refusal.userMessage);
+      return seen.single;
+    }
+
+    test('« Mon dossier » : la page est visée et le village revient', () async {
+      await _asProducer();
+      final r =
+          await refusedLater(() => _myDossierSave({'village': 'Interdit'}));
+      expect(r.dossierId, 'dos-rama', reason: 'la page ne se recharge pas');
+      expect(api.draft['village'], 'Mboro');
+    });
+
+    test('dossier technicien : la page est visée et le village revient',
+        () async {
+      final r =
+          await refusedLater(() => _techDossierSave({'village': 'Interdit'}));
+      expect(r.dossierId, 'dos-rama', reason: 'la page ne se recharge pas');
+      expect(api.draft['village'], 'Mboro');
+    });
+
+    test('fiche producteur ouverte : « Mboro » revient tout de suite',
+        () async {
+      await _withOwner();
+      final c = ProducerDetailController();
+      c.p.value = _session.producers.first;
+
+      final r = await refusedLater(() async {
+        await _producerSave({'village': 'Interdit'});
+        c.p.value = _session.producers.first;
+        expect(c.p.value.village, 'Interdit');
+      });
+      expect(r.producerCode, 'PR-1');
+      await c.onQueueRefusal(r);
+
+      expect(c.p.value.village, 'Mboro', reason: 'la page garde « Interdit »');
+      expect(c.record.value?['village'], 'Mboro');
+    });
+
+    test('parcelle : la fiche du propriétaire est visée, nom d’origine',
+        () async {
+      await _withOwner();
+      final r = await refusedLater(() => _plotSave({'name': 'Interdit'}));
+      expect(r.producerCode, 'PR-1');
+      expect(_session.plots['PR-1']!.first.title, isNot(contains('Interdit')));
+    });
+
+    test('profil : l’ancien nom revient, l’âge en attente reste', () async {
+      Get.put(AuthService(client: api), permanent: true);
+      await _session.saveProfile(const AuthUser(
+          id: 'tech-1',
+          email: 'issa@test',
+          name: 'Issa Technicien',
+          role: 'technicien'));
+      final r = await refusedLater(() async {
+        await _profileSave({'name': 'Interdit'});
+        await _session.saveProfile(const AuthUser(
+            id: 'tech-1',
+            email: 'issa@test',
+            name: 'Interdit',
+            role: 'technicien'));
+      });
+      expect(r.entity, 'http');
+      expect(_session.profile.value?.name, 'Issa Technicien');
+    });
+  });
+
+  group('« Corriger » sur une parcelle refusée', () {
+    late AppDatabase db;
+    late _Server api;
+
+    setUp(() async {
+      db = AppDatabase(NativeDatabase.memory());
+      api = _Server();
+      await _boot(api, db);
+      Get.put(QualityService(), permanent: true);
+      await _withOwner();
+    });
+    tearDown(() => _close(db));
+
+    testWidgets('ouvre la fiche du propriétaire sur Parcelles', (tester) async {
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() async {
+        _offline();
+        await _plotSave({'name': 'Interdit'});
+        await _goOnline();
+        await _drain();
+        await _session.refreshPendingFromOutbox();
+        _offline();
+      });
+      expect(_session.recentRefused.single.fixTarget, 'producerPlots:PR-1');
+
+      await tester.pumpWidget(GetMaterialApp(
+        translations: AppTranslations(),
+        locale: const Locale('fr', 'SN'),
+        initialRoute: Routes.sync,
+        getPages: [
+          GetPage(
+              name: Routes.sync,
+              page: () => const SyncView(),
+              binding: BindingsBuilder.put(() => SyncController())),
+          GetPage(
+              name: Routes.producer,
+              page: () => const _OwnerPage(),
+              binding: BindingsBuilder.put(() => ProducerDetailController())),
+        ],
+      ));
+      Future<void> settle() async {
+        for (var i = 0; i < 8; i++) {
+          await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 20)));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      await settle();
+      await tester.tap(find.text('Corriger'));
+      await settle();
+
+      expect(find.text('Awa Diop · onglet 1'), findsOneWidget,
+          reason: 'pas la fiche du propriétaire, ou pas sur Parcelles');
+
+      // La parcelle corrigée et envoyée : le refus quitte Sync.
+      await tester.runAsync(() async {
+        await _goOnline();
+        await _plotSave({'name': 'Parcelle Nord'});
+        await _drain();
+        await _session.refreshPendingFromOutbox();
+      });
+      expect(_session.recentRefused, isEmpty);
+      expect(api.state['/producers/rid-1/plots/plot-r1']?['name'],
+          'Parcelle Nord');
+
+      Get.find<OutboxService>().onClose();
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 4));
     });
   });
 

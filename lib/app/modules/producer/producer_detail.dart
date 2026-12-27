@@ -37,6 +37,8 @@ class ProducerDetailController extends GetxController {
   final p = ((Get.arguments as Producer?) ?? MockData.producers[5]).obs;
   final tab = 0.obs;
 
+  Worker? _refusals;
+
   @override
   void onInit() {
     super.onInit();
@@ -44,6 +46,25 @@ class ProducerDetailController extends GetxController {
     _loadPlots();
     loadAlerts();
     loadRecord();
+    if (Get.isRegistered<OutboxService>()) {
+      _refusals = ever(Get.find<OutboxService>().queueRefusal, onQueueRefusal);
+    }
+  }
+
+  @override
+  void onClose() {
+    _refusals?.dispose();
+    super.onClose();
+  }
+
+  /// Fiche ou parcelle refusée par la file : la page reprend la valeur du
+  /// serveur tout de suite (le motif est affiché par l'app).
+  Future<void> onQueueRefusal(OutboxRefusal? r) async {
+    final code = p.value.code;
+    if (r == null || r.producerCode != code) return;
+    final fresh = session.producers.firstWhereOrNull((x) => x.code == code);
+    if (fresh != null) p.value = fresh;
+    await loadRecord();
   }
 
   /// Fiche complète, identité en clair et photos, lues à l'ouverture.

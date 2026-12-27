@@ -21,6 +21,40 @@ import 'session_service.dart';
 /// Synchro réelle : file Drift → endpoints API (producteurs d’abord).
 enum _LostLookup { absent, found, unsure, confirm }
 
+/// État d'un dossier relu avant de reprendre son envoi.
+enum _DossierResume { closed, open, unknown }
+
+/// Saisie refusée par le serveur pendant un envoi de la file : l'écran
+/// encore ouvert remet l'ancienne valeur, le motif s'affiche.
+class OutboxRefusal {
+  const OutboxRefusal(this.entity, this.operation, this.payload, this.reason);
+
+  final String entity;
+  final String operation;
+  final Map<String, dynamic> payload;
+  final String reason;
+
+  /// Dossier modifié (« Mon dossier » ou dossier technicien), sinon `null`.
+  String? get dossierId {
+    if (entity == 'dossier' && operation == 'update') {
+      return '${payload['dossierId'] ?? ''}';
+    }
+    if (entity == 'http' && '${payload['method']}'.toUpperCase() == 'PUT') {
+      return RegExp(r'^/dossiers/([^/]+)$')
+          .firstMatch('${payload['path'] ?? ''}')
+          ?.group(1);
+    }
+    return null;
+  }
+
+  /// Fiche producteur touchée (fiche ou parcelle), sinon `null`.
+  String? get producerCode => switch ((entity, operation)) {
+        ('producer', 'update') => '${payload['clientCode'] ?? ''}',
+        ('plot', 'update') => '${payload['ownerClientId'] ?? ''}',
+        _ => null,
+      };
+}
+
 /// Contenu de la ligne avant une saisie, pour la retirer si le serveur la refuse.
 class _Undo {
   const _Undo(this.rowId, this.revision, this.prior);
@@ -41,6 +75,7 @@ class OutboxService extends GetxService {
   final _uuid = const Uuid();
   final flushing = false.obs;
   final lastError = RxnString();
+  final queueRefusal = Rxn<OutboxRefusal>();
   final pendingCount = 0.obs;
   final errorCount = 0.obs;
   final deadCount = 0.obs;
@@ -317,11 +352,26 @@ class OutboxService extends GetxService {
     await _afterWrite();
   }
 
+  /// Envoi direct refusé, motif déjà affiché par l'écran : la saisie ne
+  /// repart pas par la file.
+  Future<void> dropAfterDirectRefusal(
+      String clientMutationId, String reason) async {
+    final row = await _openRow(clientMutationId);
+    if (row == null) return;
+    await _scrubSentCni(row);
+    await _db.markOutbox(row.id,
+        status: 'replaced', error: reason, clearNextAttempt: true);
+    await _afterWrite();
+  }
+
   /// Une nouvelle saisie envoyée remplace les refus qu'elle corrige (mêmes
   /// champs) ; un refus sur d'autres champs reste visible dans Sync.
   Future<void> _supersedeRefused(OutboxEntry sent) async {
     final base = outboxBaseId(sent.clientMutationId);
-    final refused = await _db.refusedOutboxFor(base);
+    final refused = [
+      ...await _db.refusedOutboxFor(base),
+      ...await _refusedForSameRemote(sent, base),
+    ];
     if (refused.isEmpty) return;
     final sentFields = editedFields(sent);
     for (final r in refused) {
@@ -333,6 +383,28 @@ class OutboxService extends GetxService {
       await _db.markOutbox(r.id,
           status: 'replaced', error: r.lastError, clearNextAttempt: true);
     }
+  }
+
+  /// Refus de la même parcelle ou fiche sous un autre identifiant local
+  /// (la fiche relue du serveur passe de « PA-1 » à l'id serveur).
+  Future<List<OutboxEntry>> _refusedForSameRemote(
+      OutboxEntry sent, String base) async {
+    final key = switch ((sent.entity, sent.operation)) {
+      ('plot', 'update') => 'plotRemoteId',
+      ('producer', 'update') => 'remoteId',
+      _ => null,
+    };
+    if (key == null) return const [];
+    final remote = '${_decodedPayload(sent)?[key] ?? ''}';
+    if (remote.isEmpty) return const [];
+    return [
+      for (final r in await _db.recentRefusedOutbox(limit: 200))
+        if (r.entity == sent.entity &&
+            r.operation == sent.operation &&
+            outboxBaseId(r.clientMutationId) != base &&
+            '${_decodedPayload(r)?[key] ?? ''}' == remote)
+          r,
+    ];
   }
 
   /// Champs touchés par une modification ; `null` : l'entrée entière.
@@ -1138,6 +1210,7 @@ class OutboxService extends GetxService {
     try {
       await _db.repairMisattributedTechnicianOutbox();
       ok += await _repairAlreadyReceived();
+      ok += await _repairClosedDossiers();
       final producerSession = _producerSession;
       final account = producerSession ? _accountId : '';
       final pending = <OutboxEntry>[];
@@ -1280,6 +1353,8 @@ class OutboxService extends GetxService {
               await _restoreAfterRefusal(entry);
               refusedN++;
               lastError.value = e.userMessage;
+              queueRefusal.value = OutboxRefusal(entry.entity, entry.operation,
+                  _decodedPayload(entry) ?? const {}, e.userMessage);
               continue;
             }
             final transient = missingRoute ||
@@ -2805,11 +2880,7 @@ class OutboxService extends GetxService {
           ficheValidated: validated,
         );
       } on ApiException catch (e) {
-        if (e.code == 'DOSSIER_SUBMITTED' ||
-            (e.status == 409 &&
-                e.userMessage.toLowerCase().contains('déjà soumis'))) {
-          return;
-        }
+        if (_dossierClosedError(e)) return;
         rethrow;
       }
     }
@@ -3255,8 +3326,16 @@ class OutboxService extends GetxService {
     var dossierId = payload['dossierId']?.toString();
     if (dossierId != null && dossierId.isNotEmpty) {
       _linkProducerFiche(payload, dossierId);
+      // Reprise : l'état du serveur d'abord, jamais une photo déjà reçue.
+      if (await _resumeDossier(entry, payload, dossierId) ==
+          _DossierResume.closed) {
+        return;
+      }
     }
     if (dossierId == null || dossierId.isEmpty) {
+      // Photos notées sur un autre dossier (abandonné) : tout repart.
+      payload.remove('uploadedSides');
+      payload.remove('refusedSides');
       final created = await svc.create(
         firstName: payload['firstName'] as String? ??
             payload['first'] as String? ??
@@ -3293,12 +3372,7 @@ class OutboxService extends GetxService {
     final refused = {
       for (final s in (payload['refusedSides'] as List? ?? const [])) '$s'
     };
-    for (final (side, kind) in [
-      ('cniFrontPath', 'cni'),
-      ('cniBackPath', 'cni'),
-      ('portraitPath', 'photo'),
-      ('terrainPath', 'terrain'),
-    ]) {
+    for (final (side, kind) in _producerSides) {
       if (uploaded.contains(side)) continue;
       final path = payload[side] as String?;
       if (path == null || path.isEmpty) continue;
@@ -3321,6 +3395,14 @@ class OutboxService extends GetxService {
         await updatePayload(entry.clientMutationId, payload);
       } on ApiException catch (e) {
         if (e.isRetryable) {
+          throw StateError('WAIT: Photos CNI pas encore envoyées');
+        }
+        // Dossier plus modifiable : déjà soumis, pas une photo refusée.
+        if (_dossierClosedError(e)) {
+          if (await _resumeDossier(entry, payload, dossierId) ==
+              _DossierResume.closed) {
+            return;
+          }
           throw StateError('WAIT: Photos CNI pas encore envoyées');
         }
         if (cniSide) {
@@ -3375,6 +3457,144 @@ class OutboxService extends GetxService {
     }
     payload['submitted'] = true;
     await updatePayload(entry.clientMutationId, payload);
+  }
+
+  static const _producerSides = [
+    ('cniFrontPath', 'cni'),
+    ('cniBackPath', 'cni'),
+    ('portraitPath', 'photo'),
+    ('terrainPath', 'terrain'),
+  ];
+
+  static bool _dossierEditable(Object? status) {
+    final s = '${status ?? ''}'.trim().toLowerCase();
+    return s.isEmpty || s == 'brouillon' || s == 'complément demandé';
+  }
+
+  /// 409 « dossier plus modifiable » (soumis, en examen, validé…).
+  static bool _dossierClosedError(ApiException e) =>
+      e.code == 'DOSSIER_NOT_EDITABLE' ||
+      e.code == 'DOSSIER_SUBMITTED' ||
+      (e.status == 409 && e.userMessage.toLowerCase().contains('déjà soumis'));
+
+  /// Photo confirmée par le serveur : elle ne repart plus à la reprise.
+  Future<void> noteProducerSideUploaded(
+      String clientMutationId, String side) async {
+    try {
+      final existing = await _db.outboxByMutationId(clientMutationId);
+      if (existing == null) return;
+      if (existing.status == 'sent' || existing.status == 'skipped') return;
+      final payload = jsonDecode(existing.payloadJson) as Map<String, dynamic>;
+      payload['uploadedSides'] = {
+        for (final s in (payload['uploadedSides'] as List? ?? const [])) '$s',
+        side,
+      }.toList();
+      payload['refusedSides'] = [
+        for (final s in (payload['refusedSides'] as List? ?? const []))
+          if ('$s' != side) '$s'
+      ];
+      await updatePayload(clientMutationId, payload);
+    } catch (e) {
+      debugPrint('[ERROR][OutboxService.noteProducerSideUploaded] $e');
+    }
+  }
+
+  /// Reprise d'un dossier déjà créé. Plus modifiable : soumission reçue
+  /// (réponse perdue), plus rien ne repart. Encore brouillon : les pièces
+  /// déjà sur le serveur comptent comme envoyées.
+  Future<_DossierResume> _resumeDossier(
+      OutboxEntry entry, Map<String, dynamic> payload, String dossierId) async {
+    final Object? live;
+    try {
+      live = await _client.get('/dossiers/$dossierId');
+    } on ApiException catch (e) {
+      if (e.isRetryable) rethrow;
+      return _DossierResume.unknown;
+    }
+    if (live is! Map) return _DossierResume.unknown;
+    if (!_dossierEditable(live['status'])) {
+      payload['submitted'] = true;
+      await updatePayload(entry.clientMutationId, payload);
+      return _DossierResume.closed;
+    }
+    final List<Map<String, dynamic>> pieces;
+    try {
+      pieces = _asItems(await _client.get('/dossiers/$dossierId/documents'));
+    } on ApiException catch (e) {
+      if (e.isRetryable) rethrow;
+      return _DossierResume.open;
+    }
+    final uploaded = {
+      for (final s in (payload['uploadedSides'] as List? ?? const [])) '$s'
+    };
+    final refused = {
+      for (final s in (payload['refusedSides'] as List? ?? const [])) '$s'
+    };
+    // Pièces du serveur que le téléphone n'a pas encore notées, par type.
+    final extra = <String, int>{};
+    for (final p in pieces) {
+      final k = '${p['kind'] ?? ''}';
+      extra[k] = (extra[k] ?? 0) + 1;
+    }
+    for (final (side, kind) in _producerSides) {
+      if (uploaded.contains(side)) extra[kind] = (extra[kind] ?? 0) - 1;
+    }
+    var changed = false;
+    for (final (side, kind) in _producerSides) {
+      if (uploaded.contains(side)) continue;
+      if ('${payload[side] ?? ''}'.isEmpty) continue;
+      if ((extra[kind] ?? 0) <= 0) continue;
+      extra[kind] = extra[kind]! - 1;
+      uploaded.add(side);
+      refused.remove(side);
+      changed = true;
+    }
+    if (changed) {
+      payload['uploadedSides'] = uploaded.toList();
+      payload['refusedSides'] = refused.toList();
+      await updatePayload(entry.clientMutationId, payload);
+    }
+    return _DossierResume.open;
+  }
+
+  /// Création bloquée sur « Photo CNI refusée » (ancien envoi qui a pris un
+  /// 409 « déjà soumis » pour un refus) : se débloque seule si le dossier
+  /// est soumis, ou repart si ses photos sont en fait sur le serveur.
+  Future<int> _repairClosedDossiers() async {
+    var n = 0;
+    for (final entry in await _db.unfinishedOutbox()) {
+      if (entry.entity != 'producer' || entry.operation != 'create') continue;
+      if (entry.status != 'dead' && entry.status != 'error') continue;
+      if (!(entry.lastError ?? '').contains('PHOTO:')) continue;
+      if (!await _db.outboxSendableBy(
+        entry: entry,
+        producerSession: _producerSession,
+        accountId: _producerSession ? _accountId : '',
+      )) {
+        continue;
+      }
+      try {
+        final payload = jsonDecode(entry.payloadJson) as Map<String, dynamic>;
+        final id = '${payload['dossierId'] ?? ''}'.trim();
+        if (id.isEmpty) continue;
+        final refusedBefore = (payload['refusedSides'] as List? ?? const []);
+        final outcome = await _resumeDossier(entry, payload, id);
+        if (outcome == _DossierResume.closed) {
+          final fresh = await _db.outboxByMutationId(entry.clientMutationId);
+          await _scrubProducerSecrets(fresh ?? entry);
+          await _db.markOutbox(entry.id,
+              status: 'sent', clearNextAttempt: true);
+          n++;
+        } else if ((payload['refusedSides'] as List? ?? const []).length <
+            refusedBefore.length) {
+          await _db.markOutbox(entry.id,
+              status: 'pending', attempts: 0, clearNextAttempt: true);
+        }
+      } catch (e) {
+        debugPrint('[ERROR][OutboxService.repairClosedDossiers] $e');
+      }
+    }
+    return n;
   }
 
   /// Après soumission confirmée : retirer n° de CNI et photos du téléphone.
@@ -3734,13 +3954,11 @@ class OutboxService extends GetxService {
 
   /// Photo refusée parce que le dossier est déjà soumis : plus de ligne en attente.
   Future<bool> _dropSubmittedDossierPhoto(OutboxEntry entry, Object e) async {
-    final submitted = e is ApiException &&
-        (e.code == 'DOSSIER_SUBMITTED' ||
-            (e.status == 409 &&
-                e.userMessage.toLowerCase().contains('déjà soumis')));
+    final submitted = e is ApiException && _dossierClosedError(e);
     if (!submitted) return false;
     if (entry.entity != 'producer_piece' &&
         entry.entity != 'producer' &&
+        entry.entity != 'dossier_document' &&
         entry.entity != 'http') {
       return false;
     }

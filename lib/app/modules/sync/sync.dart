@@ -12,6 +12,7 @@ import '../../routes/app_routes.dart';
 import '../../services/network_service.dart';
 import '../../services/outbox_service.dart';
 import '../../services/session_service.dart';
+import '../producer/producer_detail.dart' show ProducerDetailController;
 import '../producer_space/unconfirmed_panel.dart';
 import '../tech/tech_field_pages.dart' show TechDossierDetailPage;
 import '../../widgets/animations.dart';
@@ -573,9 +574,18 @@ void _openFix(SessionService s, String target) {
   final kind = sep < 0 ? target : target.substring(0, sep);
   final arg = sep < 0 ? '' : target.substring(sep + 1);
   switch (kind) {
-    case 'producer':
+    case 'producer' || 'producerPlots':
       final p = s.producerForAnyCode(arg);
-      if (p != null) Get.toNamed(Routes.producer, arguments: p);
+      if (p == null) return;
+      Get.toNamed(Routes.producer, arguments: p);
+      // Parcelle refusée : la fiche s'ouvre sur l'onglet Parcelles.
+      if (kind == 'producerPlots') {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (Get.isRegistered<ProducerDetailController>()) {
+            Get.find<ProducerDetailController>().tab.value = 1;
+          }
+        });
+      }
     case 'dossier':
       Get.to(() => TechDossierDetailPage(id: arg));
     case 'prices':

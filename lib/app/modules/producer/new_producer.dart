@@ -721,11 +721,11 @@ class NewProducerController extends GetxController {
             await session.persistLocalProducer(p,
                 first: firstName, last: lastName, clientId: clientCode);
           }
-          for (final (path, kind) in [
-            (frontPath ?? cniFront.value, 'cni'),
-            (backPath ?? cniBack.value, 'cni'),
-            (portraitPath, 'photo'),
-            (terrainPath, 'terrain'),
+          for (final (side, path, kind) in [
+            ('cniFrontPath', frontPath ?? cniFront.value, 'cni'),
+            ('cniBackPath', backPath ?? cniBack.value, 'cni'),
+            ('portraitPath', portraitPath, 'photo'),
+            ('terrainPath', terrainPath, 'terrain'),
           ]) {
             if (serverId == null || path == null) continue;
             final sent = await runWithRetry(
@@ -735,19 +735,14 @@ class NewProducerController extends GetxController {
                 acceptNetworkAsSuccess: false);
             if (!sent) {
               photoFailed = true;
+            } else if (outboxMutationId != null &&
+                Get.isRegistered<OutboxService>()) {
+              // Reçue : la reprise par la file ne la renverra pas.
+              await Get.find<OutboxService>()
+                  .noteProducerSideUploaded(outboxMutationId, side);
             }
           }
           if (serverId != null) {
-            if (outboxMutationId != null && Get.isRegistered<OutboxService>()) {
-              await Get.find<OutboxService>().updatePayload(outboxMutationId, {
-                ...createPayload,
-                'dossierId': serverId,
-                if (frontPath != null) 'cniFrontPath': frontPath,
-                if (backPath != null) 'cniBackPath': backPath,
-                if (portraitPath != null) 'portraitPath': portraitPath,
-                if (terrainPath != null) 'terrainPath': terrainPath,
-              });
-            }
             if (photoFailed) {
               submitProblem =
                   'Photos CNI pas encore envoyées : le dossier reste en brouillon.';
@@ -756,16 +751,9 @@ class NewProducerController extends GetxController {
                 producerId = await producersApi.submit(serverId);
                 if (outboxMutationId != null &&
                     Get.isRegistered<OutboxService>()) {
-                  await Get.find<OutboxService>()
-                      .updatePayload(outboxMutationId, {
-                    ...createPayload,
-                    'dossierId': serverId,
-                    'submitted': true,
-                    if (frontPath != null) 'cniFrontPath': frontPath,
-                    if (backPath != null) 'cniBackPath': backPath,
-                    if (portraitPath != null) 'portraitPath': portraitPath,
-                    if (terrainPath != null) 'terrainPath': terrainPath,
-                  });
+                  await Get.find<OutboxService>().rememberProducerDossier(
+                      outboxMutationId, serverId,
+                      extra: {'submitted': true});
                 }
                 await markOutboxSent();
               } on ApiException catch (e) {
