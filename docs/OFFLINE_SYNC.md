@@ -169,6 +169,14 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 | **Carte** | Pas de tuiles Niayes empaquetées (voir décision ci-dessous) |
 | **SQLCipher** | Non activé (voir décision ci-dessous) |
 
+### En-tête `Idempotency-Key` (à brancher après déploiement de la PR API)
+
+Pas encore envoyé par le mobile. À respecter au branchement :
+
+- **Une clé UUID par création seulement** (POST de dossier, parcelle, culture, charge, vente, période, plan), tirée une fois à la mise en file et gardée dans le payload. La même clé est renvoyée à chaque nouvel essai de cette création.
+- **Jamais l’id fusionné des modifications** (`producer-update:<code>`, `me-campaign-update:<id>`…) : il reste stable d’une modification à l’autre, et l’API refuserait la deuxième (même clé, autre contenu).
+- **422 `IDEMPOTENCY_KEY_REUSED` est une erreur interne** (clé réutilisée par erreur du mobile) : la saisie reste visible en erreur, elle n’est jamais jetée comme un refus métier.
+
 ---
 
 ## Décisions
