@@ -256,7 +256,7 @@ class ApiClient extends GetxService {
       };
 
   void _ensureApiUrl() {
-    if (ApiConfig.webApiMissing || _baseUrl.isEmpty) {
+    if (_baseUrl.isEmpty) {
       throw const ApiException(
         'NO_API_URL',
         'Adresse du serveur de test manquante. Relancez avec --dart-define=API_URL= suivi de l\'adresse du serveur de test.',

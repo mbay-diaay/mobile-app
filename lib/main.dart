@@ -172,9 +172,9 @@ class MbayDiaayApp extends StatelessWidget {
       transitionDuration: Motion.page,
       builder: (context, child) {
         final page = child ?? const SizedBox.shrink();
-        if (!ApiConfig.webApiMissing) return page;
+        if (!ApiConfig.apiMissing) return page;
         return Column(children: [
-          const SafeArea(bottom: false, child: WebApiMissingBanner()),
+          const SafeArea(bottom: false, child: ApiMissingBanner()),
           Expanded(child: page),
         ]);
       },
