@@ -89,7 +89,7 @@ void main() {
     await db.markCropPlansSynced('PA-0099');
     expect((await db.cropPlansForPlot('PA-0099')).first.syncStatus, 'synced');
 
-    await db.clearAll();
+    await db.clearAccount(producerSession: true, accountId: '');
     expect(await db.allPlots(), isEmpty);
     expect(await db.allCropPlans(), isEmpty);
   });

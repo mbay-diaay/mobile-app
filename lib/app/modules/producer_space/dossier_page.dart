@@ -240,7 +240,7 @@ String _date(String iso) {
 
 // ───────────────────────────── contrôleur
 
-class _DossierController extends GetxController {
+class MyDossierController extends GetxController {
   final loading = true.obs;
   final error = RxnString();
   final items = <Dossier>[].obs;
@@ -374,7 +374,7 @@ class _DossierController extends GetxController {
             'scoopId': scoopId,
           }));
     } catch (e) {
-      debugPrint('[ERROR][_DossierController._persistLocal] $e');
+      debugPrint('[ERROR][MyDossierController._persistLocal] $e');
     }
   }
 
@@ -391,7 +391,7 @@ class _DossierController extends GetxController {
       scoopId = '${m['scoopId'] ?? scoopId}';
       return items.isNotEmpty || me.isNotEmpty;
     } catch (e) {
-      debugPrint('[ERROR][_DossierController._restoreLocal] $e');
+      debugPrint('[ERROR][MyDossierController._restoreLocal] $e');
       return false;
     }
   }
@@ -607,12 +607,34 @@ class _DossierController extends GetxController {
             !(Get.isRegistered<OutboxService>() &&
                 await Get.find<OutboxService>()
                     .mutationHeldForAccount(localId))) {
-          final created =
-              await _me.createDossier(scoopId: scoopId, draft: draft);
-          final remoteId = '${created['id'] ?? ''}';
-          if (remoteId.isNotEmpty && Get.isRegistered<SessionService>()) {
-            Get.find<SessionService>().reconcileLocalId(localId, remoteId);
+          // Sous le verrou de l'entrée, « POST tenté » noté avant l'appel :
+          // la file ne renvoie pas une création à la réponse perdue.
+          Future<Map<String, dynamic>> post() async {
+            final created =
+                await _me.createDossier(scoopId: scoopId, draft: draft);
+            final remoteId = '${created['id'] ?? ''}';
+            if (remoteId.isNotEmpty && Get.isRegistered<SessionService>()) {
+              Get.find<SessionService>().reconcileLocalId(localId, remoteId);
+            }
+            if (Get.isRegistered<OutboxService>()) {
+              await Get.find<OutboxService>().updatePayload(localId, {
+                'scoopId': scoopId,
+                'draft': draft,
+                'localId': localId,
+                if (remoteId.isNotEmpty) 'dossierId': remoteId,
+              });
+              if (remoteId.isNotEmpty) {
+                await Get.find<OutboxService>().markSent(localId);
+              }
+            }
+            return created;
           }
+
+          final created = Get.isRegistered<OutboxService>()
+              ? await Get.find<OutboxService>().sendCreateDirect(localId, post)
+              : await post();
+          if (created == null) return 'offline.kept'.tr;
+          final remoteId = '${created['id'] ?? ''}';
           if (remoteId.isNotEmpty) {
             final i = items.indexWhere((d) => d.id == localId);
             final raw = <String, dynamic>{
@@ -627,17 +649,6 @@ class _DossierController extends GetxController {
               items.insert(0, Dossier(raw));
             }
             await _persistLocal();
-          }
-          if (Get.isRegistered<OutboxService>()) {
-            await Get.find<OutboxService>().updatePayload(localId, {
-              'scoopId': scoopId,
-              'draft': draft,
-              'localId': localId,
-              if (remoteId.isNotEmpty) 'dossierId': remoteId,
-            });
-            if (remoteId.isNotEmpty) {
-              await Get.find<OutboxService>().markSent(localId);
-            }
           }
           await load();
           if (remoteId.isNotEmpty &&
@@ -752,7 +763,7 @@ class MyDossierView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = Get.put(_DossierController());
+    final c = Get.put(MyDossierController());
     return StatusBarStyle(
       dark: true,
       child: Scaffold(
@@ -859,7 +870,7 @@ class MyDossierView extends StatelessWidget {
     );
   }
 
-  static Future<void> _openForm(_DossierController c) async => Get.to<void>(
+  static Future<void> _openForm(MyDossierController c) async => Get.to<void>(
         () => _DossierForm(controller: c),
         transition: Transition.cupertino,
         duration: Motion.page,
@@ -1213,7 +1224,7 @@ class _InfoPanel extends StatelessWidget {
 /// « Mes pièces » : le producteur dépose lui-même CNI, photo, justificatif.
 class _PiecesPanel extends StatelessWidget {
   const _PiecesPanel({required this.c, required this.editable});
-  final _DossierController c;
+  final MyDossierController c;
   final bool editable;
 
   Future<void> _add(String kind, String label) async {
@@ -1584,7 +1595,7 @@ class _IssuesBox extends StatelessWidget {
 
 class _DossierForm extends StatefulWidget {
   const _DossierForm({required this.controller});
-  final _DossierController controller;
+  final MyDossierController controller;
 
   @override
   State<_DossierForm> createState() => _DossierFormState();

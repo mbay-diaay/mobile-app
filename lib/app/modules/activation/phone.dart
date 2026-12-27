@@ -20,6 +20,7 @@ import '../../widgets/auth_soft.dart';
 import '../../widgets/brand_logo.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/choice_sheet.dart';
+import '../../widgets/confirm_sheet.dart';
 import '../../widgets/layout.dart';
 
 import 'register_flow.dart';
@@ -573,6 +574,33 @@ class PhoneController extends GetxController with SoftRegisterFlow {
       return;
     }
     final session = Get.find<SessionService>();
+    // Saisies d'un autre technicien encore en file : jamais envoyées sous ce
+    // compte, ni effacées sans le dire.
+    final left = await session.technicianLeftovers();
+    if (left.count > 0 && left.email != me.email) {
+      final go = await confirmSheet(
+        title: 'auth.otherAccountTitle'.tr,
+        message: left.count == 1
+            ? 'auth.otherAccountUnsentOne'.tr
+            : 'auth.otherAccountUnsent'.trParams({'n': '${left.count}'}),
+        confirmLabel: 'auth.otherAccountGo'.tr,
+        icon: Symbols.warning_rounded,
+        destructive: true,
+      );
+      await auth.logout();
+      if (!go) {
+        await Get.find<ApiClient>().clearTokens();
+        _fail('auth.otherAccountKeep'.tr);
+        return;
+      }
+      await session.revoke();
+      reconnect = false;
+      code.clear();
+      revision.value++;
+      _fail(
+          'Ce téléphone était utilisé par un autre compte : il a été réinitialisé. Reconnectez-vous.');
+      return;
+    }
     await session.setAppRole(AppRole.technician);
     // Profil renvoyé par /me : affiché dans « Profil » et gardé chiffré.
     await session.saveProfile(me);

@@ -157,6 +157,10 @@ class OutboxService extends GetxService {
       try {
         await send(payload);
       } on ApiException catch (e) {
+        if (alreadyApplied(row, e)) {
+          await _finishSent(row, revision);
+          return true;
+        }
         if (e.isRetryable) {
           scheduleRetrySoon();
         } else if (isRefusal(e)) {
@@ -173,8 +177,10 @@ class OutboxService extends GetxService {
   /// file (relecture de la liste avant un renvoi de création).
   /// Renvoie la réponse du serveur pour une création, sinon `null`.
   /// Panne ou attente : la saisie reste en file ([ApiException] retryable ou
-  /// [StateError] `WAIT:`). Refus : la saisie quitte la file, l'erreur remonte.
-  Future<Map<String, dynamic>?> dispatchNow(String clientMutationId) {
+  /// [StateError] `WAIT:`). Refus : la saisie quitte la file, l'erreur remonte
+  /// ([dropOnRefusal] `false` : elle reste en file, comme pour la file).
+  Future<Map<String, dynamic>?> dispatchNow(String clientMutationId,
+      {bool dropOnRefusal = true}) {
     return _serial(clientMutationId, () async {
       final entry = await _openRow(clientMutationId);
       if (entry == null) return _created.remove(clientMutationId);
@@ -192,7 +198,7 @@ class OutboxService extends GetxService {
               clearNextAttempt: true);
           await _afterWrite();
           throw StateError('WAIT: UNSURE_ALREADY_EXISTS');
-        } else if (isRefusal(e)) {
+        } else if (dropOnRefusal && isRefusal(e)) {
           await _dropRefused(entry, revision, e, keep: false);
         }
         rethrow;
@@ -533,6 +539,44 @@ class OutboxService extends GetxService {
   static const _kCreatedId = '_createdId';
   static const _kFoundDossier = '_foundDossierId';
   static const _kRejectedDossiers = '_rejectedDossierIds';
+
+  /// Parcelle supprimée sur le téléphone pendant que sa création attend la
+  /// relecture : retrouvée, on garde son id pour la supprimer ; absente, on
+  /// ne la renvoie pas.
+  static const _kAbandoned = '_abandoned';
+
+  /// Parcelle supprimée sur le téléphone avant d'avoir son id serveur.
+  /// [remoteId] : la création a abouti entre-temps. [waiting] : création
+  /// tentée sans réponse, gardée en file (ids dans [keep]) sans renvoi ; la
+  /// suppression attendra l'id. Sinon la création n'est jamais partie.
+  Future<({String? remoteId, bool waiting, Set<String> keep})>
+      settlePlotCreateForDelete(String plotLocalId) async {
+    String? remoteId;
+    final keep = <String>{};
+    for (final row in await _db.allOutboxOf('plot')) {
+      if (row.operation != 'create') continue;
+      if (_decodedPayload(row)?['clientId'] != plotLocalId) continue;
+      await _serial(row.clientMutationId, () async {
+        final fresh = await _db.outboxByMutationId(row.clientMutationId);
+        if (fresh == null) return;
+        final live = jsonDecode(fresh.payloadJson) as Map<String, dynamic>;
+        final id = '${live['plotRemoteId'] ?? ''}';
+        if (id.isNotEmpty) {
+          remoteId = id;
+          return;
+        }
+        if (!const ['pending', 'error', 'dead'].contains(fresh.status)) return;
+        final posted = live.containsKey(_kPostAttempted)
+            ? live[_kPostAttempted] == true
+            : fresh.attempts > 0;
+        if (!posted) return;
+        live[_kAbandoned] = true;
+        await _writePayload(fresh.clientMutationId, live);
+        keep.add(fresh.clientMutationId);
+      });
+    }
+    return (remoteId: remoteId, waiting: keep.isNotEmpty, keep: keep);
+  }
 
   void holdForScreen(String? clientMutationId) {
     final id = (clientMutationId ?? '').trim();
@@ -893,7 +937,7 @@ class OutboxService extends GetxService {
       if (payload[_kKnownBefore] is! List && payload[_kPostAttempted] != true) {
         await _captureKnownBefore(existing, payload);
       }
-      await updatePayload(clientMutationId, payload);
+      await _writePayload(clientMutationId, payload);
     } catch (e) {
       debugPrint('[ERROR][OutboxService.noteSendAttempted] $e');
     }
@@ -934,7 +978,7 @@ class OutboxService extends GetxService {
       final payload = jsonDecode(existing.payloadJson) as Map<String, dynamic>;
       if (payload[_kPostAttempted] == true) return;
       payload[_kPostAttempted] = true;
-      await updatePayload(clientMutationId, payload);
+      await _writePayload(clientMutationId, payload);
     } catch (e) {
       debugPrint('[ERROR][OutboxService.notePostAttempted] $e');
     }
@@ -1145,11 +1189,34 @@ class OutboxService extends GetxService {
     final payload = jsonDecode(existing.payloadJson) as Map<String, dynamic>;
     payload['dossierId'] = dossierId;
     payload.addAll(extra);
-    await updatePayload(clientMutationId, payload);
+    await _writePayload(clientMutationId, payload);
   }
 
-  /// Réécrit le payload d'une entrée encore ouverte (ex. dossierId après POST).
+  /// Réécrit le contenu d'une entrée encore ouverte (ex. dossierId après POST).
+  /// Les marques internes (`_…`) absentes de [payload] sont gardées : « POST
+  /// tenté », liste d'avant, id déjà créé. Pendant un envoi en cours, la
+  /// saisie est notée pour que l'envoi ne marque pas l'ancien contenu envoyé.
   Future<void> updatePayload(
+      String clientMutationId, Map<String, dynamic> payload) async {
+    final existing = await _db.outboxByMutationId(clientMutationId);
+    if (existing == null) return;
+    if (existing.status == 'sent' || existing.status == 'skipped') return;
+    final decoded = jsonDecode(existing.payloadJson);
+    final merged = <String, dynamic>{
+      if (decoded is Map)
+        for (final e in decoded.entries)
+          if ('${e.key}'.startsWith('_') && !payload.containsKey(e.key))
+            '${e.key}': e.value,
+      ...payload,
+    };
+    if (_sendLocks.containsKey(outboxBaseId(clientMutationId))) {
+      _noteEdit(clientMutationId);
+    }
+    await _writePayload(clientMutationId, merged);
+  }
+
+  /// Remplace tout le contenu, marques internes comprises.
+  Future<void> _writePayload(
       String clientMutationId, Map<String, dynamic> payload) async {
     final existing = await _db.outboxByMutationId(clientMutationId);
     if (existing == null) return;
@@ -1158,6 +1225,68 @@ class OutboxService extends GetxService {
     await _db.updateOutboxPayload(existing.id,
         jsonEncode(_tagged(payload, accountId: existing.accountId)));
     await _afterWrite();
+  }
+
+  /// Modifie une création encore en file (saisie locale corrigée), après
+  /// l'envoi éventuellement en cours pour la même entrée.
+  /// `false` : la création est déjà partie (envoyée, ou POST tenté sans
+  /// réponse) ; l'appelant envoie alors une modification séparée, pour que la
+  /// relecture retrouve bien ce qui a été envoyé.
+  Future<bool> editQueuedCreate(
+      String clientMutationId, Map<String, dynamic> payload) {
+    return _serial(clientMutationId, () async {
+      final row = await _openRow(clientMutationId);
+      if (row == null) return false;
+      final decoded = jsonDecode(row.payloadJson);
+      if (decoded is Map && decoded[_kPostAttempted] == true) return false;
+      await updatePayload(row.clientMutationId, payload);
+      _noteEdit(clientMutationId);
+      return true;
+    });
+  }
+
+  /// Création envoyée directement par l'écran, sous le verrou de l'entrée :
+  /// la file ne l'envoie pas en même temps. « POST tenté » est noté avant
+  /// l'appel : une réponse perdue fait relire la liste avant tout renvoi.
+  /// [requireList] : sans liste d'avant lisible, rien ne part et la file
+  /// reprendra. `null` sans appel si la création n'est plus en file (déjà
+  /// envoyée par la file) ou ne peut pas partir maintenant.
+  /// [post] ne doit pas rappeler [sendOpen], [dispatchNow] ni
+  /// [editQueuedCreate] pour la même entrée.
+  Future<T?> sendCreateDirect<T>(
+      String clientMutationId, Future<T> Function() post,
+      {bool requireList = true}) {
+    return _serial(clientMutationId, () async {
+      final row = await _openRow(clientMutationId);
+      if (row == null) return null;
+      final decoded = jsonDecode(row.payloadJson);
+      // Déjà tenté sans réponse : seule la file relit la liste puis décide.
+      if (decoded is Map && decoded[_kPostAttempted] == true) {
+        scheduleRetrySoon();
+        return null;
+      }
+      await noteSendAttempted(row.clientMutationId);
+      if (requireList && !await knownBeforeReady(row.clientMutationId)) {
+        retryAfterPanne();
+        return null;
+      }
+      await notePostAttempted(row.clientMutationId);
+      try {
+        return await post();
+      } on ApiException catch (e) {
+        // Refus net du serveur : rien n'a été créé, un nouvel essai peut
+        // repartir sans relecture.
+        if (!e.isRetryable && !_looksAlreadyReceived(e)) {
+          final fresh = await _db.outboxByMutationId(row.clientMutationId);
+          if (fresh != null) {
+            final p = jsonDecode(fresh.payloadJson) as Map<String, dynamic>;
+            p[_kPostAttempted] = false;
+            await _writePayload(row.clientMutationId, p);
+          }
+        }
+        rethrow;
+      }
+    });
   }
 
   Future<void> refreshCounts() async {
@@ -1907,7 +2036,7 @@ class OutboxService extends GetxService {
       return _lookupLostPlan(payload);
     }
     if (entry.entity == 'plot') {
-      return _lookupLostPlot(payload);
+      return _lookupLostPlot(payload, entry.clientMutationId);
     }
     if (entry.entity == 'dossier' || entry.entity == 'producer') {
       return _lookupLostDossier(entry, payload);
@@ -2024,7 +2153,7 @@ class OutboxService extends GetxService {
     final next = Map<String, dynamic>.from(payload)
       ..remove('_plotAccount')
       ..[_kCreatedId] = id;
-    await updatePayload(entry.clientMutationId, next);
+    await _writePayload(entry.clientMutationId, next);
   }
 
   bool _sameHttpCreate(
@@ -2187,7 +2316,8 @@ class OutboxService extends GetxService {
     return _LostLookup.found;
   }
 
-  Future<_LostLookup> _lookupLostPlot(Map<String, dynamic> payload) async {
+  Future<_LostLookup> _lookupLostPlot(
+      Map<String, dynamic> payload, String clientMutationId) async {
     final clientId = payload['clientId'] as String? ??
         payload['clientMutationId'] as String?;
     if (clientId == null || clientId.isEmpty) return _LostLookup.absent;
@@ -2250,6 +2380,12 @@ class OutboxService extends GetxService {
     if (matches.length != 1) return _LostLookup.unsure;
     final id = '${matches.first['id'] ?? ''}';
     if (id.isEmpty) return _LostLookup.unsure;
+    // Id gardé dans l'entrée : une suppression faite entre-temps le retrouve.
+    final row = await _db.outboxByMutationId(clientMutationId);
+    if (row != null) {
+      final stored = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+      await _writePayload(clientMutationId, {...stored, 'plotRemoteId': id});
+    }
     if (Get.isRegistered<SessionService>()) {
       Get.find<SessionService>().reconcilePlotCreate(
         clientId: clientId,
@@ -2302,11 +2438,11 @@ class OutboxService extends GetxService {
     // On demande au technicien, sans rattacher tout seul.
     if (before == null) {
       payload[_kFoundDossier] = id;
-      await updatePayload(entry.clientMutationId, payload);
+      await _writePayload(entry.clientMutationId, payload);
       return _LostLookup.confirm;
     }
     payload['dossierId'] = id;
-    await updatePayload(entry.clientMutationId, payload);
+    await _writePayload(entry.clientMutationId, payload);
     _linkProducerFiche(payload, id);
     return _LostLookup.found;
   }
@@ -2530,12 +2666,17 @@ class OutboxService extends GetxService {
           live.remove(_kAccount);
           live['_plotAccount'] = entry.accountId;
         }
-        if (!_canPostCreate(live)) {
-          throw StateError('WAIT: Liste serveur pas encore lisible');
-        }
         final posted = live.containsKey(_kPostAttempted)
             ? live[_kPostAttempted] == true
             : attempted;
+        // Un POST déjà tenté se relit même sans liste d'avant : la relecture
+        // demande alors confirmation au lieu de renvoyer.
+        final abandoned = live[_kAbandoned] == true;
+        // Supprimée sur le téléphone avant tout envoi : rien à créer.
+        if (abandoned && !posted) return;
+        if (!posted && !_canPostCreate(live)) {
+          throw StateError('WAIT: Liste serveur pas encore lisible');
+        }
         final beforeUnknown = _knownBeforeOf(live) == null;
         if (posted) {
           _LostLookup outcome;
@@ -2572,6 +2713,8 @@ class OutboxService extends GetxService {
                     ? 'WAIT: DOSSIER_ASK_COOP'
                     : 'WAIT: UNSURE_ALREADY_EXISTS');
           }
+          // Jamais arrivée, et supprimée depuis : ne pas la recréer.
+          if (abandoned) return;
         }
         await notePostAttempted(entry.clientMutationId);
         await _send(entry, live);
@@ -2714,7 +2857,7 @@ class OutboxService extends GetxService {
       return;
     }
     if (entry.entity == 'crops') {
-      await _sendCrops(payload);
+      await _sendCrops(entry, payload);
       return;
     }
     final path = payload['path'] as String?;
@@ -2801,7 +2944,33 @@ class OutboxService extends GetxService {
               accountId: _plotAccountOf(payload)))
           ?.remoteId;
     }
+    var createOpen = false;
+    if (plotRemoteId == null && plotClientId != null) {
+      for (final row in await _db.allOutboxOf('plot')) {
+        if (row.operation != 'create') continue;
+        final p = _decodedPayload(row);
+        if (p?['clientId'] != plotClientId) continue;
+        final id = '${p?['plotRemoteId'] ?? ''}';
+        if (id.isNotEmpty) plotRemoteId = id;
+        if (const ['pending', 'error', 'dead'].contains(row.status)) {
+          createOpen = true;
+        }
+      }
+    }
+    final ownerClientId = payload['ownerClientId'] as String?;
+    if (ownerRemoteId == null &&
+        ownerClientId != null &&
+        Get.isRegistered<SessionService>()) {
+      ownerRemoteId = Get.find<SessionService>()
+          .producers
+          .firstWhereOrNull((p) => p.code == ownerClientId)
+          ?.remoteId;
+    }
     if (ownerRemoteId == null || plotRemoteId == null) {
+      // Création encore à relire : l'id viendra peut-être.
+      if (createOpen) {
+        throw StateError('WAIT: Suppression en attente d’id serveur');
+      }
       // Jamais partie au serveur : rien à supprimer côté API.
       return;
     }
@@ -2955,7 +3124,7 @@ class OutboxService extends GetxService {
         }
         if (id != null && id.isNotEmpty) {
           payload['id'] = id;
-          await updatePayload(entry.clientMutationId, payload);
+          await _writePayload(entry.clientMutationId, payload);
         }
       }
       if (payload['startNow'] == true && id != null) {
@@ -3101,7 +3270,7 @@ class OutboxService extends GetxService {
           Get.find<SessionService>().reconcileLocalId(localId, remoteId);
         }
         payload['remoteId'] = remoteId;
-        await updatePayload(entry.clientMutationId, payload);
+        await _writePayload(entry.clientMutationId, payload);
       }
       return;
     }
@@ -3136,7 +3305,7 @@ class OutboxService extends GetxService {
       final localId = payload['localId'] as String?;
       if (id != null) {
         payload['dossierId'] = id;
-        await updatePayload(entry.clientMutationId, payload);
+        await _writePayload(entry.clientMutationId, payload);
         if (localId != null && Get.isRegistered<SessionService>()) {
           Get.find<SessionService>().reconcileLocalId(localId, id);
         }
@@ -3240,12 +3409,13 @@ class OutboxService extends GetxService {
     }
     if (remoteId != null && remoteId.isNotEmpty) {
       payload['plotRemoteId'] = remoteId;
-      await updatePayload(entry.clientMutationId, payload);
+      await _writePayload(entry.clientMutationId, payload);
     }
   }
 
   /// Envoie les cultures d'une parcelle déjà connue du serveur.
-  Future<void> _sendCrops(Map<String, dynamic> payload) async {
+  Future<void> _sendCrops(
+      OutboxEntry entry, Map<String, dynamic> payload) async {
     final ownerClientId = payload['ownerClientId'] as String?;
     var ownerRemoteId = payload['ownerRemoteId'] as String?;
     var plotRemoteId = payload['plotRemoteId'] as String?;
@@ -3290,12 +3460,29 @@ class OutboxService extends GetxService {
     final removed = (payload['removed'] as List? ?? const [])
         .map((e) => e.toString())
         .where((id) => id.isNotEmpty);
-    for (final id in removed) {
+    // Chaque étape réussie est gardée dans l'entrée : après une coupure, la
+    // reprise ne supprime ni ne recrée deux fois la même culture.
+    Future<void> remember(
+        void Function(Map<String, dynamic> stored) change) async {
+      final row = await _db.outboxByMutationId(entry.clientMutationId);
+      if (row == null) return;
+      final stored = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+      change(stored);
+      await _writePayload(entry.clientMutationId, stored);
+    }
+
+    for (final id in removed.toList()) {
       await _client.request('DELETE', '/producers/$ownerRemoteId/crops/$id');
+      await remember((stored) {
+        stored['removed'] = [
+          for (final r in stored['removed'] as List? ?? const [])
+            if ('$r' != id) r
+        ];
+      });
     }
     final crops = payload['crops'] as List? ?? const [];
-    for (final raw in crops) {
-      final c = Map<String, dynamic>.from(raw as Map);
+    for (var i = 0; i < crops.length; i++) {
+      final c = Map<String, dynamic>.from(crops[i] as Map);
       final season = (c['season'] as num?)?.toInt() ?? 0;
       final body = {
         'name': c['name'],
@@ -3306,8 +3493,33 @@ class OutboxService extends GetxService {
       };
       final remoteId = c['remoteId'] as String?;
       if (remoteId == null || remoteId.isEmpty) {
-        await _client.post('/producers/$ownerRemoteId/crops',
+        final data = await _client.post('/producers/$ownerRemoteId/crops',
             body: {...body, 'plotId': plotRemoteId});
+        final created = data is Map ? '${data['id'] ?? ''}' : '';
+        if (created.isEmpty) continue;
+        await remember((stored) {
+          final list = stored['crops'];
+          if (list is! List || i >= list.length || list[i] is! Map) return;
+          final same = Map<String, dynamic>.from(list[i] as Map);
+          if (same['name'] != c['name'] ||
+              same['season'] != c['season'] ||
+              '${same['remoteId'] ?? ''}'.isNotEmpty) {
+            return;
+          }
+          list[i] = {...same, 'remoteId': created};
+        });
+        if (ownerClientId != null &&
+            plotCode != null &&
+            Get.isRegistered<SessionService>()) {
+          await Get.find<SessionService>().rememberCropRemoteId(
+            ownerClientId: ownerClientId,
+            plotCode: plotCode,
+            season: season,
+            name: '${c['name'] ?? ''}',
+            variety: '${c['variety'] ?? ''}',
+            remoteId: created,
+          );
+        }
       } else {
         await _client.patch('/producers/$ownerRemoteId/crops/$remoteId',
             body: body);
@@ -3356,7 +3568,7 @@ class OutboxService extends GetxService {
         throw StateError('Création dossier sans id serveur');
       }
       payload['dossierId'] = dossierId;
-      await updatePayload(entry.clientMutationId, payload);
+      await _writePayload(entry.clientMutationId, payload);
       if (Get.isRegistered<SessionService>()) {
         Get.find<SessionService>().reconcileProducerCreate(
           payload: payload,
@@ -3392,7 +3604,7 @@ class OutboxService extends GetxService {
         refused.remove(side);
         payload['uploadedSides'] = uploaded.toList();
         payload['refusedSides'] = refused.toList();
-        await updatePayload(entry.clientMutationId, payload);
+        await _writePayload(entry.clientMutationId, payload);
       } on ApiException catch (e) {
         if (e.isRetryable) {
           throw StateError('WAIT: Photos CNI pas encore envoyées');
@@ -3408,7 +3620,7 @@ class OutboxService extends GetxService {
         if (cniSide) {
           refused.add(side);
           payload['refusedSides'] = refused.toList();
-          await updatePayload(entry.clientMutationId, payload);
+          await _writePayload(entry.clientMutationId, payload);
           continue;
         }
         rethrow;
@@ -3440,7 +3652,7 @@ class OutboxService extends GetxService {
               status != 'brouillon' &&
               status != 'complément demandé') {
             payload['submitted'] = true;
-            await updatePayload(entry.clientMutationId, payload);
+            await _writePayload(entry.clientMutationId, payload);
             return;
           }
         } on ApiException catch (read) {
@@ -3448,7 +3660,7 @@ class OutboxService extends GetxService {
               read.code == 'NOT_FOUND' ||
               read.status == 403) {
             payload['submitted'] = true;
-            await updatePayload(entry.clientMutationId, payload);
+            await _writePayload(entry.clientMutationId, payload);
             return;
           }
         }
@@ -3456,7 +3668,7 @@ class OutboxService extends GetxService {
       rethrow;
     }
     payload['submitted'] = true;
-    await updatePayload(entry.clientMutationId, payload);
+    await _writePayload(entry.clientMutationId, payload);
   }
 
   static const _producerSides = [
@@ -3493,7 +3705,7 @@ class OutboxService extends GetxService {
         for (final s in (payload['refusedSides'] as List? ?? const []))
           if ('$s' != side) '$s'
       ];
-      await updatePayload(clientMutationId, payload);
+      await _writePayload(clientMutationId, payload);
     } catch (e) {
       debugPrint('[ERROR][OutboxService.noteProducerSideUploaded] $e');
     }
@@ -3514,7 +3726,7 @@ class OutboxService extends GetxService {
     if (live is! Map) return _DossierResume.unknown;
     if (!_dossierEditable(live['status'])) {
       payload['submitted'] = true;
-      await updatePayload(entry.clientMutationId, payload);
+      await _writePayload(entry.clientMutationId, payload);
       return _DossierResume.closed;
     }
     final List<Map<String, dynamic>> pieces;
@@ -3552,7 +3764,7 @@ class OutboxService extends GetxService {
     if (changed) {
       payload['uploadedSides'] = uploaded.toList();
       payload['refusedSides'] = refused.toList();
-      await updatePayload(entry.clientMutationId, payload);
+      await _writePayload(entry.clientMutationId, payload);
     }
     return _DossierResume.open;
   }
@@ -3756,7 +3968,7 @@ class OutboxService extends GetxService {
       try {
         await _client.get('/dossiers/$id');
         payload['dossierId'] = id;
-        await updatePayload(entry.clientMutationId, payload);
+        await _writePayload(entry.clientMutationId, payload);
         await _db.markOutbox(entry.id,
             status: 'pending', attempts: 0, clearNextAttempt: true);
         await flush();
@@ -3797,7 +4009,7 @@ class OutboxService extends GetxService {
     if (id.isEmpty) return;
     payload['dossierId'] = id;
     payload.remove(_kFoundDossier);
-    await updatePayload(clientMutationId, payload);
+    await _writePayload(clientMutationId, payload);
     _linkProducerFiche(payload, id);
     await _db.markOutbox(existing.id,
         status: 'pending', attempts: 0, clearNextAttempt: true);
@@ -3821,7 +4033,7 @@ class OutboxService extends GetxService {
     payload.remove(_kFoundDossier);
     payload.remove('dossierId');
     payload[_kPostAttempted] = false;
-    await updatePayload(clientMutationId, payload);
+    await _writePayload(clientMutationId, payload);
     await _db.markOutbox(existing.id,
         status: 'pending', attempts: 0, clearNextAttempt: true);
     await _afterWrite();
@@ -3835,7 +4047,7 @@ class OutboxService extends GetxService {
     final payload = jsonDecode(existing.payloadJson) as Map<String, dynamic>;
     payload[_kPostAttempted] = false;
     payload.remove(_kSendAttempted);
-    await updatePayload(clientMutationId, payload);
+    await _writePayload(clientMutationId, payload);
     await _db.markOutbox(existing.id,
         status: 'pending', attempts: 0, clearNextAttempt: true);
     await _afterWrite();

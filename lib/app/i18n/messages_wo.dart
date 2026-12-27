@@ -167,9 +167,21 @@ const Map<String, String> brouillonsWo = {
   'prod.logoutAnyway': 'Génn te yónneewul',
   'prod.logoutNoNetwork': 'Amul réseau, maneesula yónnee',
   'prod.logoutConfirmUnsent':
-      '@n mbind yónneewuñu leen. Session bi ak mbind yi ci telefon bi dinañu far, boole ci yooyu.',
+      '@n mbind yu ñu yónneewul dinañu réer. Session bi ak mbindu compte bii ci telefon bi dinañu far.',
   'prod.logoutConfirmUnsentOne':
-      '1 mbind yónneewuñu ko. Session bi ak mbind yi ci telefon bi dinañu far, boole ci yooyu.',
+      '1 mbind bu ñu yónneewul dina réer. Session bi ak mbindu compte bii ci telefon bi dinañu far.',
+  'prod.logoutOthersKept':
+      '@n mbindu beneen compte dinañu des ci telefon bi : dinañu dem bu mu duggaatee.',
+  'prod.logoutOthersKeptOne':
+      '1 mbindu beneen compte dina des ci telefon bi : dina dem bu mu duggaatee.',
+  'auth.otherAccountUnsent':
+      '@n mbindu compte bu njëkk bi yu ñu yónneewul dinañu réer. Ñu wéy ak compte bii ?',
+  'auth.otherAccountUnsentOne':
+      '1 mbindu compte bu njëkk bi bu ñu yónneewul dina réer. Ñu wéy ak compte bii ?',
+  'auth.otherAccountTitle': 'Beneen compte moo doon jëfandikoo telefon bii',
+  'auth.otherAccountGo': 'Wéy',
+  'auth.otherAccountKeep':
+      'Duggaatal ak compte bu njëkk bi ngir yónnee ay mbindam.',
   'producers.title': 'Ay beykat',
   'producers.search': 'Tur, dëkk walla telefon',
   'producers.count': '@count beykat, SCOOP @scoop',

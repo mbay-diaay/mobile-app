@@ -1155,9 +1155,9 @@ class ProducerSpace extends GetxController {
       return;
     }
     try {
-      if (!await _readyToPost(localId)) return;
-      final created =
-          await _api.createExpense(ownExpenseBody(body, plotId: plotId));
+      final created = await _sendCreate(localId,
+          () => _api.createExpense(ownExpenseBody(body, plotId: plotId)));
+      if (created == null) return;
       final i = expenses.indexWhere((e) => e.id == localId);
       if (i >= 0) {
         expenses[i] = Expense.fromJson({
@@ -1343,8 +1343,9 @@ class ProducerSpace extends GetxController {
       return;
     }
     try {
-      if (!await _readyToPost(localId)) return;
-      final created = await _api.createSale(payload);
+      final created =
+          await _sendCreate(localId, () => _api.createSale(payload));
+      if (created == null) return;
       final i = sales.indexWhere((s) => s.id == localId);
       if (i >= 0) sales[i] = Sale.fromJson(created);
       if (Get.isRegistered<SessionService>()) {
@@ -1522,9 +1523,11 @@ class ProducerSpace extends GetxController {
       return c;
     }
     try {
-      if (!await _readyToPost(localId)) return c;
-      final created = await _api.createCampaign(
-          name: name, startDate: startDate, endDate: endDate);
+      final created = await _sendCreate(
+          localId,
+          () => _api.createCampaign(
+              name: name, startDate: startDate, endDate: endDate));
+      if (created == null) return c;
       final id = '${created['id'] ?? ''}';
       var started = false;
       if (startNow && id.isNotEmpty) {
@@ -1781,14 +1784,16 @@ class ProducerSpace extends GetxController {
     }
     try {
       if (isCreate) {
-        if (!await _readyToPost('me-plan:$localId')) return;
-        final created = await _api.createPlan({
-          if (campaignId != null && campaignId.isNotEmpty)
-            'campaignId': campaignId,
-          'campaign': campaign,
-          'lines': lines,
-          'notes': notes,
-        });
+        final created = await _sendCreate(
+            'me-plan:$localId',
+            () => _api.createPlan({
+                  if (campaignId != null && campaignId.isNotEmpty)
+                    'campaignId': campaignId,
+                  'campaign': campaign,
+                  'lines': lines,
+                  'notes': notes,
+                }));
+        if (created == null) return;
         final remoteId = '${created['id'] ?? ''}';
         if (remoteId.isNotEmpty) {
           final i = plans.indexWhere((p) => p.id == localId);
@@ -1958,18 +1963,43 @@ class ProducerSpace extends GetxController {
     await _persistSnapshotNow();
   }
 
-  /// Met à jour le payload de création encore en file.
-  Future<void> updateLocalCampaignOutbox(Campaign c) async {
+  /// Met à jour la création encore en file. Création déjà partie (envoyée,
+  /// ou réponse perdue) : la modification part à part, une fois l'id connu.
+  Future<void> updateLocalCampaignOutbox(Campaign c,
+      {bool statusChanged = false}) async {
     if (!Get.isRegistered<OutboxService>()) return;
-    await Get.find<OutboxService>().updatePayload(c.id, {
+    final outbox = Get.find<OutboxService>();
+    final body = {
+      'name': c.name,
+      'startDate': c.startDate,
+      'endDate': c.endDate,
+    };
+    final edited = await outbox.editQueuedCreate(c.id, {
       'localId': c.id,
       'startNow': c.status == 'en cours',
-      'body': {
-        'name': c.name,
-        'startDate': c.startDate,
-        'endDate': c.endDate,
-      },
+      'body': body,
     });
+    if (edited) return;
+    if (statusChanged) {
+      await outbox.enqueueOrReplace(
+        clientMutationId: 'me-campaign-status:${c.id}',
+        entity: 'me_campaign',
+        operation: 'status',
+        payload: {
+          'id': c.id,
+          'name': c.name,
+          'body': {'status': c.status},
+        },
+      );
+    } else {
+      await outbox.enqueueOrReplace(
+        clientMutationId: 'me-campaign-update:${c.id}',
+        entity: 'me_campaign',
+        operation: 'update',
+        payload: {'id': c.id, 'body': body},
+      );
+    }
+    outbox.scheduleRetrySoon();
   }
 
   /// Renvoie `true` si le statut est gardé en file (hors ligne ou échec réseau).
@@ -1987,7 +2017,8 @@ class ProducerSpace extends GetxController {
     }
     await _persistSnapshotNow();
     if (c.id.startsWith('local:')) {
-      await updateLocalCampaignOutbox(campaigns[i >= 0 ? i : 0]);
+      await updateLocalCampaignOutbox(campaigns[i >= 0 ? i : 0],
+          statusChanged: true);
       return appOffline;
     }
     final mutationId = 'me-campaign-status:${c.id}';
@@ -2029,17 +2060,13 @@ class ProducerSpace extends GetxController {
     Get.find<OutboxService>().scheduleRetrySoon();
   }
 
-  /// Relit la liste serveur avant le POST. Sans cette liste, on n'envoie pas.
-  Future<bool> _readyToPost(String mutationId) async {
-    if (!Get.isRegistered<OutboxService>()) return true;
-    final outbox = Get.find<OutboxService>();
-    await outbox.noteSendAttempted(mutationId);
-    if (await outbox.knownBeforeReady(mutationId)) {
-      await outbox.notePostAttempted(mutationId);
-      return true;
-    }
-    outbox.retryAfterPanne();
-    return false;
+  /// Création directe sous le verrou de l'entrée (jamais en même temps que la
+  /// file), après lecture de la liste serveur. `null` : rien n'est parti, la
+  /// file reprendra.
+  Future<Map<String, dynamic>?> _sendCreate(
+      String mutationId, Future<Map<String, dynamic>> Function() post) async {
+    if (!Get.isRegistered<OutboxService>()) return post();
+    return Get.find<OutboxService>().sendCreateDirect(mutationId, post);
   }
 
   Future<void> patchFicheLocal(Map<String, dynamic> body) async {

@@ -145,7 +145,7 @@ class ProducerDetailController extends GetxController {
       await (await SharedPreferences.getInstance()).setString(
           _recordKey(id),
           jsonEncode({
-            'values': values,
+            'values': ReadCache.withoutCni(values),
             'pieces': pieces,
             'org': org,
           }));

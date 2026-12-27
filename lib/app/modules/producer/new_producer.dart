@@ -636,14 +636,24 @@ class NewProducerController extends GetxController {
       }
     }
 
+    // « POST tenté » noté avant l'appel, sous le verrou de l'entrée : une
+    // réponse perdue est relue avant tout renvoi (jamais un second dossier).
+    // `null` : déjà tenté sans réponse, la file reprend.
+    Future<Map<String, dynamic>?> createOnce() async {
+      final id = outboxMutationId;
+      if (id == null || !Get.isRegistered<OutboxService>()) {
+        return createDraft();
+      }
+      return Get.find<OutboxService>().sendCreateDirect<Map<String, dynamic>?>(
+          id, createDraft,
+          requireList: false);
+    }
+
     try {
       if (producersApi.canReachServer) {
         Map<String, dynamic>? remote;
         try {
-          if (outboxMutationId != null && Get.isRegistered<OutboxService>()) {
-            await Get.find<OutboxService>().noteSendAttempted(outboxMutationId);
-          }
-          remote = await createDraft();
+          remote = await createOnce();
         } on ApiException catch (e) {
           if (e.isRetryable &&
               outboxMutationId != null &&
@@ -671,7 +681,7 @@ class NewProducerController extends GetxController {
                 );
                 if (remote != null) return;
               }
-              remote = await createDraft();
+              remote = await createOnce();
             }, title: 'Dossier non enregistré', acceptNetworkAsSuccess: true);
             if (!created && remote == null) {
               saving.value = false;

@@ -14,7 +14,6 @@ import '../../routes/app_routes.dart';
 import '../../services/tenant_service.dart';
 import '../../widgets/choice_sheet.dart';
 import '../../widgets/tenant_avatar.dart';
-import '../../data/local/app_database.dart';
 import '../../services/auth_service.dart';
 import '../../services/api_client.dart';
 import '../../services/outbox_service.dart';
@@ -25,6 +24,7 @@ import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/auth_form.dart' show SenegalFlag;
 import '../../widgets/buttons.dart';
+import '../../widgets/account_exit_sheet.dart';
 import '../../widgets/confirm_sheet.dart';
 import '../../widgets/layout.dart';
 import 'shell.dart';
@@ -158,31 +158,9 @@ class _ProfileTabState extends State<ProfileTab> {
     showToast(tenant.name, icon: Symbols.apartment_rounded);
   }
 
-  Future<int> _unsentCount() async {
-    if (!Get.isRegistered<AppDatabase>()) return 0;
-    try {
-      final db = Get.find<AppDatabase>();
-      final session = Get.find<SessionService>();
-      final producer = session.appRole.value == AppRole.producer;
-      final account = producer ? session.producerAccountId : '';
-      var n = 0;
-      for (final e in await db.unfinishedOutbox()) {
-        if (await db.outboxVisibleTo(
-          entry: e,
-          producerSession: producer,
-          accountId: account,
-        )) {
-          n++;
-        }
-      }
-      return n;
-    } catch (_) {
-      return 0;
-    }
-  }
-
   Future<void> _logout() async {
-    var unsent = await _unsentCount();
+    final session = Get.find<SessionService>();
+    var unsent = (await session.unsentByOwner()).mine;
     if (unsent > 0) {
       final sendFirst = await confirmSheet(
         title: 'prod.logoutUnsentTitle'.tr,
@@ -203,22 +181,9 @@ class _ProfileTabState extends State<ProfileTab> {
         if (Get.isRegistered<OutboxService>()) {
           await Get.find<OutboxService>().flush();
         }
-        unsent = await _unsentCount();
       }
     }
-    final ok = await confirmSheet(
-      title: 'prod.logoutConfirm'.tr,
-      message: unsent > 0
-          ? (unsent == 1
-              ? 'prod.logoutConfirmUnsentOne'.tr
-              : 'prod.logoutConfirmUnsent'.trParams({'n': '$unsent'}))
-          : 'prod.logoutConfirmSub'.tr,
-      confirmLabel: 'prod.logoutConfirmCta'.tr,
-      icon: Symbols.logout_rounded,
-      destructive: true,
-    );
-    if (!ok) return;
-    final session = Get.find<SessionService>();
+    if (!await confirmAccountExit(await session.unsentByOwner())) return;
     final producer = session.appRole.value == AppRole.producer;
     // Le serveur ferme la session ; hors ligne, la session locale est
     // effacée quand même.
