@@ -220,7 +220,9 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
         if (producerId != null && producerId.isNotEmpty) {
           apiPlots = await svc.plotsForProducer(producerId);
         }
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[ERROR][ProducerPlotsMap.plots] $e');
+      }
 
       if (!mounted || gen != _bootGen) return;
       final parsed = _extractPoints(summary, stats, apiPlots);
@@ -353,7 +355,9 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
       _map.fitCamera(
         CameraFit.bounds(bounds: bounds, padding: const EdgeInsets.all(48)),
       );
-    } catch (_) {}
+    } catch (_) {
+      // Carte pas encore prête : le cadrage sera retenté au prochain affichage.
+    }
   }
 
   LatLng get _center {

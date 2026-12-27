@@ -17,6 +17,11 @@ abstract final class OutboxRetry {
         m.contains('TIMEOUT') ||
         m.contains('SOCKET') ||
         m.contains('CONNECTION') ||
+        m.contains('RATE_LIMITED') ||
+        m.contains('HTTP_429') ||
+        m.contains('HTTP_5') ||
+        m.contains(' 429') ||
+        m.contains('(429') ||
         isMissingWriteRoute('', message);
   }
 

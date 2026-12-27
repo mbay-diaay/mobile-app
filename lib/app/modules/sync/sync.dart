@@ -12,7 +12,9 @@ import '../../routes/app_routes.dart';
 import '../../services/network_service.dart';
 import '../../services/outbox_service.dart';
 import '../../services/session_service.dart';
+import '../producer/producer_detail.dart' show ProducerDetailController;
 import '../producer_space/unconfirmed_panel.dart';
+import '../tech/tech_field_pages.dart' show TechDossierDetailPage;
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
@@ -271,6 +273,7 @@ class SyncView extends GetView<SyncController> {
               final issues = s.toFix.toList();
               final pending = s.pending.toList();
               final sentItems = s.recentSent.toList();
+              final refusedItems = s.recentRefused.toList();
               final online = controller.net.online.value;
               final outbox = Get.isRegistered<OutboxService>()
                   ? Get.find<OutboxService>()
@@ -306,24 +309,51 @@ class SyncView extends GetView<SyncController> {
                         decoration: BoxDecoration(
                             color: AppColors.redSoft,
                             borderRadius: BorderRadius.circular(20)),
-                        child: Row(children: [
-                          const IconTile(Symbols.error_rounded,
-                              size: 36,
-                              radius: 12,
-                              bg: AppColors.coral,
-                              fg: AppColors.maroon,
-                              iconSize: 18),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                                (outbox?.deadCount.value ?? 0) > 0
-                                    ? 'sync.deadHint'.tr
-                                    : 'sync.retryHint'.tr,
-                                style: jakarta(12.5,
-                                    weight: FontWeight.w700,
-                                    color: AppColors.maroon)),
-                          ),
-                        ]),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(children: [
+                              const IconTile(Symbols.error_rounded,
+                                  size: 36,
+                                  radius: 12,
+                                  bg: AppColors.coral,
+                                  fg: AppColors.maroon,
+                                  iconSize: 18),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                    (outbox?.deadCount.value ?? 0) > 0
+                                        ? 'sync.deadHint'.tr
+                                        : 'sync.retryHint'.tr,
+                                    style: jakarta(12.5,
+                                        weight: FontWeight.w700,
+                                        color: AppColors.maroon)),
+                              ),
+                            ]),
+                            if ((outbox?.deadCount.value ?? 0) > 0 ||
+                                (outbox?.errorCount.value ?? 0) > 0) ...[
+                              const SizedBox(height: 10),
+                              Pressable(
+                                onTap: () async {
+                                  if (outbox == null) return;
+                                  await outbox.retryBlocked();
+                                  await s.refreshPendingFromOutbox();
+                                },
+                                child: Container(
+                                  height: 40,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                      color: AppColors.forest,
+                                      borderRadius: BorderRadius.circular(12)),
+                                  child: Text('common.retry'.tr,
+                                      style: jakarta(13,
+                                          weight: FontWeight.w800,
+                                          color: Colors.white)),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
                     ),
                   ],
@@ -404,7 +434,56 @@ class SyncView extends GetView<SyncController> {
                                     item: it,
                                     last: i == visiblePending.length - 1 &&
                                         !pendMore,
-                                    state: !online ? 0 : (i < done ? 2 : 1)),
+                                    state: !online ? 0 : (i < done ? 2 : 1),
+                                    onSendAnyway: it.unsure &&
+                                            it.mutationId != null &&
+                                            outbox != null
+                                        ? () async {
+                                            await outbox.forceResendUnsure(
+                                                it.mutationId!);
+                                            await s.refreshPendingFromOutbox();
+                                          }
+                                        : null,
+                                    onAlreadyReceived: it.unsure &&
+                                            it.mutationId != null &&
+                                            outbox != null
+                                        ? () async {
+                                            await outbox.markUnsureReceived(
+                                                it.mutationId!);
+                                            await s.refreshPendingFromOutbox();
+                                          }
+                                        : null,
+                                    onRetakePhoto: it.photoIssue
+                                        ? () async {
+                                            final found =
+                                                await s.producerForPhotoIssue(
+                                              clientCode: it.clientCode,
+                                              mutationId: it.mutationId,
+                                            );
+                                            if (found != null) {
+                                              Get.toNamed(Routes.producer,
+                                                  arguments: found);
+                                            }
+                                          }
+                                        : null,
+                                    onConfirmDossier: it.dossierConfirm &&
+                                            it.mutationId != null &&
+                                            outbox != null
+                                        ? () async {
+                                            await outbox.confirmFoundDossier(
+                                                it.mutationId!);
+                                            await s.refreshPendingFromOutbox();
+                                          }
+                                        : null,
+                                    onRejectDossier: it.dossierConfirm &&
+                                            it.mutationId != null &&
+                                            outbox != null
+                                        ? () async {
+                                            await outbox.rejectFoundDossier(
+                                                it.mutationId!);
+                                            await s.refreshPendingFromOutbox();
+                                          }
+                                        : null),
                             ]);
                           },
                         ),
@@ -416,6 +495,43 @@ class SyncView extends GetView<SyncController> {
                         loading: pendPage.loadingMore.value,
                         onLoadMore: () => pendPage.loadMore(pending.length),
                       ),
+                  ],
+                  if (refusedItems.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    _SectionTitle(
+                        count: refusedItems.length,
+                        label: 'sync.refusedSection'.tr,
+                        bg: AppColors.coral,
+                        fg: AppColors.maroon),
+                    const SizedBox(height: 8),
+                    FadeSlideIn(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 2),
+                        decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20)),
+                        child: Column(children: [
+                          for (final (i, it) in refusedItems.indexed)
+                            _PendingRow(
+                                item: it,
+                                last: i == refusedItems.length - 1,
+                                state: 3,
+                                onFix: it.refusedEdit && it.fixTarget != null
+                                    ? () => _openFix(s, it.fixTarget!)
+                                    : null,
+                                onAbandon: it.refusedEdit &&
+                                        it.mutationId != null &&
+                                        outbox != null
+                                    ? () async {
+                                        await outbox
+                                            .abandonRefused(it.mutationId!);
+                                        await s.refreshPendingFromOutbox();
+                                      }
+                                    : null),
+                        ]),
+                      ),
+                    ),
                   ],
                   if (sentItems.isNotEmpty) ...[
                     const SizedBox(height: 12),
@@ -449,6 +565,51 @@ class SyncView extends GetView<SyncController> {
         ]),
       ),
     );
+  }
+}
+
+/// Ouvre l'écran où corriger une saisie refusée par le serveur.
+void _openFix(SessionService s, String target) {
+  final sep = target.indexOf(':');
+  final kind = sep < 0 ? target : target.substring(0, sep);
+  final arg = sep < 0 ? '' : target.substring(sep + 1);
+  switch (kind) {
+    case 'producer' || 'producerPlots':
+      final p = s.producerForAnyCode(arg);
+      if (p == null) return;
+      Get.toNamed(Routes.producer, arguments: p);
+      // Parcelle refusée : la fiche s'ouvre sur l'onglet Parcelles.
+      if (kind == 'producerPlots') {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (Get.isRegistered<ProducerDetailController>()) {
+            Get.find<ProducerDetailController>().tab.value = 1;
+          }
+        });
+      }
+    case 'dossier':
+      Get.to(() => TechDossierDetailPage(id: arg));
+    case 'prices':
+      Get.toNamed(Routes.techPrices);
+    case 'operations':
+      Get.toNamed(Routes.techOperations);
+    case 'assist':
+      Get.toNamed(Routes.techAssist);
+    case 'profile':
+      Get.toNamed(Routes.accountEdit);
+    case 'settings':
+      Get.toNamed(Routes.accountSettings);
+    case 'fiche':
+      Get.toNamed(Routes.accountFiche);
+    case 'myDossier':
+      Get.toNamed(Routes.producerDossier);
+    case 'myPlots':
+      Get.toNamed(Routes.producerPlotsMap);
+    case 'campaigns':
+      Get.toNamed(Routes.producerCampaigns);
+    case 'plans':
+      Get.toNamed(Routes.producerPlans);
+    case 'finances':
+      Get.toNamed(Routes.producerFinances);
   }
 }
 
@@ -525,11 +686,28 @@ class _IssueCard extends StatelessWidget {
 
 /// state : 0 = en attente (hors ligne), 1 = en cours, 2 = envoyé.
 class _PendingRow extends StatelessWidget {
-  const _PendingRow(
-      {required this.item, required this.last, required this.state});
+  const _PendingRow({
+    required this.item,
+    required this.last,
+    required this.state,
+    this.onSendAnyway,
+    this.onAlreadyReceived,
+    this.onRetakePhoto,
+    this.onConfirmDossier,
+    this.onRejectDossier,
+    this.onFix,
+    this.onAbandon,
+  });
   final PendingItem item;
   final bool last;
   final int state;
+  final Future<void> Function()? onSendAnyway;
+  final Future<void> Function()? onAlreadyReceived;
+  final VoidCallback? onRetakePhoto;
+  final Future<void> Function()? onConfirmDossier;
+  final Future<void> Function()? onRejectDossier;
+  final VoidCallback? onFix;
+  final Future<void> Function()? onAbandon;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -538,28 +716,112 @@ class _PendingRow extends StatelessWidget {
             border: last
                 ? null
                 : const Border(bottom: BorderSide(color: AppColors.divider))),
-        child: Row(children: [
-          Sym(item.icon, size: 18, color: AppColors.muted),
-          const SizedBox(width: 10),
-          Expanded(
-              child: Text(item.label,
-                  style: jakarta(12, weight: FontWeight.w600))),
-          AnimatedSwitcher(
-            duration: Motion.medium,
-            transitionBuilder: (w, a) => ScaleTransition(
-                scale: CurvedAnimation(parent: a, curve: Curves.elasticOut),
-                child: w),
-            child: switch (state) {
-              2 => const Icon(Symbols.check_circle_rounded,
-                  key: ValueKey(2), size: 18, color: AppColors.green, fill: 1),
-              1 => const Spin(
-                  key: ValueKey(1),
-                  child: Icon(Symbols.progress_activity_rounded,
-                      size: 18, color: AppColors.forest)),
-              _ => const Icon(Symbols.schedule_rounded,
-                  key: ValueKey(0), size: 18, color: AppColors.gray),
-            },
-          ),
-        ]),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              Sym(item.icon, size: 18, color: AppColors.muted),
+              const SizedBox(width: 10),
+              Expanded(
+                  child: Text(item.label,
+                      style: jakarta(12, weight: FontWeight.w600))),
+              AnimatedSwitcher(
+                duration: Motion.medium,
+                transitionBuilder: (w, a) => ScaleTransition(
+                    scale: CurvedAnimation(parent: a, curve: Curves.elasticOut),
+                    child: w),
+                child: switch (state) {
+                  3 => const Icon(Symbols.cancel_rounded,
+                      key: ValueKey(3),
+                      size: 18,
+                      color: AppColors.coral,
+                      fill: 1),
+                  2 => const Icon(Symbols.check_circle_rounded,
+                      key: ValueKey(2),
+                      size: 18,
+                      color: AppColors.green,
+                      fill: 1),
+                  1 => const Spin(
+                      key: ValueKey(1),
+                      child: Icon(Symbols.progress_activity_rounded,
+                          size: 18, color: AppColors.forest)),
+                  _ => const Icon(Symbols.schedule_rounded,
+                      key: ValueKey(0), size: 18, color: AppColors.gray),
+                },
+              ),
+            ]),
+            if (onSendAnyway != null ||
+                onAlreadyReceived != null ||
+                onRetakePhoto != null ||
+                onConfirmDossier != null ||
+                onRejectDossier != null ||
+                onFix != null ||
+                onAbandon != null) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 12,
+                runSpacing: 6,
+                children: [
+                  if (onSendAnyway != null)
+                    Pressable(
+                      onTap: () => onSendAnyway!(),
+                      child: Text('offline.sendAnyway'.tr,
+                          style: jakarta(12,
+                              weight: FontWeight.w800,
+                              color: AppColors.forest)),
+                    ),
+                  if (onAlreadyReceived != null)
+                    Pressable(
+                      onTap: () => onAlreadyReceived!(),
+                      child: Text('offline.markReceived'.tr,
+                          style: jakarta(12,
+                              weight: FontWeight.w700,
+                              color: AppColors.inkSoft)),
+                    ),
+                  if (onRetakePhoto != null)
+                    Pressable(
+                      onTap: onRetakePhoto,
+                      child: Text('offline.retakeCni'.tr,
+                          style: jakarta(12,
+                              weight: FontWeight.w800,
+                              color: AppColors.forest)),
+                    ),
+                  if (onConfirmDossier != null)
+                    Pressable(
+                      onTap: () => onConfirmDossier!(),
+                      child: Text('offline.dossierThisOne'.tr,
+                          style: jakarta(12,
+                              weight: FontWeight.w800,
+                              color: AppColors.forest)),
+                    ),
+                  if (onRejectDossier != null)
+                    Pressable(
+                      onTap: () => onRejectDossier!(),
+                      child: Text('offline.dossierNotThis'.tr,
+                          style: jakarta(12,
+                              weight: FontWeight.w700,
+                              color: AppColors.inkSoft)),
+                    ),
+                  if (onFix != null)
+                    Pressable(
+                      onTap: onFix,
+                      child: Text('Corriger',
+                          style: jakarta(12,
+                              weight: FontWeight.w800,
+                              color: AppColors.forest)),
+                    ),
+                  if (onAbandon != null)
+                    Pressable(
+                      onTap: () => onAbandon!(),
+                      child: Text('Abandonner',
+                          style: jakarta(12,
+                              weight: FontWeight.w700,
+                              color: AppColors.inkSoft)),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
       );
 }

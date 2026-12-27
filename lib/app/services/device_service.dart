@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -74,6 +73,18 @@ class DeviceService {
     }
   }
 
+  /// Type `android|ios` exigé par le contrat. Le web n'a pas de valeur dédiée :
+  /// le navigateur iOS envoie `ios`, les autres `android`. macOS debug envoie `ios`.
+  static String get apiDeviceType {
+    if (kIsWeb) {
+      return defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android';
+    }
+    return switch (defaultTargetPlatform) {
+      TargetPlatform.iOS || TargetPlatform.macOS => 'ios',
+      _ => 'android',
+    };
+  }
+
   /// Bloc `device` pour `POST /auth/phone/sign-in` (spec application-mobile).
   /// GPS optionnel : refus / indispo → connexion sans coordonnées.
   static Future<Map<String, dynamic>> buildSignInDevice({
@@ -85,24 +96,20 @@ class DeviceService {
             : null) ??
         await loadInstallationId(appSecureStorage);
 
-    String type = 'android';
+    final type = apiDeviceType;
     String model = 'unknown';
-    String osVersion = 'unknown';
-    if (!kIsWeb) {
-      if (Platform.isIOS) {
-        type = 'ios';
-        model = 'iOS';
-        osVersion = Platform.operatingSystemVersion;
-      } else if (Platform.isAndroid) {
-        type = 'android';
-        model = 'Android';
-        osVersion = Platform.operatingSystemVersion;
-      } else if (Platform.isMacOS) {
-        // Debug desktop : l’API n’accepte que android|ios → on signale ios.
-        type = 'ios';
-        model = 'macOS-debug';
-        osVersion = Platform.operatingSystemVersion;
-      }
+    String osVersion = defaultTargetPlatform.name;
+    if (kIsWeb) {
+      model = 'Navigateur';
+      osVersion = 'web ${defaultTargetPlatform.name}';
+    } else if (defaultTargetPlatform == TargetPlatform.iOS) {
+      model = 'iOS';
+    } else if (defaultTargetPlatform == TargetPlatform.android) {
+      model = 'Android';
+    } else if (defaultTargetPlatform == TargetPlatform.macOS) {
+      // Debug desktop : l'API n'accepte que android|ios, on signale ios.
+      model = 'macOS-debug';
+      osVersion = 'macOS';
     }
 
     final body = <String, dynamic>{
@@ -140,13 +147,17 @@ class DeviceService {
   Future<void> register() async {
     final installationId = _client.installationId;
     if (installationId == null || !_client.hasSession) return;
-    // Seed / producteur local : pas d’appel appareil (jeton `local:`).
+    // Seed / producteur local : pas d'appel appareil (jeton `local:`).
     if (_client.isLocalSession || _client.protectSeedSession) return;
     try {
+      final platform = apiDeviceType;
       final data = await _client.post('/devices/register', body: {
         'installationId': installationId,
-        if (Platform.isAndroid || Platform.isIOS)
-          'platform': Platform.isAndroid ? 'android' : 'ios',
+        if (!kIsWeb &&
+            (defaultTargetPlatform == TargetPlatform.android ||
+                defaultTargetPlatform == TargetPlatform.iOS))
+          'platform': platform,
+        if (kIsWeb) 'platform': platform,
         'appVersion': kAppVersion,
       });
       final result = DeviceRegistration.fromJson(data as Map<String, dynamic>);

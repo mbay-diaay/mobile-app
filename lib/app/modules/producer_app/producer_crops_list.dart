@@ -72,10 +72,14 @@ class _ProducerCropsListPageState extends State<ProducerCropsListPage> {
       if (!appOffline) {
         try {
           plans = await svc.plans().timeout(const Duration(seconds: 12));
-        } catch (_) {}
+        } catch (e) {
+          debugPrint('[ERROR][ProducerCropsList.plans] $e');
+        }
         try {
           stats = await svc.stats().timeout(const Duration(seconds: 12));
-        } catch (_) {}
+        } catch (e) {
+          debugPrint('[ERROR][ProducerCropsList.stats] $e');
+        }
       }
       if (plans.isEmpty) plans = await _localPlans();
       final built = _fromPlans(plans);

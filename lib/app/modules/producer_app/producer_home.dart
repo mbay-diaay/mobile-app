@@ -11,6 +11,7 @@ import '../../data/producer_seed.dart';
 import '../../routes/app_routes.dart';
 import '../../services/auth_service.dart';
 import '../../services/session_service.dart';
+import '../../widgets/account_exit_sheet.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/floating_nav.dart';
@@ -77,8 +78,14 @@ class ProducerHomeController extends GetxController {
       Get.back();
       return;
     }
+    final session = Get.find<SessionService>();
+    final unsent = await session.unsentByOwner();
+    if ((unsent.mine > 0 || unsent.others > 0) &&
+        !await confirmAccountExit(unsent)) {
+      return;
+    }
     await Get.find<AuthService>().logout();
-    await Get.find<SessionService>().revoke();
+    await session.revoke();
     Get.offAllNamed(Routes.roleGate);
   }
 }

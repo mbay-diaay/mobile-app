@@ -46,7 +46,7 @@ class _TechAlertsPageState extends State<TechAlertsPage> {
         _fromCache = true;
         _error = null;
       } else {
-        _error = e.isNetwork ? null : e.userMessage;
+        _error = e.isRetryable ? null : e.userMessage;
       }
     } finally {
       if (mounted) setState(() => _loading = false);

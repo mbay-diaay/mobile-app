@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -16,8 +15,10 @@ import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../core/phone_sn.dart';
 import '../../data/local/app_database.dart';
+import '../../io/local_fs.dart';
 import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
+import '../../services/dossier_put.dart';
 import '../../services/offline.dart';
 import '../../services/outbox_service.dart';
 import '../../services/producer_me_service.dart';
@@ -239,7 +240,7 @@ String _date(String iso) {
 
 // ───────────────────────────── contrôleur
 
-class _DossierController extends GetxController {
+class MyDossierController extends GetxController {
   final loading = true.obs;
   final error = RxnString();
   final items = <Dossier>[].obs;
@@ -255,12 +256,33 @@ class _DossierController extends GetxController {
   String scoopId = '';
   Map<String, dynamic> me = const {};
 
+  /// Données relues depuis le téléphone (hors ligne ou échec réseau).
+  final fromPhone = false.obs;
+
   Dossier? get current => items.isEmpty ? null : items.first;
+  Worker? _refusals;
 
   @override
   void onInit() {
     super.onInit();
     load();
+    if (Get.isRegistered<OutboxService>()) {
+      _refusals = ever(Get.find<OutboxService>().queueRefusal, onQueueRefusal);
+    }
+  }
+
+  @override
+  void onClose() {
+    _refusals?.dispose();
+    super.onClose();
+  }
+
+  /// Modification refusée par la file : la page reprend le dossier du
+  /// serveur tout de suite (le motif est affiché par l'app).
+  Future<void> onQueueRefusal(OutboxRefusal? r) async {
+    final id = r?.dossierId;
+    if (id == null || items.every((d) => d.id != id)) return;
+    await load();
   }
 
   Future<void> load() async {
@@ -268,6 +290,7 @@ class _DossierController extends GetxController {
     error.value = null;
     if (appOffline) {
       await _restoreLocal();
+      fromPhone.value = true;
       loading.value = false;
       return;
     }
@@ -299,7 +322,9 @@ class _DossierController extends GetxController {
                 if (m[k] != null) pending.add('${m[k]}');
               }
             }
-          } catch (_) {}
+          } catch (_) {
+            // Payload illisible : on ignore cette ligne, sans bloquer la file.
+          }
         }
       }
       final keepLocal = [
@@ -317,11 +342,15 @@ class _DossierController extends GetxController {
         try {
           orgs.assignAll(
               await Get.find<AuthService>().listPublicOrganisations(scoopId));
-        } catch (_) {}
+        } catch (e) {
+          debugPrint('[ERROR][DossierController.orgs] $e');
+        }
       }
+      fromPhone.value = false;
       await _persistLocal();
     } on ApiException catch (e) {
       final ok = await _restoreLocal();
+      fromPhone.value = ok;
       if (!ok) error.value = e.userMessage;
     } finally {
       loading.value = false;
@@ -345,7 +374,7 @@ class _DossierController extends GetxController {
             'scoopId': scoopId,
           }));
     } catch (e) {
-      debugPrint('[ERROR][_DossierController._persistLocal] $e');
+      debugPrint('[ERROR][MyDossierController._persistLocal] $e');
     }
   }
 
@@ -362,7 +391,7 @@ class _DossierController extends GetxController {
       scoopId = '${m['scoopId'] ?? scoopId}';
       return items.isNotEmpty || me.isNotEmpty;
     } catch (e) {
-      debugPrint('[ERROR][_DossierController._restoreLocal] $e');
+      debugPrint('[ERROR][MyDossierController._restoreLocal] $e');
       return false;
     }
   }
@@ -375,7 +404,9 @@ class _DossierController extends GetxController {
     }
     try {
       pieces.assignAll(await _me.dossierPieces(c.id));
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[ERROR][DossierController._loadPieces] $e');
+    }
   }
 
   /// Nombre de pièces (liste chargée, sinon les identifiants du dossier).
@@ -402,7 +433,7 @@ class _DossierController extends GetxController {
       return;
     }
     if (file == null) return;
-    if (await File(file.path).length() > _maxPieceBytes) {
+    if (await localFileLength(file.path) > _maxPieceBytes) {
       showToast('Image trop lourde : 5 Mo au plus',
           icon: Symbols.error_rounded);
       return;
@@ -438,6 +469,15 @@ class _DossierController extends GetxController {
         await Get.find<OutboxService>().markSent('dossier-doc:${c.id}:$kind');
       }
     } on ApiException catch (e) {
+      if (e.isRetryable) {
+        showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+        return;
+      }
+      // Refusée : le motif est affiché ici, la pièce ne repart pas en file.
+      if (OutboxService.isRefusal(e) && Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>()
+            .dropAfterDirectRefusal('dossier-doc:${c.id}:$kind', e.userMessage);
+      }
       showToast(
           e.code == 'DOSSIER_PIECES_LIMIT'
               ? '6 pièces au plus par dossier'
@@ -494,29 +534,48 @@ class _DossierController extends GetxController {
     };
   }
 
-  Future<bool> save(Map<String, dynamic> draft) async {
+  /// Enregistre puis renvoie le message à afficher une fois le formulaire
+  /// fermé, ou `null` si l'enregistrement a échoué.
+  Future<String?> save(Map<String, dynamic> draft) async {
     final c = current;
+    final before = c?.raw['draft'];
     try {
       if (c != null && c.editable) {
-        c.raw['draft'] = draft;
+        c.raw['draft'] = applyDossierEditLocally(c.draft, draft);
         items.refresh();
         await _persistLocal();
-        if (Get.isRegistered<OutboxService>()) {
+        final mutationId = 'dossier-update:${c.id}';
+        final queued = Get.isRegistered<OutboxService>();
+        if (queued) {
           await Get.find<OutboxService>().enqueueOrReplace(
-            clientMutationId: 'dossier-update:${c.id}',
+            clientMutationId: mutationId,
             entity: 'dossier',
             operation: 'update',
-            payload: {'dossierId': c.id, 'draft': draft},
+            payload: {
+              'dossierId': c.id,
+              'draft': draft,
+              'firstName':
+                  '${c.draft['firstName'] ?? draft['firstName'] ?? ''}',
+              'lastName': '${c.draft['lastName'] ?? draft['lastName'] ?? ''}',
+            },
           );
         }
         if (!appOffline &&
             !c.id.startsWith('local:') &&
-            !(Get.isRegistered<OutboxService>() &&
+            !(queued &&
                 await Get.find<OutboxService>()
-                    .mutationHeldForAccount('dossier-update:${c.id}'))) {
-          await _me.updateDossier(c.id, draft);
-          if (Get.isRegistered<OutboxService>()) {
-            await Get.find<OutboxService>().markSent('dossier-update:${c.id}');
+                    .mutationHeldForAccount(mutationId))) {
+          // Après un envoi de la file en cours, avec toutes les saisies en attente.
+          if (queued) {
+            await Get.find<OutboxService>().sendOpen(mutationId, (open) async {
+              await _me.updateDossier(
+                  c.id,
+                  open['draft'] is Map
+                      ? Map<String, dynamic>.from(open['draft'] as Map)
+                      : draft);
+            });
+          } else {
+            await _me.updateDossier(c.id, draft);
           }
           await load();
         }
@@ -524,7 +583,7 @@ class _DossierController extends GetxController {
         if (scoopId.isEmpty) {
           showToast('Coopérative introuvable sur votre compte',
               icon: Symbols.error_rounded);
-          return false;
+          return null;
         }
         final localId = 'local:${const Uuid().v4()}';
         items.insert(
@@ -548,12 +607,34 @@ class _DossierController extends GetxController {
             !(Get.isRegistered<OutboxService>() &&
                 await Get.find<OutboxService>()
                     .mutationHeldForAccount(localId))) {
-          final created =
-              await _me.createDossier(scoopId: scoopId, draft: draft);
-          final remoteId = '${created['id'] ?? ''}';
-          if (remoteId.isNotEmpty && Get.isRegistered<SessionService>()) {
-            Get.find<SessionService>().reconcileLocalId(localId, remoteId);
+          // Sous le verrou de l'entrée, « POST tenté » noté avant l'appel :
+          // la file ne renvoie pas une création à la réponse perdue.
+          Future<Map<String, dynamic>> post() async {
+            final created =
+                await _me.createDossier(scoopId: scoopId, draft: draft);
+            final remoteId = '${created['id'] ?? ''}';
+            if (remoteId.isNotEmpty && Get.isRegistered<SessionService>()) {
+              Get.find<SessionService>().reconcileLocalId(localId, remoteId);
+            }
+            if (Get.isRegistered<OutboxService>()) {
+              await Get.find<OutboxService>().updatePayload(localId, {
+                'scoopId': scoopId,
+                'draft': draft,
+                'localId': localId,
+                if (remoteId.isNotEmpty) 'dossierId': remoteId,
+              });
+              if (remoteId.isNotEmpty) {
+                await Get.find<OutboxService>().markSent(localId);
+              }
+            }
+            return created;
           }
+
+          final created = Get.isRegistered<OutboxService>()
+              ? await Get.find<OutboxService>().sendCreateDirect(localId, post)
+              : await post();
+          if (created == null) return 'offline.kept'.tr;
+          final remoteId = '${created['id'] ?? ''}';
           if (remoteId.isNotEmpty) {
             final i = items.indexWhere((d) => d.id == localId);
             final raw = <String, dynamic>{
@@ -569,17 +650,6 @@ class _DossierController extends GetxController {
             }
             await _persistLocal();
           }
-          if (Get.isRegistered<OutboxService>()) {
-            await Get.find<OutboxService>().updatePayload(localId, {
-              'scoopId': scoopId,
-              'draft': draft,
-              'localId': localId,
-              if (remoteId.isNotEmpty) 'dossierId': remoteId,
-            });
-            if (remoteId.isNotEmpty) {
-              await Get.find<OutboxService>().markSent(localId);
-            }
-          }
           await load();
           if (remoteId.isNotEmpty &&
               items.every((d) => d.id != remoteId && d.id != localId)) {
@@ -594,16 +664,17 @@ class _DossierController extends GetxController {
           }
         }
       }
-      showToast(appOffline ? 'offline.kept'.tr : 'Dossier enregistré',
-          icon: Symbols.check_circle_rounded);
-      return true;
+      return appOffline ? 'offline.kept'.tr : 'Dossier enregistré';
     } on ApiException catch (e) {
-      if (e.isNetwork) {
-        showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
-        return true;
+      if (e.isRetryable) return 'offline.kept'.tr;
+      // Refusée : le dossier reprend son état d'avant cette saisie.
+      if (c != null && c.editable && OutboxService.isRefusal(e)) {
+        c.raw['draft'] = before;
+        items.refresh();
+        await _persistLocal();
       }
       showToast(e.userMessage, icon: Symbols.error_rounded);
-      return false;
+      return null;
     }
   }
 
@@ -631,6 +702,31 @@ class _DossierController extends GetxController {
         showToast('offline.awaitAccount'.tr, icon: Symbols.cloud_off_rounded);
         return;
       }
+      if (Get.isRegistered<OutboxService>()) {
+        final pendingDocs = [
+          for (final e in await Get.find<AppDatabase>().unfinishedOutbox())
+            if (e.entity == 'dossier_document') e
+        ];
+        var photosPending = false;
+        for (final e in pendingDocs) {
+          try {
+            final payload = jsonDecode(e.payloadJson);
+            if (payload is Map && '${payload['dossierId'] ?? ''}' == c.id) {
+              photosPending = true;
+              break;
+            }
+          } catch (_) {
+            // Payload illisible : on bloque la soumission plutôt que d'envoyer trop tôt.
+            photosPending = true;
+            break;
+          }
+        }
+        if (photosPending) {
+          showToast('Envoyez d\'abord les photos de la CNI',
+              icon: Symbols.error_rounded);
+          return;
+        }
+      }
       await _me.submitDossier(c.id);
       if (Get.isRegistered<OutboxService>()) {
         await Get.find<OutboxService>().markSent('dossier-submit:${c.id}');
@@ -639,6 +735,10 @@ class _DossierController extends GetxController {
       showToast('Dossier envoyé à la coopérative',
           icon: Symbols.check_circle_rounded);
     } on ApiException catch (e) {
+      if (e.isRetryable) {
+        showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+        return;
+      }
       final d = e.details;
       final list = d is Map ? d['issues'] : null;
       if (list is List && list.isNotEmpty) {
@@ -663,7 +763,7 @@ class MyDossierView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = Get.put(_DossierController());
+    final c = Get.put(MyDossierController());
     return StatusBarStyle(
       dark: true,
       child: Scaffold(
@@ -725,6 +825,7 @@ class MyDossierView extends StatelessWidget {
                           d: d,
                           orgName: c.orgName,
                           docs: c.pieceCount,
+                          fromPhone: c.fromPhone.value,
                           onEdit: d.editable ? () => _openForm(c) : null,
                         ),
                       ),
@@ -769,7 +870,7 @@ class MyDossierView extends StatelessWidget {
     );
   }
 
-  static Future<void> _openForm(_DossierController c) async => Get.to<void>(
+  static Future<void> _openForm(MyDossierController c) async => Get.to<void>(
         () => _DossierForm(controller: c),
         transition: Transition.cupertino,
         duration: Motion.page,
@@ -1014,9 +1115,11 @@ class _InfoPanel extends StatelessWidget {
       {required this.d,
       required this.orgName,
       required this.docs,
+      required this.fromPhone,
       this.onEdit});
   final Dossier d;
   final int docs;
+  final bool fromPhone;
   final String Function(String id) orgName;
   final VoidCallback? onEdit;
 
@@ -1051,7 +1154,9 @@ class _InfoPanel extends StatelessWidget {
       (
         Symbols.id_card_rounded,
         'CNI',
-        cni.length > 4 ? '•••• ${cni.substring(cni.length - 4)}' : cni
+        cni.isEmpty
+            ? cniFicheMissingLabel(fromPhone: fromPhone)
+            : (cni.length > 4 ? '•••• ${cni.substring(cni.length - 4)}' : cni)
       ),
       (Symbols.location_on_rounded, 'Village', d.field('village')),
       (
@@ -1119,7 +1224,7 @@ class _InfoPanel extends StatelessWidget {
 /// « Mes pièces » : le producteur dépose lui-même CNI, photo, justificatif.
 class _PiecesPanel extends StatelessWidget {
   const _PiecesPanel({required this.c, required this.editable});
-  final _DossierController c;
+  final MyDossierController c;
   final bool editable;
 
   Future<void> _add(String kind, String label) async {
@@ -1490,7 +1595,7 @@ class _IssuesBox extends StatelessWidget {
 
 class _DossierForm extends StatefulWidget {
   const _DossierForm({required this.controller});
-  final _DossierController controller;
+  final MyDossierController controller;
 
   @override
   State<_DossierForm> createState() => _DossierFormState();
@@ -1504,7 +1609,8 @@ class _DossierFormState extends State<_DossierForm> {
       text: '${init['phone'] ?? ''}'.isEmpty
           ? ''
           : PhoneSn.format('${init['phone']}'));
-  late final cni = TextEditingController(text: '${init['cni'] ?? ''}');
+  late final cni = TextEditingController(
+      text: isCompleteCni(init['cni']) ? '${init['cni']}' : '');
   late final village = TextEditingController(text: '${init['village'] ?? ''}');
   late final age = TextEditingController(
       text: init['age'] is num ? '${(init['age'] as num).round()}' : '');
@@ -1603,7 +1709,7 @@ class _DossierFormState extends State<_DossierForm> {
       error = bad = null;
       _busy = true;
     });
-    final ok = await widget.controller.save({
+    final typed = <String, dynamic>{
       'firstName': first.text.trim(),
       'lastName': last.text.trim(),
       'sex': sex,
@@ -1614,9 +1720,20 @@ class _DossierFormState extends State<_DossierForm> {
       'village': village.text.trim(),
       'orgId': orgId,
       'createMember': createMember,
-    });
-    if (ok) {
-      Get.back<void>();
+    };
+    final editing = widget.controller.current?.editable == true;
+    final message = await widget.controller.save(editing
+        ? buildDossierEditDraft(
+            draft: init,
+            typed: typed,
+            cniUnknown: !isCompleteCni(init['cni']),
+          )
+        : typed);
+    if (message != null) {
+      final kept = message == 'offline.kept'.tr;
+      closeThenToast(message,
+          icon:
+              kept ? Symbols.cloud_off_rounded : Symbols.check_circle_rounded);
       return;
     }
     if (mounted) setState(() => _busy = false);
@@ -1740,7 +1857,9 @@ class _DossierFormState extends State<_DossierForm> {
         FormInputBox(
           controller: cni,
           label: 'N° de carte d\'identité (CNI)',
-          hint: '13 chiffres',
+          hint: isCompleteCni(init['cni'])
+              ? '13 chiffres'
+              : cniFormHint(fromPhone: widget.controller.fromPhone.value),
           monoFont: true,
           error: bad == 'cni',
           keyboard: TextInputType.number,

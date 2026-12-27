@@ -14,6 +14,13 @@ String _today() => DateTime.now().toIso8601String().substring(0, 10);
 
 String _s(dynamic v) => v == null ? '' : v.toString().trim();
 
+/// Affiche le n° masqué : le cache et l'écran ne gardent pas le numéro entier.
+String _cniLabel(dynamic v) {
+  final digits = _s(v).replaceAll(RegExp(r'\D'), '');
+  if (digits.length >= 13) return '•••• ${digits.substring(digits.length - 4)}';
+  return _s(v).isEmpty ? '—' : _s(v);
+}
+
 num _n(dynamic v) => v is num ? v : num.tryParse(_s(v)) ?? 0;
 
 const _months = [
@@ -59,6 +66,9 @@ void _toastError(ApiException e) =>
 
 void _toastOk(String m) => showToast(m, icon: Symbols.check_circle_rounded);
 
+/// Issue d'une écriture : refusée, reçue par le serveur, ou gardée sur le téléphone.
+enum _Write { failed, sent, kept }
+
 /// Écriture hub : file d'abord, puis tentative réseau.
 Future<bool> _queueHttp({
   required String mutationId,
@@ -66,7 +76,34 @@ Future<bool> _queueHttp({
   required String path,
   Map<String, dynamic>? body,
 }) async {
-  if (Get.isRegistered<OutboxService>()) {
+  final w = await _queueWrite(
+      mutationId: mutationId, method: method, path: path, body: body);
+  if (w == _Write.kept) {
+    showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+  }
+  return w != _Write.failed;
+}
+
+/// Comme [_queueHttp], sans message « gardé sur le téléphone » : l'appelant
+/// ferme d'abord sa feuille (voir [_closeSheet]).
+Future<_Write> _queueWrite({
+  required String mutationId,
+  required String method,
+  required String path,
+  Map<String, dynamic>? body,
+}) async {
+  Future<void> send(Map<String, dynamic>? toSend) async {
+    if (isDossierDraftPut(method, path)) {
+      final id = dossierIdFromPutPath(path)!;
+      await putDossierDraft(
+          Get.find<ApiClient>(), id, draftFromPutBody(toSend));
+    } else {
+      await Get.find<ApiClient>().request(method, path, body: toSend);
+    }
+  }
+
+  final queued = Get.isRegistered<OutboxService>();
+  if (queued) {
     await Get.find<OutboxService>().enqueueOrReplace(
       clientMutationId: mutationId,
       entity: 'http',
@@ -78,24 +115,71 @@ Future<bool> _queueHttp({
       },
     );
   }
-  if (appOffline) {
-    showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
-    return true;
-  }
+  if (appOffline) return _Write.kept;
   try {
-    await Get.find<ApiClient>().request(method, path, body: body);
-    if (Get.isRegistered<OutboxService>()) {
-      await Get.find<OutboxService>().markSent(mutationId);
+    // Après un envoi de la file en cours, avec toutes les saisies en attente.
+    if (queued) {
+      await Get.find<OutboxService>().sendOpen(mutationId, (open) async {
+        await send(open['body'] is Map
+            ? Map<String, dynamic>.from(open['body'] as Map)
+            : null);
+      });
+    } else {
+      await send(body);
     }
-    return true;
+    return _Write.sent;
   } on ApiException catch (e) {
-    if (e.isNetwork) {
-      showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
-      return true;
-    }
+    if (e.isRetryable) return _Write.kept;
     _toastError(e);
-    return false;
+    return _Write.failed;
   }
+}
+
+/// Création (prix, opération, campagne, plan) : file d'abord, puis envoi par
+/// la file. Avant un renvoi, la file relit la liste du serveur : une réponse
+/// perdue ne crée pas de doublon. Renvoie aussi la réponse du serveur.
+Future<(_Write, Map<String, dynamic>?)> _queueCreate({
+  required String mutationId,
+  required String path,
+  required Map<String, dynamic> body,
+}) async {
+  if (!Get.isRegistered<OutboxService>()) {
+    try {
+      final r = await Get.find<ApiClient>().post(path, body: body);
+      return (_Write.sent, r is Map ? Map<String, dynamic>.from(r) : null);
+    } on ApiException catch (e) {
+      if (e.isRetryable) return (_Write.kept, null);
+      _toastError(e);
+      return (_Write.failed, null);
+    }
+  }
+  final outbox = Get.find<OutboxService>();
+  await outbox.enqueueGeneric(
+    clientMutationId: mutationId,
+    entity: 'http',
+    operation: 'post',
+    payload: {'method': 'POST', 'path': path, 'body': body},
+  );
+  if (appOffline) return (_Write.kept, null);
+  try {
+    return (_Write.sent, await outbox.dispatchNow(mutationId));
+  } on ApiException catch (e) {
+    if (e.isRetryable) return (_Write.kept, null);
+    _toastError(e);
+    return (_Write.failed, null);
+  } on StateError {
+    // Liste du serveur pas encore lisible : la file réessaie.
+    return (_Write.kept, null);
+  }
+}
+
+/// Ferme la feuille puis affiche le message (`Get.back` fermerait le bandeau
+/// déjà ouvert à la place de la feuille).
+void _closeSheet(_Write w, String sentMessage, {dynamic result = true}) {
+  final kept = w == _Write.kept;
+  closeThenToast(kept ? 'offline.kept'.tr : sentMessage,
+      icon: kept ? Symbols.cloud_off_rounded : Symbols.check_circle_rounded,
+      result: result);
 }
 
 /// Photo ou pièce : copie locale, file, puis envoi. Renvoie le chemin gardé.
@@ -128,23 +212,28 @@ Future<String?> _queueHttpFile({
     return stored;
   }
   try {
-    final api = Get.find<ApiClient>();
-    if (method == 'PUT') {
-      await api.putFile(path, stored);
-    } else {
-      await api.postFile(path, stored, fields: fields ?? const {});
-    }
     if (Get.isRegistered<OutboxService>()) {
-      await Get.find<OutboxService>().markSent(mutationId);
+      // Par la file : un refus retire la pièce de la file (motif affiché).
+      await Get.find<OutboxService>().dispatchNow(mutationId);
+    } else {
+      final api = Get.find<ApiClient>();
+      if (method == 'PUT') {
+        await api.putFile(path, stored);
+      } else {
+        await api.postFile(path, stored, fields: fields ?? const {});
+      }
     }
     return stored;
   } on ApiException catch (e) {
-    if (e.isNetwork) {
+    if (e.isRetryable) {
       showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
       return stored;
     }
     _toastError(e);
     return null;
+  } on StateError {
+    showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+    return stored;
   }
 }
 

@@ -112,8 +112,8 @@ class _SurveyDoneViewState extends State<SurveyDoneView> {
     if (_saved == null) {
       final sent = await runWithRetry(() async {
         final id = await session.sendPlot(owner, plot,
-            // Points de test compris : le technicien les garde pour voir la forme sur la carte.
-            contour: contour.length >= 3 && (hasContour || !isProducer)
+            // Sans relevé GPS réel, ni contour ni position : la forme locale n'est pas envoyée.
+            contour: hasContour
                 ? [
                     for (final point in contour)
                       [point.latitude, point.longitude]

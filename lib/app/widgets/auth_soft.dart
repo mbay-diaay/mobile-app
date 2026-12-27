@@ -514,7 +514,9 @@ class _AuthSoftFieldState extends State<AuthSoftField> {
   void dispose() {
     try {
       widget.focus.removeListener(_onFocus);
-    } catch (_) {}
+    } catch (_) {
+      // Focus déjà détaché pendant le démontage.
+    }
     super.dispose();
   }
 
@@ -523,7 +525,9 @@ class _AuthSoftFieldState extends State<AuthSoftField> {
     try {
       final next = widget.focus.hasFocus;
       if (next != _focused) setState(() => _focused = next);
-    } catch (_) {}
+    } catch (_) {
+      // Widget déjà démonté : ignorer le changement de focus.
+    }
   }
 
   @override

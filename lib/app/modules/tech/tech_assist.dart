@@ -94,7 +94,7 @@ class _TechAssistPlanPageState extends State<TechAssistPlanPage> {
         _fromCache = true;
         _error = null;
       } else {
-        _error = e.isNetwork ? null : e.userMessage;
+        _error = e.isRetryable ? null : e.userMessage;
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -211,59 +211,28 @@ class _TechAssistPlanPageState extends State<TechAssistPlanPage> {
                     'endDate': end,
                   };
                   final mutationId = 'assist-camp:${const Uuid().v4()}';
-                  if (Get.isRegistered<OutboxService>()) {
-                    await Get.find<OutboxService>().enqueueOrReplace(
-                      clientMutationId: mutationId,
-                      entity: 'http',
-                      operation: 'post',
-                      payload: {
-                        'method': 'POST',
-                        'path': '/agronomy/campaigns',
-                        'body': body,
-                      },
-                    );
-                  }
-                  if (appOffline) {
-                    showToast('offline.kept'.tr,
-                        icon: Symbols.cloud_off_rounded);
-                    Get.back(result: {
-                      ...body,
-                      'id': 'local:$mutationId',
-                      'status': 'planifiée',
-                    });
+                  final (w, c) = await _queueCreate(
+                    mutationId: mutationId,
+                    path: '/agronomy/campaigns',
+                    body: body,
+                  );
+                  if (w == _Write.failed) return;
+                  if (w == _Write.sent && c != null && _s(c['id']).isNotEmpty) {
+                    Get.back(result: c);
                     return;
                   }
-                  try {
-                    final c = await _tech.createAssistedCampaign(
-                      producerId: _producer!.remoteId!,
-                      name: name.text.trim(),
-                      startDate: start,
-                      endDate: end,
-                    );
-                    if (Get.isRegistered<OutboxService>()) {
-                      await Get.find<OutboxService>().markSent(mutationId);
-                    }
-                    Get.back(result: c);
-                  } on ApiException catch (e) {
-                    if (e.isNetwork) {
-                      showToast('offline.kept'.tr,
-                          icon: Symbols.cloud_off_rounded);
-                      Get.back(result: {
-                        ...body,
-                        'id': 'local:$mutationId',
-                        'status': 'planifiée',
-                      });
-                      return;
-                    }
-                    _toastError(e);
-                  }
+                  _closeSheet(_Write.kept, '', result: {
+                    ...body,
+                    'id': 'local:$mutationId',
+                    'status': 'planifiée',
+                  });
                 },
         ),
       ]),
     );
     _disposeLater([name]);
     if (created != null) {
-      _toastOk('Campagne créée');
+      if (!_s(created['id']).startsWith('local:')) _toastOk('Campagne créée');
       setState(() {
         _campaigns.insert(0, created);
         _campaign = created;
@@ -376,17 +345,14 @@ class _TechAssistPlanPageState extends State<TechAssistPlanPage> {
         'lines': _lines,
         if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
       };
-      final ok = await _queueHttp(
+      final (w, _) = await _queueCreate(
         mutationId: 'assist-plan:${const Uuid().v4()}',
-        method: 'POST',
         path: '/agronomy/plans',
         body: body,
       );
-      if (!ok) return;
+      if (w == _Write.failed) return;
       HapticFeedback.mediumImpact();
-      Get.back();
-      _toastOk(
-          appOffline ? 'offline.kept'.tr : 'Plan créé pour ${_producer!.name}');
+      _closeSheet(w, 'Plan créé pour ${_producer!.name}', result: null);
     } on ApiException catch (e) {
       _toastError(e);
     }

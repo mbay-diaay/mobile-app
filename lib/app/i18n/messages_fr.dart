@@ -18,6 +18,8 @@ const Map<String, String> messagesFr = {
   'common.swipeCreate': 'Glissez pour créer mon compte',
   'common.busy': 'Patientez…',
   'common.changeRole': 'Changer de rôle',
+  'web.apiMissing':
+      'Adresse du serveur de test manquante. Relancez avec --dart-define=API_URL= suivi de l\'adresse du serveur de test.',
 
   // Rôle
   'role.title': 'Mbay Diaay',
@@ -226,6 +228,30 @@ const Map<String, String> messagesFr = {
   'prod.logoutConfirmSub':
       'La session et les données enregistrées sur ce téléphone seront effacées. Vous pourrez vous reconnecter ensuite.',
   'prod.logoutConfirmCta': 'Se déconnecter',
+  'prod.logoutUnsentTitle': 'Des saisies ne sont pas encore envoyées',
+  'prod.logoutUnsentSub':
+      '@n saisies ne sont pas encore parties. Vous pouvez les envoyer avant de vous déconnecter.',
+  'prod.logoutUnsentSubOne':
+      '1 saisie n\'est pas encore partie. Vous pouvez l\'envoyer avant de vous déconnecter.',
+  'prod.logoutSendFirst': 'Envoyer avant',
+  'prod.logoutAnyway': 'Se déconnecter sans envoyer',
+  'prod.logoutNoNetwork': 'Pas de réseau, envoi impossible',
+  'prod.logoutConfirmUnsent':
+      '@n saisies non envoyées seront perdues. La session et les données de ce compte sur ce téléphone seront effacées.',
+  'prod.logoutConfirmUnsentOne':
+      '1 saisie non envoyée sera perdue. La session et les données de ce compte sur ce téléphone seront effacées.',
+  'prod.logoutOthersKept':
+      '@n saisies d\'un autre compte restent sur ce téléphone : elles partiront à sa prochaine connexion.',
+  'prod.logoutOthersKeptOne':
+      '1 saisie d\'un autre compte reste sur ce téléphone : elle partira à sa prochaine connexion.',
+  'auth.otherAccountUnsent':
+      '@n saisies non envoyées de l\'ancien compte seront perdues. Continuer avec ce compte ?',
+  'auth.otherAccountUnsentOne':
+      '1 saisie non envoyée de l\'ancien compte sera perdue. Continuer avec ce compte ?',
+  'auth.otherAccountTitle': 'Un autre compte utilisait ce téléphone',
+  'auth.otherAccountGo': 'Continuer',
+  'auth.otherAccountKeep':
+      'Reconnectez-vous avec l\'ancien compte pour envoyer ses saisies.',
 
   // PIN
   'pin.choose': 'Choisissez un code PIN',
@@ -326,6 +352,17 @@ const Map<String, String> messagesFr = {
   'offline.alreadyExistsUnsure':
       'Le serveur a déjà une saisie proche. Elle reste visible, sans nouvel envoi automatique.',
   'offline.alreadyReceived': 'Déjà reçue par le serveur.',
+  'offline.sendAnyway': 'Envoyer quand même',
+  'offline.markReceived': 'Déjà reçue',
+  'offline.retakeCni': 'Reprendre la photo',
+  'offline.dossierAskCoop':
+      'Le dossier n’est pas confirmé. Voyez avec la coopérative avant de le marquer reçu.',
+  'offline.dossierConfirm':
+      'Un dossier proche a été trouvé. Confirmez avant d’envoyer les photos.',
+  'offline.dossierThisOne': 'C’est bien ce dossier',
+  'offline.dossierNotThis': 'Ce n’est pas lui',
+  'offline.dossierAlreadySubmitted':
+      'Ce dossier est déjà soumis : les photos ne peuvent plus être ajoutées.',
   'prod.home.syncPending':
       '@n saisie en attente d’envoi. Touchez pour voir la file.',
   'sync.title': 'Synchronisation',
@@ -336,6 +373,7 @@ const Map<String, String> messagesFr = {
   'sync.offlineWait': 'Pas de réseau. Tout reste gardé sur le téléphone.',
   'sync.empty': 'Rien en attente d’envoi.',
   'sync.sentSection': 'Déjà envoyé',
+  'sync.refusedSection': 'Refusé',
   'sync.toFix': 'À corriger',
 
   // Accueil (stats / pending) + langue + todo / carte / sync
@@ -570,10 +608,14 @@ const Map<String, String> messagesFr = {
   'prod.money.expenseRefused':
       'Cette charge a été refusée. Elle ne compte plus dans vos totaux.',
   'prod.money.expenseRefusedDetail':
-      'Charge refusée : @amount pour @crop. @reason. Corrigez la saisie puis renvoyez-la.',
+      'Charge refusée : @amount pour @crop. @reason Corrigez la saisie puis renvoyez-la.',
   'prod.money.expenseRefusedCropUnknown': 'une culture',
   'prod.money.expenseCorrect': 'Corriger et renvoyer',
   'prod.money.expenseDismiss': 'Masquer ce message',
+  'prod.money.saleRefused':
+      'Cette vente a été refusée. Elle ne compte plus dans vos recettes.',
+  'prod.money.saleRefusedDetail':
+      'Vente refusée : @amount pour @crop. @reason Corrigez la saisie puis renvoyez-la.',
 
   // Parcelles / campagnes chrome
   'prod.plots.title': 'Mes parcelles',
@@ -590,7 +632,10 @@ const Map<String, String> messagesFr = {
   'prod.plots.localSent': 'Déjà envoyées à la coopérative.',
   'prod.campaigns.title': 'Planifier mes cultures',
   'prod.campaigns.lead': 'Quoi semer, charges, recettes et marge',
-  'prod.campaigns.runningLead': '@running période(s) en cours, @plans plan(s)',
+  'prod.campaigns.runningLead': '@running périodes en cours, @plans plans',
+  'prod.campaigns.runningLeadOnePeriod': '1 période en cours, @plans plans',
+  'prod.campaigns.runningLeadOnePlan': '@running périodes en cours, 1 plan',
+  'prod.campaigns.runningLeadOneBoth': '1 période en cours, 1 plan',
   'prod.campaigns.empty': 'Pas encore de période',
   'prod.campaigns.emptyHint':
       'Vous pouvez planifier vos cultures dès qu\'une période est ouverte, par vous ou par la coopérative.',

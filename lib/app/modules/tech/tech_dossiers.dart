@@ -95,23 +95,32 @@ class _TechDossiersPageState extends State<TechDossiersPage> {
     unawaited(_countRecords());
     try {
       if (appOffline) {
-        final cached = await ReadCache.load('tech_dossiers');
+        final cached =
+            ReadCache.withoutCni(await ReadCache.load('tech_dossiers'));
         _items = _mapsOf(cached);
         _fromCache = cached != null;
+        if (cached != null) {
+          unawaited(ReadCache.save('tech_dossiers', cached));
+        }
         if (cached == null) _error = null;
         return;
       }
-      _items = await _tech.dossiers(limit: 100);
+      _items = [
+        for (final row in await _tech.dossiers(limit: 100))
+          Map<String, dynamic>.from(ReadCache.withoutCni(row) as Map),
+      ];
       _fromCache = false;
-      unawaited(ReadCache.save('tech_dossiers', _items));
+      unawaited(ReadCache.save('tech_dossiers', ReadCache.withoutCni(_items)));
     } on ApiException catch (e) {
-      final cached = await ReadCache.load('tech_dossiers');
+      final cached =
+          ReadCache.withoutCni(await ReadCache.load('tech_dossiers'));
       if (cached is List) {
         _items = _mapsOf(cached);
         _fromCache = true;
         _error = null;
+        unawaited(ReadCache.save('tech_dossiers', cached));
       } else {
-        _error = e.isNetwork ? null : e.userMessage;
+        _error = e.isRetryable ? null : e.userMessage;
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -542,11 +551,26 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
   String? _error;
   bool _loading = true;
   bool _fromCache = false;
+  Worker? _refusals;
 
   @override
   void initState() {
     super.initState();
     _load();
+    if (Get.isRegistered<OutboxService>()) {
+      // Modification refusée par la file : la page reprend le dossier du
+      // serveur tout de suite (le motif est affiché par l'app).
+      _refusals =
+          ever<OutboxRefusal?>(Get.find<OutboxService>().queueRefusal, (r) {
+        if (mounted && r?.dossierId == widget.id) _load();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _refusals?.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -567,14 +591,16 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
       _links = await _loadLinks(
           [for (final e in (_d?['documentIds'] as List? ?? const [])) _s(e)]);
       _fromCache = false;
-      unawaited(ReadCache.save(cacheKey, {
-        'dossier': _d,
-        'pieces': _pieces,
-      }));
+      unawaited(ReadCache.save(
+          cacheKey,
+          ReadCache.withoutCni({
+            'dossier': _d,
+            'pieces': _pieces,
+          })));
     } on ApiException catch (e) {
       final ok = await _restoreDetailCache(cacheKey);
       if (!ok) {
-        _error = e.isNetwork ? 'offline.neverLoaded'.tr : e.userMessage;
+        _error = e.isRetryable ? 'offline.neverLoaded'.tr : e.userMessage;
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -582,12 +608,13 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
   }
 
   Future<bool> _restoreDetailCache(String cacheKey) async {
-    final cached = await ReadCache.load(cacheKey);
+    final cached = ReadCache.withoutCni(await ReadCache.load(cacheKey));
     if (cached is! Map || cached['dossier'] is! Map) {
       _fromCache = false;
       _error = 'offline.neverLoaded'.tr;
       return false;
     }
+    unawaited(ReadCache.save(cacheKey, cached));
     _d = Map<String, dynamic>.from(cached['dossier'] as Map);
     _pieces = _mapsOf(cached['pieces']);
     _fromCache = true;
@@ -601,8 +628,15 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
 
   String get _status => _s(_d?['status']);
 
+  bool get _cniFromPhone => _fromCache;
+
+  bool get _cniComplete => isCompleteCni(_draft['cni']);
+
+  bool get _cniUnknown => _cniFromPhone || !_cniComplete;
+
   Future<void> _edit() async {
     final draft = _draft;
+    final cniUnknown = _cniUnknown;
     final fields = {
       'firstName': (
         'Prénom',
@@ -611,9 +645,16 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
       'lastName': ('Nom', TextEditingController(text: _s(draft['lastName']))),
       'phone': ('Téléphone', TextEditingController(text: _s(draft['phone']))),
       'village': ('Village', TextEditingController(text: _s(draft['village']))),
-      'cni': ('N° CNI', TextEditingController(text: _s(draft['cni']))),
+      'cni': (
+        'N° CNI',
+        TextEditingController(
+            text: cniUnknown || !isCompleteCni(draft['cni'])
+                ? ''
+                : _s(draft['cni']))
+      ),
       'age': ('Âge', TextEditingController(text: _s(draft['age']))),
     };
+    var kept = false;
     final saved = await _sheet<bool>(
       title: 'Modifier le dossier',
       sub: 'Possible tant qu\'il n\'est pas examiné.',
@@ -622,48 +663,66 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
           _Field(
             label: e.value.$1,
             controller: e.value.$2,
+            hint: e.key == 'cni' && !_cniComplete
+                ? cniFormHint(fromPhone: _cniFromPhone)
+                : null,
             keyboard: e.key == 'age'
                 ? TextInputType.number
                 : e.key == 'phone'
                     ? TextInputType.phone
-                    : null,
+                    : e.key == 'cni'
+                        ? TextInputType.number
+                        : null,
           ),
         const SizedBox(height: 6),
         SwipeCta.dark(
           label: 'Glissez pour enregistrer',
           busyLabel: 'Enregistrement…',
           onConfirm: () async {
-            final next = {
-              ...draft,
+            final typed = <String, dynamic>{
               for (final e in fields.entries)
                 e.key: e.key == 'age'
                     ? int.tryParse(e.value.$2.text.trim())
                     : e.value.$2.text.trim(),
             };
-            final sent = await _queueHttp(
+            final next = buildDossierEditDraft(
+              draft: draft,
+              typed: typed,
+              cniUnknown: cniUnknown,
+            );
+            final w = await _queueWrite(
               mutationId: 'dossier-edit:${widget.id}',
               method: 'PUT',
               path: '/dossiers/${widget.id}',
-              body: {'draft': next},
+              body: {
+                'draft': next,
+                'firstName': _s(draft['firstName']),
+                'lastName': _s(draft['lastName']),
+              },
             );
-            if (!sent) return;
-            if (appOffline && _d != null) {
-              _d = {..._d!, 'draft': next};
-              await ReadCache.save('tech_dossier_${widget.id}', {
-                'dossier': _d,
-                'pieces': _pieces,
-              });
+            if (w == _Write.failed) return;
+            kept = w == _Write.kept;
+            if (kept && _d != null) {
+              final cached = applyDossierEditLocally(draft, next);
+              _d = {..._d!, 'draft': cached};
+              await ReadCache.save(
+                  'tech_dossier_${widget.id}',
+                  ReadCache.withoutCni({
+                    'dossier': _d,
+                    'pieces': _pieces,
+                  }));
             }
-            Get.back(result: true);
+            _closeSheet(w, 'Dossier enregistré');
           },
         ),
       ]),
     );
     _disposeLater([for (final e in fields.values) e.$2]);
-    if (saved == true) {
-      _toastOk('Dossier enregistré');
-      await _load();
+    if (kept) {
+      if (mounted) setState(() {});
+      return;
     }
+    if (saved == true) await _load();
   }
 
   Future<void> _addDocument() async {
@@ -767,10 +826,12 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
       };
     }
     _links = {..._links}..remove(docId);
-    unawaited(ReadCache.save('tech_dossier_${widget.id}', {
-      'dossier': _d,
-      'pieces': _pieces,
-    }));
+    unawaited(ReadCache.save(
+        'tech_dossier_${widget.id}',
+        ReadCache.withoutCni({
+          'dossier': _d,
+          'pieces': _pieces,
+        })));
     if (mounted) setState(() {});
   }
 
@@ -939,7 +1000,14 @@ class _TechDossierDetailPageState extends State<TechDossierDetailPage> {
                   _s(draft['age']).isEmpty ? '—' : '${_s(draft['age'])} ans'),
               _kv(Symbols.call_rounded, 'Téléphone', _s(draft['phone'])),
               _kv(Symbols.location_on_rounded, 'Village', _s(draft['village'])),
-              _kv(Symbols.id_card_rounded, 'N° CNI', _s(draft['cni'])),
+              _kv(
+                  Symbols.id_card_rounded,
+                  'N° CNI',
+                  !_cniComplete
+                      ? (_cniFromPhone || _s(draft['cni']).isEmpty
+                          ? cniFicheMissingLabel(fromPhone: _cniFromPhone)
+                          : _cniLabel(draft['cni']))
+                      : _cniLabel(draft['cni'])),
               _kv(Symbols.group_add_rounded, 'Membre à créer',
                   draft['createMember'] == true ? 'Oui' : 'Non',
                   last: true),

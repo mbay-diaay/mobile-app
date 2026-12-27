@@ -62,7 +62,7 @@ class _TechPerimeterPageState extends State<TechPerimeterPage> {
       });
     } on ApiException catch (e) {
       await _applyPerimeterCache();
-      if (_error != null && !e.isNetwork) _error = e.userMessage;
+      if (_error != null && !e.isRetryable) _error = e.userMessage;
     } finally {
       if (mounted) setState(() => _loading = false);
     }

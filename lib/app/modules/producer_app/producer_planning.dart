@@ -878,7 +878,7 @@ class _StatsScopeCard extends StatelessWidget {
         ]),
         const SizedBox(height: 10),
         Text(
-          '${_fmtNum(campaigns)} période(s), ${_fmtNum(plans)} plan(s)',
+          '${_fmtNum(campaigns)} ${_asCount(campaigns) == 1 ? 'période' : 'périodes'}, ${_fmtNum(plans)} ${_asCount(plans) == 1 ? 'plan' : 'plans'}',
           style: jakarta(12, color: muted),
         ),
       ]),
@@ -901,6 +901,11 @@ String _fmtNum(dynamic v) {
     return v.toStringAsFixed(1).replaceAll('.', ',');
   }
   return '$v';
+}
+
+int _asCount(dynamic v) {
+  if (v is num) return v.round();
+  return int.tryParse('$v') ?? 0;
 }
 
 /// Dossier de recensement self-service producteur (`DossierDraftDto`).
@@ -974,14 +979,18 @@ class _ProducerDossierPageState extends State<ProducerDossierPage> {
         try {
           orgs.assignAll(
               await Get.find<AuthService>().listPublicOrganisations(scoopId));
-        } catch (_) {}
+        } catch (e) {
+          debugPrint('[ERROR][ProducerPlanning.orgs] $e');
+        }
       }
       if (knownOrg.isNotEmpty) {
         orgId.value = knownOrg;
       } else if (orgs.length == 1) {
         orgId.value = orgs.first.id;
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[ERROR][ProducerPlanning.prefill] $e');
+    }
   }
 
   String? get _selectedOrgName {

@@ -82,10 +82,34 @@ class _TechPricesPageState extends State<TechPricesPage> {
       });
     } on ApiException catch (e) {
       await _applyPriceCache();
-      if (!_fromCache) _error = e.isNetwork ? null : e.userMessage;
+      if (!_fromCache) _error = e.isRetryable ? null : e.userMessage;
     } finally {
+      await _withPending();
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  /// Relevés et annulations encore sur le téléphone, en tête de liste.
+  Future<void> _withPending() async {
+    if (!Get.isRegistered<OutboxService>()) return;
+    final outbox = Get.find<OutboxService>();
+    final created = await outbox.openHttpWrites('price:');
+    final cancels = {
+      for (final c in await outbox.openHttpWrites('price-cancel:'))
+        c.id.substring('price-cancel:'.length)
+    };
+    final waiting = [
+      for (final c in created.reversed)
+        {...c.body, 'id': 'local:${c.id}', '_pending': true}
+    ];
+    _latest = [...waiting, ..._latest];
+    _history = [
+      ...waiting,
+      for (final p in _history)
+        cancels.contains(_s(p['id'])) && p['cancelledAt'] == null
+            ? {...p, '_cancelPending': true}
+            : p,
+    ];
   }
 
   int get _thisMonth {
@@ -184,13 +208,12 @@ class _TechPricesPageState extends State<TechPricesPage> {
                         if (note.text.trim().isNotEmpty)
                           'note': note.text.trim(),
                       };
-                      final ok = await _queueHttp(
+                      final (w, _) = await _queueCreate(
                         mutationId: 'price:${const Uuid().v4()}',
-                        method: 'POST',
                         path: '/commercial/prices',
                         body: body,
                       );
-                      if (ok) Get.back(result: true);
+                      if (w != _Write.failed) _closeSheet(w, 'Prix enregistré');
                     }
                   : null,
             ),
@@ -199,26 +222,22 @@ class _TechPricesPageState extends State<TechPricesPage> {
       },
     );
     _disposeLater([product, market, price, note]);
-    if (saved == true) {
-      _toastOk('Prix enregistré');
-      await _load();
-    }
+    if (saved == true) await _load();
   }
 
   Future<void> _cancel(Map<String, dynamic> p) async {
     final reason = await _askReason(
         title: 'Annuler ce relevé ?', confirm: 'Glissez pour annuler');
     if (reason == null) return;
-    final ok = await _queueHttp(
+    final w = await _queueWrite(
       mutationId: 'price-cancel:${_s(p['id'])}',
       method: 'POST',
       path: '/commercial/prices/${_s(p['id'])}/cancel',
       body: {'reason': reason},
     );
-    if (ok) {
-      _toastOk(appOffline ? 'offline.kept'.tr : 'Relevé annulé');
-      await _load();
-    }
+    if (w == _Write.failed) return;
+    _toastOk(w == _Write.kept ? 'offline.kept'.tr : 'Relevé annulé');
+    await _load();
   }
 
   @override
@@ -305,7 +324,9 @@ class _TechPricesPageState extends State<TechPricesPage> {
                             weight: FontWeight.w800, color: AppColors.ink)),
                     const SizedBox(height: 2),
                     Text(
-                        '${_s(p['market'])} · ${_date(p['observedAt'])} · ${_n(p['recordCount']).toInt()} relevé(s)',
+                        p['_pending'] == true
+                            ? '${_s(p['market'])} · ${_date(p['observedAt'])} · en attente d\'envoi'
+                            : '${_s(p['market'])} · ${_date(p['observedAt'])} · ${_n(p['recordCount']).toInt()} relevé(s)',
                         style: jakarta(13, color: AppColors.muted)),
                   ],
                 ),
@@ -336,26 +357,42 @@ class _TechPricesPageState extends State<TechPricesPage> {
         FadeSlideIn(
           offset: Offset.zero,
           delay: Motion.stagger(i.clamp(0, 8), base: 60, step: 40),
-          child: _Card(
-            onTap: p['cancelledAt'] == null ? () => _cancel(p) : null,
-            child: _Row(
-              icon: p['cancelledAt'] == null
-                  ? Symbols.receipt_long_rounded
-                  : Symbols.block_rounded,
-              iconBg:
-                  p['cancelledAt'] == null ? AppColors.sage : AppColors.redSoft,
-              iconFg: p['cancelledAt'] == null
-                  ? AppColors.forest
-                  : AppColors.redInk,
-              title:
-                  '${_s(p['product'])} · ${_fcfa(_n(p['priceFcfa']))} / ${_priceUnits[_s(p['unit'])] ?? _s(p['unit'])}',
-              sub: p['cancelledAt'] == null
-                  ? '${_s(p['market'])} · ${_date(p['observedAt'])} · touchez pour annuler'
-                  : 'Annulé : ${_s(p['cancelReason'])}',
-            ),
-          ),
+          child: _historyCard(p),
         ),
     ];
+  }
+
+  Widget _historyCard(Map<String, dynamic> p) {
+    final title =
+        '${_s(p['product'])} · ${_fcfa(_n(p['priceFcfa']))} / ${_priceUnits[_s(p['unit'])] ?? _s(p['unit'])}';
+    // Pas encore envoyé (relevé ou annulation) : rien à annuler de plus.
+    if (p['_pending'] == true || p['_cancelPending'] == true) {
+      final cancel = p['_cancelPending'] == true;
+      return _Card(
+        child: _Row(
+          icon: cancel ? Symbols.block_rounded : Symbols.schedule_rounded,
+          iconBg: cancel ? AppColors.redSoft : AppColors.sand,
+          iconFg: cancel ? AppColors.redInk : AppColors.inkSoft,
+          title: title,
+          sub: cancel
+              ? 'Annulation en attente d\'envoi'
+              : '${_s(p['market'])} · ${_date(p['observedAt'])} · en attente d\'envoi',
+        ),
+      );
+    }
+    final active = p['cancelledAt'] == null;
+    return _Card(
+      onTap: active ? () => _cancel(p) : null,
+      child: _Row(
+        icon: active ? Symbols.receipt_long_rounded : Symbols.block_rounded,
+        iconBg: active ? AppColors.sage : AppColors.redSoft,
+        iconFg: active ? AppColors.forest : AppColors.redInk,
+        title: title,
+        sub: active
+            ? '${_s(p['market'])} · ${_date(p['observedAt'])} · touchez pour annuler'
+            : 'Annulé : ${_s(p['cancelReason'])}',
+      ),
+    );
   }
 }
 

@@ -8,6 +8,7 @@ import '../../services/account_service.dart';
 import '../../services/api_client.dart';
 import '../../services/offline.dart';
 import '../../services/outbox_service.dart';
+import '../../services/partial_patch.dart';
 import '../../services/session_service.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/layout.dart';
@@ -29,6 +30,10 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
   final last = TextEditingController();
   final phone = TextEditingController();
   final sex = ''.obs;
+  String _first0 = '';
+  String _last0 = '';
+  String _phone0 = '';
+  String _sex0 = '';
   String? error;
   Map<String, dynamic>? prefs;
   Map<String, dynamic>? branding;
@@ -52,15 +57,25 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
       last.text = '${me['lastName'] ?? ''}';
       phone.text = '${me['phone'] ?? ''}';
       sex.value = '${me['sex'] ?? ''}';
+      _first0 = first.text;
+      _last0 = last.text;
+      _phone0 = phone.text;
+      _sex0 = sex.value;
       try {
         prefs = await _acc.preferences();
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[ERROR][AccountSettings.preferences] $e');
+      }
       try {
         branding = await _acc.branding();
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[ERROR][AccountSettings.branding] $e');
+      }
       try {
         settings = await _acc.publicSettings();
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[ERROR][AccountSettings.publicSettings] $e');
+      }
     } on ApiException catch (e) {
       final me = Get.isRegistered<SessionService>()
           ? Get.find<SessionService>().profile.value
@@ -71,6 +86,10 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
         last.text = parts.length < 2 ? '' : parts.sublist(1).join(' ');
         phone.text = me.phone ?? '';
         sex.value = me.sex ?? '';
+        _first0 = first.text;
+        _last0 = last.text;
+        _phone0 = phone.text;
+        _sex0 = sex.value;
         error = null;
       } else {
         error = e.userMessage;
@@ -82,23 +101,32 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
 
   Future<void> _save() async {
     final body = <String, dynamic>{
-      if (first.text.trim().isNotEmpty) 'firstName': first.text.trim(),
-      if (last.text.trim().isNotEmpty) 'lastName': last.text.trim(),
-      if (phone.text.trim().isNotEmpty) 'phone': phone.text.trim(),
-      if (sex.value == 'F' || sex.value == 'H') 'sex': sex.value,
+      if (first.text.trim() != _first0.trim() && first.text.trim().isNotEmpty)
+        'firstName': first.text.trim(),
+      if (last.text.trim() != _last0.trim() && last.text.trim().isNotEmpty)
+        'lastName': last.text.trim(),
+      if (!isMaskedPhone(phone.text) &&
+          phone.text.trim() != _phone0.trim() &&
+          phone.text.trim().isNotEmpty)
+        'phone': phone.text.trim(),
+      if ((sex.value == 'F' || sex.value == 'H') && sex.value != _sex0)
+        'sex': sex.value,
     };
     final prefBody = prefs != null
         ? {...prefs!, 'locale': prefs!['locale'] ?? 'fr'}
         : {'locale': 'fr'};
+    final queued = Get.isRegistered<OutboxService>();
     try {
-      if (Get.isRegistered<OutboxService>()) {
+      if (queued) {
         final outbox = Get.find<OutboxService>();
-        await outbox.enqueueOrReplace(
-          clientMutationId: 'profile-patch',
-          entity: 'http',
-          operation: 'patch',
-          payload: {'method': 'PATCH', 'path': '/me', 'body': body},
-        );
+        if (body.isNotEmpty) {
+          await outbox.enqueueOrReplace(
+            clientMutationId: 'profile-patch',
+            entity: 'http',
+            operation: 'patch',
+            payload: {'method': 'PATCH', 'path': '/me', 'body': body},
+          );
+        }
         await outbox.enqueueOrReplace(
           clientMutationId: 'profile-prefs',
           entity: 'http',
@@ -113,14 +141,27 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
       var kept = appOffline;
       if (!kept) {
         try {
-          await _acc.patchMe(body);
-          await _acc.putPreferences(prefBody);
-          if (Get.isRegistered<OutboxService>()) {
-            await Get.find<OutboxService>().markSent('profile-patch');
-            await Get.find<OutboxService>().markSent('profile-prefs');
+          // Après un envoi de la file en cours, avec toutes les saisies en attente.
+          if (queued) {
+            final outbox = Get.find<OutboxService>();
+            if (body.isNotEmpty) {
+              await outbox.sendOpen('profile-patch', (open) async {
+                await _acc.patchMe(open['body'] is Map
+                    ? Map<String, dynamic>.from(open['body'] as Map)
+                    : body);
+              });
+            }
+            await outbox.sendOpen('profile-prefs', (open) async {
+              await _acc.putPreferences(open['body'] is Map
+                  ? Map<String, dynamic>.from(open['body'] as Map)
+                  : prefBody);
+            });
+          } else {
+            if (body.isNotEmpty) await _acc.patchMe(body);
+            await _acc.putPreferences(prefBody);
           }
         } on ApiException catch (e) {
-          if (!e.isNetwork) rethrow;
+          if (!e.isRetryable) rethrow;
           kept = true;
         }
       }
