@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Value;
@@ -20,11 +22,13 @@ import 'package:mbay_diaay/app/services/network_service.dart';
 import 'package:mbay_diaay/app/services/outbox_service.dart';
 import 'package:mbay_diaay/app/services/producer_me_service.dart';
 import 'package:mbay_diaay/app/services/producers_service.dart';
+import 'package:mbay_diaay/app/services/read_cache.dart';
 import 'package:mbay_diaay/app/services/session_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _lost = ApiException('HTTP_502', '', status: 502);
 const _down = ApiException('HTTP_503', '', status: 503);
+const _cni = '1999999999999';
 
 /// Serveur factice : dossiers, parcelles, cultures et périodes.
 class _Api extends ApiClient {
@@ -352,7 +356,7 @@ void main() {
       c.sex.value = 0;
       c.age.text = '30';
       c.phone.text = '771110301';
-      c.cni.text = '1999999999999';
+      c.cni.text = _cni;
       c.org.value = 'GIE Test';
       c.village.value = 'Mboro';
 
@@ -588,5 +592,133 @@ void main() {
       isTrue,
     );
     expect(await db.unfinishedOutbox(), isEmpty);
+  });
+
+  group('I5. changement de compte : seules les saisies du compte qui part', () {
+    Future<void> seed(AppDatabase db) async {
+      Get.find<NetworkService>().online.value = false;
+      await db.enqueueOutbox(
+        clientMutationId: 'producer-create:tech',
+        entity: 'producer',
+        operation: 'create',
+        payloadJson: jsonEncode({'firstName': 'Astou'}),
+      );
+      await db.enqueueOutbox(
+        clientMutationId: 'me-expense:A',
+        entity: 'me_expense',
+        operation: 'create',
+        payloadJson: jsonEncode({'label': 'Engrais'}),
+        accountId: 'prod-A',
+      );
+      await db.enqueueOutbox(
+        clientMutationId: 'me-sale:B',
+        entity: 'me_sale',
+        operation: 'create',
+        payloadJson: jsonEncode({'label': 'Oignons'}),
+        accountId: 'prod-B',
+      );
+    }
+
+    Future<List<String>> left(AppDatabase db) async => [
+          for (final e in await db.unfinishedOutbox()) e.clientMutationId
+        ]..sort();
+
+    test('déconnexion technicien : les saisies des producteurs restent',
+        () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(() => _close(db));
+      await _boot(_Api(), db);
+      await seed(db);
+
+      final unsent = await _session.unsentByOwner();
+      expect(unsent.mine, 1);
+      expect(unsent.others, 2);
+
+      await _session.revoke();
+      expect(await left(db), ['me-expense:A', 'me-sale:B']);
+    });
+
+    test('déconnexion producteur A : B et le technicien restent en file',
+        () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(() => _close(db));
+      await _boot(_Api()..role = 'producteur', db);
+      await seed(db);
+      await (await SharedPreferences.getInstance())
+          .setString('account_email', 'tech@test');
+
+      final unsent = await _session.unsentByOwner();
+      expect(unsent.mine, 1);
+      expect(unsent.others, 2);
+
+      await _session.revoke();
+      expect(await left(db), ['me-sale:B', 'producer-create:tech']);
+      // Le technicien qui revient retrouve ses saisies sans confirmation ;
+      // un autre technicien devra confirmer leur perte.
+      final tech = await _session.technicianLeftovers();
+      expect(tech.count, 1);
+      expect(tech.email, 'tech@test');
+    });
+  });
+
+  group('I6. fiche gardée hors ligne sans n° de CNI', () {
+    const key = 'producer_record_cache_rid-1';
+    String record() => jsonEncode({
+          'values': {'firstName': 'Khady', 'phone': '771110301', 'cni': _cni},
+          'pieces': <Object>[],
+          'org': 'GIE Test',
+        });
+
+    test('un cache déjà écrit perd la CNI et garde le reste', () async {
+      SharedPreferences.setMockInitialValues({key: record()});
+      await ReadCache.scrubStoredDossierCni();
+      final raw = (await SharedPreferences.getInstance()).getString(key)!;
+      expect(raw, isNot(contains(_cni)));
+      final values = (jsonDecode(raw) as Map)['values'] as Map;
+      expect(values['phone'], '771110301');
+      expect(values['firstName'], 'Khady');
+    });
+
+    test('révocation : les fiches gardées sont effacées', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(() => _close(db));
+      await _boot(_Api(), db);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(key, record());
+      await _session.revoke();
+      expect(prefs.getString(key), isNull);
+    });
+  });
+
+  test(
+      'I7. révocation : photos de CNI effacées, sauf celles d\'une saisie '
+      'gardée', () async {
+    final docs = await Directory.systemTemp.createTemp('docs');
+    addTearDown(() => docs.delete(recursive: true));
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (_) async => docs.path);
+    addTearDown(() => TestDefaultBinaryMessengerBinding
+        .instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null));
+    final dir = await Directory('${docs.path}/cni').create();
+    final mine = File('${dir.path}/1_front.jpg')..writeAsStringSync('x');
+    final kept = File('${dir.path}/2_cni.jpg')..writeAsStringSync('x');
+
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(() => _close(db));
+    await _boot(_Api(), db);
+    Get.find<NetworkService>().online.value = false;
+    await db.enqueueOutbox(
+      clientMutationId: 'me-piece:cni',
+      entity: 'me_piece',
+      operation: 'upload',
+      payloadJson: jsonEncode({'filePath': kept.path, 'kind': 'cni'}),
+      accountId: 'prod-B',
+    );
+
+    await _session.revoke();
+    expect(mine.existsSync(), isFalse);
+    expect(kept.existsSync(), isTrue);
   });
 }

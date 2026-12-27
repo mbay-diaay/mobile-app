@@ -15,6 +15,7 @@ import '../data/crop_catalog.dart';
 import '../data/mock_data.dart';
 import '../data/local/app_database.dart';
 import '../data/local/crop_plan_codec.dart';
+import '../io/local_fs.dart';
 import 'api_client.dart';
 import 'auth_service.dart';
 import 'dossier_put.dart';
@@ -466,7 +467,51 @@ class SessionService extends GetxService {
     await _prefs.remove(_kPin);
   }
 
-  /// Révocation (écran 25) : le prochain démarrage repasse par l'activation.
+  /// Saisies non envoyées du compte connecté ([mine]) et des autres comptes
+  /// gardés sur ce téléphone ([others]).
+  Future<({int mine, int others})> unsentByOwner() async {
+    if (!Get.isRegistered<AppDatabase>()) return (mine: 0, others: 0);
+    final producer = appRole.value == AppRole.producer;
+    try {
+      return await Get.find<AppDatabase>().unsentByOwner(
+        producerSession: producer,
+        accountId: producer ? producerAccountId : '',
+      );
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.unsentByOwner] $e');
+      return (mine: 0, others: 0);
+    }
+  }
+
+  /// Saisies non envoyées d'un technicien encore sur le téléphone, et le
+  /// compte (e-mail) qui les a faites.
+  Future<({int count, String email})> technicianLeftovers() async {
+    if (!Get.isRegistered<AppDatabase>()) return (count: 0, email: '');
+    final n = await Get.find<AppDatabase>()
+        .unsentByOwner(producerSession: false, accountId: '');
+    return (count: n.mine, email: _prefs.getString(_kEmail) ?? '');
+  }
+
+  /// Photos de CNI qu'aucune saisie gardée n'envoie plus : effacées.
+  Future<void> _dropUnusedPhotos(AppDatabase db) async {
+    try {
+      final open = [
+        for (final e in await db.unfinishedOutbox()) e.payloadJson,
+      ];
+      for (final path in await storedPhotos()) {
+        final name = path.split(RegExp(r'[\\/]')).last;
+        if (open.any((json) => json.contains(name))) continue;
+        await deleteLocalFile(path);
+      }
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.dropUnusedPhotos] $e');
+    }
+  }
+
+  /// Révocation (écran 25), déconnexion : le prochain démarrage repasse par
+  /// l'activation. Seules les données du compte qui part sont effacées ; les
+  /// saisies non envoyées d'autres comptes restent en file, envoyées
+  /// seulement sous leur propre compte.
   Future<void> revoke() async {
     if (Get.isRegistered<AuthService>()) {
       unawaited(Get.find<AuthService>().logout());
@@ -474,8 +519,19 @@ class SessionService extends GetxService {
     if (Get.isRegistered<ProducerRepository>()) {
       await Get.find<ProducerRepository>().clearCache();
     }
+    final leavingProducer = appRole.value == AppRole.producer;
+    var kept = 0;
+    var technicianKept = false;
     if (Get.isRegistered<AppDatabase>()) {
-      await Get.find<AppDatabase>().clearAll();
+      final db = Get.find<AppDatabase>();
+      kept = await db.clearAccount(
+        producerSession: leavingProducer,
+        accountId: leavingProducer ? producerAccountId : '',
+      );
+      technicianKept = leavingProducer &&
+          (await db.unsentByOwner(producerSession: false, accountId: '')).mine >
+              0;
+      await _dropUnusedPhotos(db);
     }
     await ReadCache.clearAll();
     activated.value = false;
@@ -506,18 +562,26 @@ class SessionService extends GetxService {
     await _prefs.remove('producer_dossier_cache_v1');
     for (final k in _prefs.getKeys().toList()) {
       if (k.startsWith('producer_space_snapshot_v1_') ||
-          k.startsWith('producer_dossier_cache_v1_')) {
+          k.startsWith('producer_dossier_cache_v1_') ||
+          k.startsWith('producer_record_cache_')) {
         await _prefs.remove(k);
       }
     }
-    await _prefs.remove(_kIdMap);
+    // Les saisies gardées peuvent encore viser des ids locaux déjà créés.
+    if (kept == 0) {
+      await _prefs.remove(_kIdMap);
+      _idMap.clear();
+    }
     await _prefs.remove(_kLastOnline);
-    _idMap.clear();
     appRole.value = null;
     await clearProducerUser();
-    await _prefs.remove(_kEmail);
-    await _prefs.remove(_kName);
-    await _prefs.remove(_kScoop);
+    // Compte du technicien gardé avec ses saisies : un autre compte devra
+    // confirmer leur perte avant de les remplacer.
+    if (!technicianKept) {
+      await _prefs.remove(_kEmail);
+      await _prefs.remove(_kName);
+      await _prefs.remove(_kScoop);
+    }
     await _prefs.remove(_kProfile);
     await _secure.delete(key: _kProfile);
     await _secure.delete(key: _kBirth);

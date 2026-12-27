@@ -23,6 +23,17 @@ Future<String> persistLocalPhoto(String tempPath,
   return dest.path;
 }
 
+/// Photos rangées par [persistLocalPhoto] (dossier Documents/cni).
+Future<List<String>> storedPhotos() async {
+  final docs = await getApplicationDocumentsDirectory();
+  final dir = Directory(p.join(docs.path, 'cni'));
+  if (!await dir.exists()) return const [];
+  return [
+    await for (final f in dir.list())
+      if (f is File) f.path
+  ];
+}
+
 /// Efface un fichier local s'il existe encore (photos CNI après envoi).
 Future<void> deleteLocalFile(String path) async {
   if (path.isEmpty) return;

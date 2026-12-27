@@ -14,6 +14,9 @@ Future<String> persistLocalPhoto(String tempPath,
         {required String side}) async =>
     tempPath;
 
+/// Le web ne range aucune photo sur disque.
+Future<List<String>> storedPhotos() async => const [];
+
 /// Le web n'a pas de fichier disque à effacer.
 Future<void> deleteLocalFile(String path) async {}
 

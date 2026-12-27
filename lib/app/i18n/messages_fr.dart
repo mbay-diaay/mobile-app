@@ -237,9 +237,21 @@ const Map<String, String> messagesFr = {
   'prod.logoutAnyway': 'Se déconnecter sans envoyer',
   'prod.logoutNoNetwork': 'Pas de réseau, envoi impossible',
   'prod.logoutConfirmUnsent':
-      '@n saisies ne sont pas encore envoyées. La session et les données de ce téléphone seront effacées, y compris ces saisies.',
+      '@n saisies non envoyées seront perdues. La session et les données de ce compte sur ce téléphone seront effacées.',
   'prod.logoutConfirmUnsentOne':
-      '1 saisie n\'est pas encore envoyée. La session et les données de ce téléphone seront effacées, y compris cette saisie.',
+      '1 saisie non envoyée sera perdue. La session et les données de ce compte sur ce téléphone seront effacées.',
+  'prod.logoutOthersKept':
+      '@n saisies d\'un autre compte restent sur ce téléphone : elles partiront à sa prochaine connexion.',
+  'prod.logoutOthersKeptOne':
+      '1 saisie d\'un autre compte reste sur ce téléphone : elle partira à sa prochaine connexion.',
+  'auth.otherAccountUnsent':
+      '@n saisies non envoyées de l\'ancien compte seront perdues. Continuer avec ce compte ?',
+  'auth.otherAccountUnsentOne':
+      '1 saisie non envoyée de l\'ancien compte sera perdue. Continuer avec ce compte ?',
+  'auth.otherAccountTitle': 'Un autre compte utilisait ce téléphone',
+  'auth.otherAccountGo': 'Continuer',
+  'auth.otherAccountKeep':
+      'Reconnectez-vous avec l\'ancien compte pour envoyer ses saisies.',
 
   // PIN
   'pin.choose': 'Choisissez un code PIN',

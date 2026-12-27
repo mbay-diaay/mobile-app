@@ -92,6 +92,19 @@ class ReadCache {
     try {
       final prefs = await SharedPreferences.getInstance();
       for (final k in prefs.getKeys().toList()) {
+        if (k.startsWith('producer_record_cache_')) {
+          final raw = prefs.getString(k);
+          if (raw == null) continue;
+          final decoded = jsonDecode(raw);
+          if (decoded is! Map || !_hasCni(decoded['values'])) continue;
+          await prefs.setString(
+              k,
+              jsonEncode({
+                ...decoded,
+                'values': withoutCni(decoded['values']),
+              }));
+          continue;
+        }
         if (!k.startsWith('read_cache_tech_dossier')) continue;
         final raw = prefs.getString(k);
         if (raw == null) continue;

@@ -131,6 +131,9 @@ Future<void> main() async {
     await session.restoreProducerSpace();
   }
   runApp(const MbayDiaayApp());
+  // Compactage unique, une fois l'app affichée (jamais à l'ouverture).
+  Timer(const Duration(seconds: 30),
+      () => unawaited(Get.find<AppDatabase>().compactOnce()));
 }
 
 /// Navigation hors du frame courant — évite le crash InheritedWidget

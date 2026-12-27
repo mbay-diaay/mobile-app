@@ -616,8 +616,9 @@ void main() {
       expect(fileHas(path, marker()), isFalse);
     });
 
-    test('VACUUM une fois : une base plus ancienne est nettoyée à l’ouverture',
-        () async {
+    test(
+        'VACUUM une fois : une base plus ancienne est nettoyée après le '
+        'démarrage', () async {
       final dir = await Directory.systemTemp.createTemp('vacuum-once');
       addTearDown(() => dir.delete(recursive: true));
       final path = '${dir.path}/base.sqlite';
@@ -643,6 +644,7 @@ void main() {
 
       final reopened = AppDatabase(NativeDatabase(File(path)));
       await reopened.customSelect('SELECT 1').get();
+      expect(await reopened.compactOnce(), isTrue);
       final id =
           await reopened.customSelect('PRAGMA application_id').getSingle();
       expect(id.data.values.first, isNot(0));
