@@ -1,14 +1,17 @@
 import 'package:drift/drift.dart';
 
+import 'local_cipher.dart';
+
 /// Producteurs en cache local (annuaire + créations hors ligne).
 class LocalProducers extends Table {
   TextColumn get clientId => text()();
   TextColumn get remoteId => text().nullable()();
   TextColumn get code => text()();
-  TextColumn get firstName => text()();
-  TextColumn get lastName => text()();
+  TextColumn get firstName => text().map(const EncryptedText())();
+  TextColumn get lastName => text().map(const EncryptedText())();
   TextColumn get village => text().withDefault(const Constant(''))();
-  TextColumn get phone => text().withDefault(const Constant(''))();
+  TextColumn get phone =>
+      text().map(const EncryptedText()).withDefault(const Constant(''))();
   TextColumn get sex => text().withDefault(const Constant(''))();
   TextColumn get org => text().withDefault(const Constant(''))();
   IntColumn get age => integer().withDefault(const Constant(0))();
@@ -30,7 +33,7 @@ class OutboxEntries extends Table {
   TextColumn get entity =>
       text()(); // producer | plot | crop | commerce | correction
   TextColumn get operation => text()(); // create | update | validate
-  TextColumn get payloadJson => text()();
+  TextColumn get payloadJson => text().map(const EncryptedText())();
   TextColumn get status => text().withDefault(
       const Constant('pending'))(); // pending | sent | error | dead
   TextColumn get lastError => text().nullable()();
@@ -83,8 +86,8 @@ class LocalPlots extends Table {
 class LocalCommerce extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get kind => text()(); // sale | expense | harvest | destination
-  TextColumn get label => text()();
-  TextColumn get producerName => text()();
+  TextColumn get label => text().map(const EncryptedText())();
+  TextColumn get producerName => text().map(const EncryptedText())();
   TextColumn get producerCode => text().withDefault(const Constant(''))();
   RealColumn get amount => real().withDefault(const Constant(0.0))();
   RealColumn get qty => real().withDefault(const Constant(0.0))();

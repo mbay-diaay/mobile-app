@@ -1,6 +1,6 @@
 import 'package:get/get.dart';
 
-import '../data/mock_data.dart' show Producer;
+import '../data/models.dart' show Producer;
 import 'api_client.dart';
 
 /// Alerte qualité (`GET /quality/alerts`). Le contrat ne décrit pas les champs d'une

@@ -464,17 +464,6 @@ class PhoneController extends GetxController with SoftRegisterFlow {
     });
   }
 
-  Future<void> enterLocalSeed() async {
-    _unfocusAll();
-    final session = Get.find<SessionService>();
-    // Purge JWT + jeton local: + catalogue — aucune voie vers Reconnexion.
-    await session.ensureLocalSeedSession();
-    await session.completeActivation();
-    debugPrint('[SESSION] enterLocalSeed → shell (seed protégé)');
-    // Post-frame : évite `_dependents.isEmpty` pendant le dispose de PhoneView.
-    SessionService.safeOffAllNamed(Routes.shell);
-  }
-
   @override
   Future<void> submit() async {
     if (busy.value) return;
@@ -509,7 +498,6 @@ class PhoneController extends GetxController with SoftRegisterFlow {
     busy.value = true;
     final auth = Get.find<AuthService>();
     try {
-      // Quitte le seed Fatou / jeton local pour frapper vraiment l’API.
       await Get.find<SessionService>().beginRemoteAuth();
       if (mode.value == LoginMode.email) {
         final challenge =

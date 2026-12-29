@@ -16,7 +16,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
-import '../../data/mock_data.dart' show Producer;
+import '../../data/models.dart' show Producer;
 import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
 import '../../services/dossier_put.dart';

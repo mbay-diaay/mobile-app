@@ -5,7 +5,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
-import '../../data/mock_data.dart';
+import '../../data/models.dart';
 import '../../routes/app_routes.dart';
 import '../../services/auth_service.dart';
 import '../../services/session_service.dart';
@@ -51,20 +51,17 @@ class CorrectionRequestController extends GetxController {
         org: '—',
       );
     } else {
-      // Écran ouvert seul (dev) : premier mock, jamais en prod producteur.
-      producer = MockData.producers.isNotEmpty
-          ? MockData.producers.first
-          : const Producer(
-              initials: '—',
-              name: 'Votre fiche',
-              village: '—',
-              age: 0,
-              tint: AppColors.sage,
-              code: 'LOCAL',
-              phone: '—',
-              sex: '—',
-              org: '—',
-            );
+      producer = const Producer(
+        initials: '—',
+        name: 'Votre fiche',
+        village: '—',
+        age: 0,
+        tint: AppColors.sage,
+        code: 'LOCAL',
+        phone: '—',
+        sex: '—',
+        org: '—',
+      );
     }
   }
 

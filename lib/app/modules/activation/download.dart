@@ -89,13 +89,9 @@ class DownloadController extends GetxController
 
     final session = Get.find<SessionService>();
     final api = Get.find<ApiClient>();
-    // Jamais de MockData ici : annuaire API / cache uniquement.
-    session.usingDemoCatalog.value = false;
-    unawaited(session.clearDemoSeedFlag());
-
     // Sans JWT distant : on ne devrait pas être ici (ex. après inscription
     // en attente). Évite une boucle « Préparation… » sans fin.
-    if (!api.hasRemoteJwt && !api.isLocalSession) {
+    if (!api.hasRemoteJwt) {
       debugPrint('[Download] pas de session API — sortie vers connexion');
       _markReady(
         err:

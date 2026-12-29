@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Value;
 import 'package:mbay_diaay/app/core/app_colors.dart';
 import 'package:mbay_diaay/app/data/local/app_database.dart';
-import 'package:mbay_diaay/app/data/mock_data.dart';
+import 'package:mbay_diaay/app/data/models.dart';
 import 'package:mbay_diaay/app/i18n/app_translations.dart';
 import 'package:mbay_diaay/app/modules/producer/producer_detail.dart';
 import 'package:mbay_diaay/app/modules/sync/sync.dart';
@@ -86,9 +86,6 @@ class _Server extends ApiClient {
 
   @override
   bool get hasRemoteJwt => true;
-
-  @override
-  bool get isLocalSession => false;
 
   @override
   String? get accessToken => 'jwt-test';
@@ -1065,8 +1062,7 @@ void main() {
       expect(out.producer.age, 59);
       expect(out.producer.org, 'GIE Ndiaye', reason: 'GIE connu perdu');
 
-      final c = ProducerDetailController();
-      c.p.value = out.producer;
+      final c = ProducerDetailController(producer: out.producer);
       await c.loadRecord();
       expect(c.record.value?['age'], 59, reason: 'la fiche montre 51');
       expect(c.orgName.value, 'GIE Ndiaye');
@@ -1123,8 +1119,7 @@ void main() {
     test('fiche producteur ouverte : « Mboro » revient tout de suite',
         () async {
       await _withOwner();
-      final c = ProducerDetailController();
-      c.p.value = _session.producers.first;
+      final c = ProducerDetailController(producer: _session.producers.first);
 
       final r = await refusedLater(() async {
         await _producerSave({'village': 'Interdit'});
@@ -1142,8 +1137,7 @@ void main() {
         () async {
       await _withOwner();
       _session.visit(_session.producers.first);
-      final c = ProducerDetailController();
-      c.p.value = _session.producers.first;
+      final c = ProducerDetailController(producer: _session.producers.first);
 
       final r = await refusedLater(() async {
         await _producerSave({'first': 'Interdit'});

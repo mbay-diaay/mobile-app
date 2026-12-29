@@ -11,7 +11,6 @@ import '../../data/producer_catalog.dart';
 import '../../services/api_client.dart';
 import '../../services/offline.dart';
 import '../../services/producer_me_service.dart';
-import '../../services/session_service.dart';
 import '../producer_space/space_data.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/buttons.dart';
@@ -25,7 +24,6 @@ class ProducerCropArgs {
     this.ha,
     this.status,
     this.campaign,
-    this.seed = false,
     this.plan,
     this.statsCrop,
   });
@@ -35,9 +33,6 @@ class ProducerCropArgs {
   final double? ha;
   final String? status;
   final String? campaign;
-
-  /// Mode catalogue seed (données riches locales).
-  final bool seed;
 
   /// Ligne plan API brute (optionnel).
   final Map<String, dynamic>? plan;
@@ -56,7 +51,6 @@ class ProducerCropArgs {
         status: raw['status']?.toString() ?? raw['state']?.toString(),
         campaign:
             raw['campaign']?.toString() ?? raw['campaignName']?.toString(),
-        seed: raw['seed'] == true,
         plan: raw['plan'] is Map
             ? Map<String, dynamic>.from(raw['plan'] as Map)
             : null,
@@ -104,38 +98,10 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
     super.dispose();
   }
 
-  /// Contenu affiché en <1 frame (seed catalogue ou coquille args).
-  ProducerCropDetail _immediateDetail() {
-    final demo = Get.isRegistered<SessionService>() &&
-        Get.find<SessionService>().isDemoSeed;
-    if (args.seed || demo) {
-      return ProducerCatalog.cropDetailFor(
-            plotCode: args.plotCode,
-            crop: args.crop,
-          ) ??
-          _fallbackSeed();
-    }
-    return _minimalShell();
-  }
+  /// Contenu affiché en <1 frame (coquille args).
+  ProducerCropDetail _immediateDetail() => _minimalShell();
 
   Future<void> _load() async {
-    final demo = Get.isRegistered<SessionService>() &&
-        Get.find<SessionService>().isDemoSeed;
-    if (args.seed || demo) {
-      if (!mounted) return;
-      setState(() {
-        detail = ProducerCatalog.cropDetailFor(
-              plotCode: args.plotCode,
-              crop: args.crop,
-            ) ??
-            _fallbackSeed();
-        fromApi = false;
-        refreshing = false;
-        error = null;
-      });
-      return;
-    }
-
     if (!mounted) return;
     setState(() {
       refreshing = true;
@@ -200,24 +166,6 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
         setState(() => refreshing = false);
       }
     }
-  }
-
-  ProducerCropDetail _fallbackSeed() {
-    final plot =
-        ProducerCatalog.plots.where((p) => p.code == args.plotCode).firstOrNull;
-    return ProducerCropDetail(
-      crop: args.crop.isEmpty ? (plot?.crop ?? 'Culture') : args.crop,
-      plotCode: args.plotCode ?? plot?.code ?? '—',
-      ha: args.ha ?? plot?.ha ?? 0,
-      campaign: args.campaign ?? plot?.campaign ?? '—',
-      village: plot?.village ?? '—',
-      statusLabel: args.status ?? plot?.status ?? 'en cours',
-      sapStages: ProducerCatalog.defaultSapStages(currentIndex: 2),
-      phytoStatus: 'a_surveiller',
-      phytoNote: 'Données démo partielles.',
-      expectedKg: null,
-      harvestedKg: null,
-    );
   }
 
   ProducerCropDetail _minimalShell() {
@@ -639,11 +587,10 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
                         ])),
                         const SizedBox(height: 8),
                         if (d.expenses.isEmpty)
-                          item(_EmptyHint(
+                          item(const _EmptyHint(
                             icon: Symbols.payments_rounded,
-                            text: fromApi
-                                ? 'Aucune charge liée à cette culture pour l’instant.'
-                                : 'Pas de charges démo sur cette culture.',
+                            text:
+                                'Aucune charge liée à cette culture pour l’instant.',
                           ))
                         else
                           for (final (j, e) in d.expenses.indexed)

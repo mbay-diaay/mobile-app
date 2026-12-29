@@ -6,7 +6,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
-import '../../data/mock_data.dart';
+import '../../data/models.dart';
 import '../../routes/app_routes.dart';
 import '../../services/network_service.dart';
 import '../../services/outbox_service.dart';
@@ -19,9 +19,8 @@ import 'space_widgets.dart';
 /// technicien (`survey` → `survey_done` → `crops`).
 ///
 /// Source de vérité : Drift (`local_plots` + `local_crop_plans`), plus
-/// SharedPreferences. L'envoi parcelle passe par `POST /me/plots` via l'outbox.
-/// Les cultures producteur restent locales tant qu'aucune route `/me/crops`
-/// n'est au contrat.
+/// SharedPreferences. Envoi par l'outbox : parcelles `POST /me/plots`,
+/// cultures `/me/crops`.
 class MyPlots {
   MyPlots._();
 

@@ -3,7 +3,7 @@ import 'package:get/get.dart';
 
 import '../core/app_colors.dart';
 import '../core/app_text.dart';
-import '../data/mock_data.dart';
+import '../data/models.dart';
 import '../services/api_client.dart';
 import '../services/api_config.dart';
 import '../services/session_service.dart';

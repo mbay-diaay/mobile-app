@@ -11,7 +11,6 @@ import 'package:uuid/uuid.dart';
 import 'api_config.dart';
 import 'device_service.dart';
 import 'network_service.dart';
-import 'session_service.dart';
 import "package:flutter/foundation.dart";
 
 /// Erreur renvoyée par l'API (`{ code, message, details? }`) ou par le réseau (`NETWORK`).
@@ -154,9 +153,6 @@ class ApiClient extends GetxService {
   /// Appelé quand la session ne peut plus être renouvelée (jeton refusé).
   void Function()? onSessionExpired;
 
-  /// Préfixe des jetons de session producteur locale (sans API).
-  static const localTokenPrefix = 'local:';
-
   static const _kTenant = 'active_tenant';
   static const _zoneTenant = #activeTenant;
   String? _tenantId;
@@ -213,19 +209,11 @@ class ApiClient extends GetxService {
   String? get refreshToken => _refreshToken;
   bool get hasSession => _accessToken != null || _refreshToken != null;
 
-  /// Session producteur hors API (`LocalProducerAuth`) ou seed technicien.
-  bool get isLocalSession =>
-      _accessToken != null && _accessToken!.startsWith(localTokenPrefix);
-
-  /// Vrai JWT API (ni absent, ni préfixe `local:`).
+  /// Vrai jeton API présent.
   bool get hasRemoteJwt {
     final t = _accessToken;
-    return t != null && t.isNotEmpty && !t.startsWith(localTokenPrefix);
+    return t != null && t.isNotEmpty;
   }
-
-  /// Seed / session `local:` uniquement — un vrai JWT API ne doit JAMAIS
-  /// être bloqué par un ancien flag démo (sinon plus aucun appel `/me`).
-  bool get protectSeedSession => isLocalSession;
 
   /// Identifiant d'installation de cet appareil, envoyé dans l'en-tête `X-Device-Id`.
   String? get installationId => _installationId;
@@ -241,6 +229,10 @@ class ApiClient extends GetxService {
     } catch (e) {
       debugPrint("[ERROR][ApiClient.init] $e");
     }
+    // Anciennes versions de test : jeton « local: » sans serveur → reconnexion.
+    if (_accessToken?.startsWith('local:') ?? false) {
+      await clearTokens();
+    }
     _installationId = await DeviceService.loadInstallationId(_storage);
     return this;
   }
@@ -254,13 +246,6 @@ class ApiClient extends GetxService {
       }
       if (refreshToken != null) {
         await _storage.write(key: _kRefresh, value: refreshToken);
-      }
-      // Vrai JWT → éteint le flag seed pour ne plus court-circuiter l’API.
-      if (accessToken != null &&
-          accessToken.isNotEmpty &&
-          !accessToken.startsWith(localTokenPrefix) &&
-          Get.isRegistered<SessionService>()) {
-        unawaited(Get.find<SessionService>().clearDemoSeedFlag());
       }
     } catch (e) {
       debugPrint("[ERROR][ApiClient.setTokens] $e");
@@ -312,21 +297,11 @@ class ApiClient extends GetxService {
     Map<String, dynamic>? query,
     bool auth = true,
   }) async {
-    // Seed / session `local:` : ne jamais frapper l’API authentifiée.
-    if (auth && (isLocalSession || protectSeedSession)) {
-      debugPrint(
-          '[SESSION] skip API $method $path (seed/local — pas d’appel réseau auth)');
-      throw const ApiException(
-        'NETWORK',
-        'Session locale. Synchronisation serveur indisponible',
-      );
-    }
     final hadRemoteJwt = hasRemoteJwt;
     var res = await _send(method, path, body: body, query: query);
     if (res.statusCode == 401 && auth) {
-      if (protectSeedSession || !hadRemoteJwt) {
-        debugPrint(
-            '[SESSION] IGNORE 401 on $path (seed=$protectSeedSession hadJwt=$hadRemoteJwt)');
+      if (!hadRemoteJwt) {
+        debugPrint('[SESSION] IGNORE 401 on $path (pas de jeton)');
         return _decodeOrThrow(res);
       }
       if (_refreshToken == null) {
@@ -343,10 +318,6 @@ class ApiClient extends GetxService {
       } else {
         final refused = _deviceRefusal;
         _deviceRefusal = null;
-        if (protectSeedSession) {
-          debugPrint('[SESSION] IGNORE refresh fail (seed encore actif)');
-          return _decodeOrThrow(res);
-        }
         debugPrint('[SESSION] ACCEPT expiry on $path (refresh refusé)');
         await clearTokens();
         onSessionExpired?.call();
@@ -381,12 +352,6 @@ class ApiClient extends GetxService {
 
   Future<dynamic> _multipart(String method, String path, String filePath,
       {String field = 'file', Map<String, String> fields = const {}}) async {
-    if (isLocalSession || protectSeedSession) {
-      throw const ApiException(
-        'NETWORK',
-        'Session locale. Synchronisation serveur indisponible',
-      );
-    }
     if (Get.isRegistered<NetworkService>() &&
         !Get.find<NetworkService>().online.value) {
       throw const ApiException('NETWORK', 'Réseau indisponible');
@@ -468,7 +433,6 @@ class ApiClient extends GetxService {
   /// seul un 401/403 (ou jeton invalide) déconnecte ; 429 / 5xx / réseau
   /// conservent les jetons (mode hors ligne / réessai).
   Future<bool> _doRefresh() async {
-    if (isLocalSession) return true;
     try {
       final res = await _send('POST', '/auth/refresh',
           body: {'refreshToken': _refreshToken});
@@ -521,10 +485,6 @@ class ApiClient extends GetxService {
 
   /// Ferme la session et lève l'erreur dédiée, pour que l'écran affiche le bon message.
   Future<dynamic> _endSessionOnRefusal(String code, http.Response res) async {
-    if (protectSeedSession) {
-      debugPrint('[SESSION] IGNORE device refusal $code (seed)');
-      throw ApiException(code, '', status: res.statusCode);
-    }
     debugPrint('[SESSION] ACCEPT device refusal $code → expiry');
     await clearTokens();
     onSessionExpired?.call();

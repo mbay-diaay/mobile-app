@@ -47,11 +47,6 @@ class MapController extends GetxController {
   /// Parcelles du périmètre (`GET /plots`, 100 par page). Hors ligne, la dernière liste lue reste affichée.
   Future<void> loadAll() async {
     if (loading.value) return;
-    if (session.isDemoSeed) {
-      _assignLocalParcels();
-      recenter();
-      return;
-    }
     if (appOffline) {
       _assignLocalParcels();
       recenter();

@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Value;
 import 'package:mbay_diaay/app/core/app_colors.dart';
 import 'package:mbay_diaay/app/data/local/app_database.dart';
-import 'package:mbay_diaay/app/data/mock_data.dart';
+import 'package:mbay_diaay/app/data/models.dart';
 import 'package:mbay_diaay/app/i18n/app_translations.dart';
 import 'package:mbay_diaay/app/modules/producer_space/my_plots.dart';
 import 'package:mbay_diaay/app/modules/producer_space/space_data.dart';
@@ -41,8 +41,6 @@ class _FakeApi extends ApiClient {
   @override
   bool get hasRemoteJwt => true;
 
-  @override
-  bool get isLocalSession => false;
 
   @override
   String? get accessToken => 'jwt-test';

@@ -1,16 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
-import 'package:mbay_diaay/app/data/mock_data.dart';
 import 'package:mbay_diaay/app/i18n/app_translations.dart';
 import 'package:mbay_diaay/app/modules/shell/todo.dart';
 import 'package:mbay_diaay/app/services/session_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/sample_data.dart';
+
 /// Session sans serveur.
 class _Session extends SessionService {
-  @override
-  bool get isDemoSeed => true;
 }
 
 void main() {
@@ -21,8 +20,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await Get.deleteAll(force: true);
     final session = Get.put<SessionService>(_Session());
-    session.usingDemoCatalog.value = false;
-    final sample = MockData.producers.first;
+    final sample = SampleData.producers.first;
     session.producers.assignAll([
       sample.copyWith(missing: ['CNI'])
     ]);

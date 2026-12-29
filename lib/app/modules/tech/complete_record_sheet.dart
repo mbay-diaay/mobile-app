@@ -6,7 +6,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
-import '../../data/mock_data.dart';
+import '../../data/models.dart';
 import '../../routes/app_routes.dart';
 import '../../services/api_client.dart';
 import '../../services/producer_repository.dart';

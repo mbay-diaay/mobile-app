@@ -5,7 +5,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
-import '../../data/mock_data.dart' show Producer;
+import '../../data/models.dart' show Producer;
 import '../../i18n/domain_labels.dart';
 import '../../routes/app_routes.dart';
 import '../../services/network_service.dart';

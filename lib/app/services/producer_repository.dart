@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../data/mock_data.dart';
+import '../data/models.dart';
 import 'api_client.dart';
 
 /// Ce qui manque à une fiche, d'après la liste des producteurs (CNI et téléphone masqués).
@@ -313,7 +313,7 @@ class ProducerRepository extends GetxService {
       village:
           village.isEmpty ? (scoopName.isEmpty ? '—' : scoopName) : village,
       age: _parseAge(j['age']),
-      tint: MockData.tints[code.hashCode.abs() % MockData.tints.length],
+      tint: ProducerTints.of(code.hashCode),
       code: code,
       phone: phoneRaw.isEmpty ? '—' : formatPhone(phoneRaw),
       sex: _parseSex(j['sex']),

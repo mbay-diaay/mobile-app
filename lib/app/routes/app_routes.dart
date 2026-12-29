@@ -12,7 +12,6 @@ abstract final class Routes {
   static const shell = '/home';
   static const producer = '/producer';
   static const newProducer = '/producer/new';
-  static const producerSpace = '/producer/space';
   static const producerWelcome = '/producer-app/welcome';
   static const producerLogin = '/producer-app/login';
   static const producerRegister = '/producer-app/register';

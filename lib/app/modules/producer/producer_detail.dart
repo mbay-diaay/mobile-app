@@ -12,7 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
-import '../../data/mock_data.dart';
+import '../../data/models.dart';
 import '../../routes/app_routes.dart';
 
 import '../../services/api_client.dart';
@@ -34,7 +34,10 @@ import 'new_producer.dart' show SourceSheet, SourceTile;
 /// 10 · Fiche producteur, avec les onglets Parcelles et Alertes (ajoutés).
 class ProducerDetailController extends GetxController {
   final session = Get.find<SessionService>();
-  final p = ((Get.arguments as Producer?) ?? MockData.producers[5]).obs;
+  ProducerDetailController({Producer? producer})
+      : p = (producer ?? Get.arguments as Producer).obs;
+
+  final Rx<Producer> p;
   final tab = 0.obs;
 
   Worker? _refusals;

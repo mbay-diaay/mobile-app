@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import 'app/data/local/local_cipher.dart';
 import 'app/core/app_theme.dart';
 import 'app/i18n/app_translations.dart';
 import 'app/modules/activation/phone.dart';
@@ -17,7 +18,6 @@ import 'app/widgets/layout.dart' show showToast;
 import 'app/widgets/web_api_banner.dart';
 import 'app/services/auth_service.dart';
 import 'app/services/locale_service.dart';
-import 'app/services/local_producer_auth.dart';
 import 'app/services/network_service.dart';
 import 'app/services/outbox_service.dart';
 import 'app/services/quality_service.dart';
@@ -34,13 +34,14 @@ Future<void> main() async {
   SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   Get.put(NetworkService(), permanent: true);
+  // Clé de chiffrement des données locales : prête avant la première lecture de la base.
+  await LocalCipher.init();
   Get.put(AppDatabase(), permanent: true);
   await Get.putAsync(() => LocaleService().init(), permanent: true);
   await Get.putAsync(() => SessionService().init(), permanent: true);
   await Get.putAsync(() => ApiClient().init(), permanent: true);
   Get.put(AuthService(), permanent: true);
   Get.put(TenantService(), permanent: true);
-  Get.put(LocalProducerAuth(), permanent: true);
   Get.put(ProducerRepository(), permanent: true);
   Get.put(ProducersService(), permanent: true);
   Get.put(ProducerMeService(), permanent: true);
@@ -63,19 +64,7 @@ Future<void> main() async {
   // Session refusée par l'API : retour au parcours du rôle courant.
   var sessionExpiryHandling = false;
   Get.find<ApiClient>().onSessionExpired = () {
-    final api = Get.find<ApiClient>();
     final session = Get.find<SessionService>();
-    // Seed / session locale : JAMAIS d’expulsion (vérifier AVANT tout clearTokens amont).
-    // Uniquement jeton `local:` — un flag démo orphelin ne doit pas re-seed
-    // et bloquer l’API après une vraie connexion.
-    if (api.isLocalSession) {
-      debugPrint(
-          '[SESSION] IGNORE onSessionExpired (seed/local) → ré-assert tokens');
-      // Tokens seulement — pas de assignAll Rx pendant un frame de navigation.
-      unawaited(session.ensureLocalSeedSession(quiet: true));
-      return;
-    }
-
     if (sessionExpiryHandling) {
       debugPrint('[SESSION] IGNORE onSessionExpired (verrou multi-401)');
       return;
@@ -116,15 +105,8 @@ Future<void> main() async {
     }
     _safeOffAll(Routes.phone, arguments: {'reconnect': true});
   };
-  // Cold start seed : e-mail Fatou / flag démo → jeton local obligatoire.
-  if (session.isDemoSeed) {
-    debugPrint('[SESSION] cold start seed → ensureLocalSeedSession');
-    await session.ensureLocalSeedSession();
-  }
-  // Annuaire local : technicien API uniquement (jamais en seed).
-  if (session.activated.value &&
-      role != AppRole.producer &&
-      !session.isDemoSeed) {
+  // Annuaire local : technicien uniquement.
+  if (session.activated.value && role != AppRole.producer) {
     await session.restoreProducers();
   }
   if (role == AppRole.producer) {

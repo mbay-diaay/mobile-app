@@ -3,9 +3,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:mbay_diaay/app/core/app_colors.dart';
-import 'package:mbay_diaay/app/data/mock_data.dart';
+import 'package:mbay_diaay/app/data/models.dart';
 import 'package:mbay_diaay/app/modules/survey/survey_done.dart';
 import 'package:mbay_diaay/app/widgets/buttons.dart';
+
+import 'support/sample_data.dart';
 
 void main() {
   Future<void> open(WidgetTester tester, List<LatLng> contour) async {
@@ -22,7 +24,7 @@ void main() {
     addTearDown(() => FlutterError.onError = report);
     await tester.pumpWidget(const GetMaterialApp(home: SizedBox()));
     Get.to(() => const SurveyDoneView(), arguments: {
-      'owner': MockData.producers.first,
+      'owner': SampleData.producers.first,
       'plot': const Plot('PA-0001', '0,50 ha', '—', 'Relevée',
           AppColors.blueSoft, AppColors.blueInk,
           areaHa: .5),

@@ -6,7 +6,6 @@ import 'package:get/get.dart';
 import '../core/phone_sn.dart';
 import 'api_client.dart';
 import 'device_service.dart';
-import 'local_producer_auth.dart';
 
 /// Étape OTP en attente, renvoyée par `POST /auth/sign-in`.
 class SignInChallenge {
@@ -145,7 +144,7 @@ class RegisterPending {
 }
 
 /// Auth mobile : inscription auto (tech/prod) + connexion téléphone + code 5 chiffres.
-/// E-mail OTP conservé en mode test. Seed producteur local en fallback debug.
+/// E-mail OTP conservé en mode test.
 class AuthService extends GetxService {
   AuthService({ApiClient? client}) : _client = client ?? Get.find<ApiClient>() {
     device = DeviceService(_client);
@@ -268,35 +267,23 @@ class AuthService extends GetxService {
     );
   }
 
-  /// Connexion producteur API ; seed/local en secours debug si route absente.
+  /// Connexion producteur API. Route absente (404) → « compte introuvable ».
   Future<AuthUser> signInProducer(
       {required String phone, required String code}) async {
     try {
       return await signInByPhone(phone: phone, code: code);
     } on ApiException catch (e) {
-      if (!_isProducerApiMissing(e) && e.code != 'INVALID_CREDENTIALS') {
+      if (e.isRetryable ||
+          e.code == 'INVALID_CREDENTIALS' ||
+          !_isProducerApiMissing(e)) {
         rethrow;
       }
-      if (e.code == 'INVALID_CREDENTIALS' && !_isProducerApiMissing(e)) {
-        rethrow;
-      }
-      final local = Get.isRegistered<LocalProducerAuth>()
-          ? Get.find<LocalProducerAuth>()
-          : Get.put(LocalProducerAuth(), permanent: true);
-      final user = await local.signIn(phone: phone, password: code);
-      if (user == null) {
-        // Réseau coupé : on le dit tel quel (« Pas de connexion »), au lieu
-        // de parler d'un compte local que la personne n'a jamais créé.
-        if (e.isRetryable) rethrow;
-        throw ApiException(
-          'NOT_FOUND',
-          'Compte introuvable pour ce numéro. Vérifiez-le ou inscrivez-vous.',
-          status: 404,
-          details: kReleaseMode ? null : 'Réponse initiale : ${e.debugLine}',
-        );
-      }
-      await _keepLocalProducerSession(user);
-      return user;
+      throw ApiException(
+        'NOT_FOUND',
+        'Compte introuvable pour ce numéro. Vérifiez-le ou inscrivez-vous.',
+        status: 404,
+        details: kReleaseMode ? null : 'Réponse initiale : ${e.debugLine}',
+      );
     }
   }
 
@@ -308,11 +295,6 @@ class AuthService extends GetxService {
         raw.contains('cannot post') ||
         raw.contains('/auth/producer') ||
         raw.contains('not found');
-  }
-
-  Future<void> _keepLocalProducerSession(AuthUser user) async {
-    final token = '${ApiClient.localTokenPrefix}${user.id}';
-    await _client.setTokens(accessToken: token, refreshToken: token);
   }
 
   Future<AuthUser> _keepSession(Map<String, dynamic> map) async {

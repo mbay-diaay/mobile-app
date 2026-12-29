@@ -17,7 +17,7 @@ import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/niayes.dart';
 import '../../core/app_theme.dart';
-import '../../data/mock_data.dart';
+import '../../data/models.dart';
 import '../../routes/app_routes.dart';
 import '../../services/parcel_sample.dart';
 import '../../services/session_service.dart';
@@ -45,7 +45,7 @@ String _fmtM(double m) => m < 10
 /// réticule s'y aimante pour fermer. Signal faible (écran 15) : moyenne de
 /// 5 mesures ; contour qui se croise (écran 16) : détecté à la pose.
 class SurveyController extends GetxController {
-  final Producer owner = (Get.arguments as Producer?) ?? MockData.producers[8];
+  final Producer owner = Get.arguments as Producer;
   final String plotCode = Get.find<SessionService>().nextPlotCode();
   final String plotClientId = Get.find<SessionService>().newPlotClientId();
 

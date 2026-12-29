@@ -172,8 +172,7 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
                     child: _ActionTile(
                       icon: Symbols.map_rounded,
                       title: 'Carte GPS',
-                      onTap: () => Get.toNamed(Routes.producerPlotsMap,
-                          arguments: const {'seed': false}),
+                      onTap: () => Get.toNamed(Routes.producerPlotsMap),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -285,8 +284,7 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
                 : '${area.toStringAsFixed(2).replaceAll('.', ',')} ha',
             sub: 'Voir la carte GPS',
             lime: false,
-            onTap: () => Get.toNamed(Routes.producerPlotsMap,
-                arguments: const {'seed': false}),
+            onTap: () => Get.toNamed(Routes.producerPlotsMap),
           ),
         ),
       ]),
@@ -395,7 +393,6 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
                   p['plotCode'] ??
                   p['plot'],
               'plan': merged,
-              'seed': false,
             }),
           ),
         ));
@@ -428,7 +425,6 @@ class _ProducerMeHomeTabState extends State<ProducerMeHomeTab> {
               'crop': crop,
               'ha': ha is num ? ha : null,
               'statsCrop': Map<String, dynamic>.from(e),
-              'seed': false,
             }),
           ),
         ));

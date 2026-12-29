@@ -25,7 +25,6 @@ class ProducerFinancesPage extends StatefulWidget {
 class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
   bool loading = true;
   String? error;
-  bool seedMode = false;
 
   int validated = 0;
   int pending = 0;
@@ -42,42 +41,6 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
   }
 
   Future<void> _boot() async {
-    final args = Get.arguments;
-    if (args is Map && args['seed'] == true) {
-      setState(() {
-        seedMode = true;
-        validated = ProducerCatalog.demoRevenueValidatedFcfa;
-        pending = ProducerCatalog.demoRevenuePendingFcfa;
-        expenses = ProducerCatalog.demoExpensesFcfa;
-        campaign = ProducerCatalog.demoCampaignLabel;
-        byCrop = ProducerCatalog.financeByCrop;
-        expenseLines = [
-          for (final d in ProducerCatalog.cropDetails)
-            for (final e in d.expenses)
-              _MoneyLine(
-                title: e.label,
-                sub: '${d.crop} · ${e.when} · ${e.category}',
-                amount: e.amountFcfa,
-                tone: _MoneyTone.out,
-              ),
-        ];
-        saleLines = [
-          for (final d in ProducerCatalog.cropDetails)
-            for (final s in d.sales)
-              _MoneyLine(
-                title: d.crop,
-                sub:
-                    '${s.when} · ${s.qtyKg.toStringAsFixed(0)} kg · ${_saleStatusFr(s.status)}',
-                amount: s.amountFcfa,
-                tone: s.status.contains('valid')
-                    ? _MoneyTone.inOk
-                    : _MoneyTone.inPending,
-              ),
-        ];
-        loading = false;
-      });
-      return;
-    }
     await _loadApi();
   }
 
@@ -377,11 +340,10 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
           foregroundColor: AppColors.ink,
           elevation: 0,
           actions: [
-            if (!seedMode)
-              IconButton(
-                onPressed: loading ? null : _loadApi,
-                icon: const Icon(Symbols.refresh_rounded),
-              ),
+            IconButton(
+              onPressed: loading ? null : _loadApi,
+              icon: const Icon(Symbols.refresh_rounded),
+            ),
           ],
         ),
         body: loading
@@ -418,9 +380,7 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
                     children: [
                       FadeSlideIn(
                         child: Text(
-                          seedMode
-                              ? 'Aperçu démo. Dépenses, ventes et solde par culture ($campaign).'
-                              : 'Dépenses effectuées, ventes encaissées ou en attente, culture par culture.',
+                          'Dépenses effectuées, ventes encaissées ou en attente, culture par culture.',
                           style: jakarta(12.5, color: AppColors.muted),
                         ),
                       ),
@@ -498,7 +458,6 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
                                     'crop': row.crop,
                                     if (row.campaign != null)
                                       'campaign': row.campaign,
-                                    'seed': seedMode,
                                   },
                                 ),
                               ),
@@ -514,18 +473,12 @@ class _ProducerFinancesPageState extends State<ProducerFinancesPage> {
                       _LinkRow(
                         icon: Symbols.eco_rounded,
                         title: 'Mes cultures',
-                        onTap: () => Get.toNamed(
-                          Routes.producerCrops,
-                          arguments: {'seed': seedMode},
-                        ),
+                        onTap: () => Get.toNamed(Routes.producerCrops),
                       ),
                       _LinkRow(
                         icon: Symbols.map_rounded,
                         title: 'Carte des parcelles',
-                        onTap: () => Get.toNamed(
-                          Routes.producerPlotsMap,
-                          arguments: {'seed': seedMode},
-                        ),
+                        onTap: () => Get.toNamed(Routes.producerPlotsMap),
                       ),
                     ],
                   ),

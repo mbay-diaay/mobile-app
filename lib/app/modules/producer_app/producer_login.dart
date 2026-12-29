@@ -104,35 +104,26 @@ class ProducerLoginController extends GetxController {
     error.value = null;
     try {
       final session = Get.find<SessionService>();
-      // Quitte le seed local pour que les appels `/me` passent vraiment.
       await session.beginRemoteAuth();
       final auth = Get.find<AuthService>();
       final user =
           await auth.signInProducer(phone: phone.text, code: password.text);
       final api = Get.find<ApiClient>();
-      // Sign-in API → JWT remote : éteint le flag démo (belt & suspenders).
-      if (api.hasRemoteJwt) {
-        await session.clearDemoSeedFlag();
-      }
-
       AuthUser me = user;
-      // Seed / session `local:` : pas d’appel `/me` (sinon faux « impossible »).
-      if (!api.isLocalSession) {
-        try {
-          me = await auth.me();
-        } on ApiException catch (e) {
-          debugPrint(
-              '[ERROR][ProducerLogin.me] code=${e.code} status=${e.status} '
-              'msg=${e.message} userMessage=${e.userMessage}');
-          // JWT valide : on garde le profil du sign-in plutôt qu’une erreur opaque.
-          if (api.hasRemoteJwt) {
-            me = user;
-          } else {
-            await auth.logout();
-            error.value = e.userMessageDebug;
-            shake.value++;
-            return;
-          }
+      try {
+        me = await auth.me();
+      } on ApiException catch (e) {
+        debugPrint(
+            '[ERROR][ProducerLogin.me] code=${e.code} status=${e.status} '
+            'msg=${e.message} userMessage=${e.userMessage}');
+        // JWT valide : on garde le profil du sign-in plutôt qu’une erreur opaque.
+        if (api.hasRemoteJwt) {
+          me = user;
+        } else {
+          await auth.logout();
+          error.value = e.userMessageDebug;
+          shake.value++;
+          return;
         }
       }
       if (me.role != AuthUser.producerRole) {
@@ -152,7 +143,7 @@ class ProducerLoginController extends GetxController {
       await session.saveProducerUser(me.name.isEmpty ? user : me);
       await session.restoreProducerSpace();
       // Profil renvoyé par /me : affiché dans « Profil » et gardé chiffré.
-      if (!api.isLocalSession) await session.saveProfile(me);
+      await session.saveProfile(me);
       Get.offAllNamed(Routes.producerHome,
           arguments: me.name.isEmpty ? user : me);
     } on ApiException catch (e) {

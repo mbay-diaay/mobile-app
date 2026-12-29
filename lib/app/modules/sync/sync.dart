@@ -7,7 +7,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
-import '../../data/mock_data.dart';
+import '../../data/models.dart';
 import '../../routes/app_routes.dart';
 import '../../services/network_service.dart';
 import '../../services/outbox_service.dart';
@@ -167,17 +167,19 @@ class SyncView extends GetView<SyncController> {
                             : Symbols.wifi_off_rounded,
                         bg: AppColors.white(.1),
                         fg: Colors.white,
-                        onTap: () {
-                          controller.net.toggle();
-                          showToast(
-                            controller.net.online.value
-                                ? 'offline.toastOn'.tr
-                                : 'offline.toastOff'.tr,
-                            icon: controller.net.online.value
-                                ? Symbols.wifi_rounded
-                                : Symbols.wifi_off_rounded,
-                          );
-                        },
+                        // Masqué : le toucher basculait en hors ligne simulé.
+                        // La pastille affiche seulement l'état réel du réseau.
+                        // onTap: () {
+                        //   controller.net.toggle();
+                        //   showToast(
+                        //     controller.net.online.value
+                        //         ? 'offline.toastOn'.tr
+                        //         : 'offline.toastOff'.tr,
+                        //     icon: controller.net.online.value
+                        //         ? Symbols.wifi_rounded
+                        //         : Symbols.wifi_off_rounded,
+                        //   );
+                        // },
                       ),
                     ]),
                     const SizedBox(height: 14),

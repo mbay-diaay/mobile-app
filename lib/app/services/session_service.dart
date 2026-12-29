@@ -12,7 +12,7 @@ import 'package:uuid/uuid.dart';
 import '../core/app_colors.dart';
 import '../data/commerce_catalog.dart';
 import '../data/crop_catalog.dart';
-import '../data/mock_data.dart';
+import '../data/models.dart';
 import '../data/local/app_database.dart';
 import '../data/local/crop_plan_codec.dart';
 import '../io/local_fs.dart';
@@ -94,7 +94,6 @@ class SessionService extends GetxService {
   static const _kPin = 'pin';
   static const _kFailedAttempts = 'pin_failed_attempts';
   static const _kLockedUntil = 'pin_locked_until';
-  static const _kDemoSeed = 'demo_seed_catalog';
   static const _kProdId = 'producer_user_id';
   static const _kProdName = 'producer_user_name';
   static const _kProdEmail = 'producer_user_email';
@@ -160,10 +159,6 @@ class SessionService extends GetxService {
     } else {
       pinMissing.value = false;
       pin.value = loaded;
-    }
-    // Seed Fatou : catalogue démo + jeton local survivant au cold start.
-    if (_prefs.getBool(_kDemoSeed) ?? false) {
-      await loadDemoCatalog(persist: false);
     }
     ever(pin, (p) {
       if (p.isEmpty) return;
@@ -538,7 +533,6 @@ class SessionService extends GetxService {
     pinMissing.value = false;
     pin.value = defaultPin;
     permissions.clear();
-    usingDemoCatalog.value = false;
     // Rien de l'utilisateur précédent ne doit rester affiché.
     producers.clear();
     recent.clear();
@@ -553,7 +547,6 @@ class SessionService extends GetxService {
     }
     _pendingByTenant.clear();
     await _prefs.remove(_kActivated);
-    await _prefs.remove(_kDemoSeed);
     await _prefs.remove(_kAppRole);
     // Parcelles et cultures relevées par le producteur (espace producteur).
     await _prefs.remove('producer_space.my_plots');
@@ -594,7 +587,7 @@ class SessionService extends GetxService {
     }
   }
 
-  /// Annuaire : vide au boot ; rempli par l’API / cache, ou par [loadDemoCatalog] (seed local).
+  /// Annuaire : vide au boot ; rempli par l’API / cache.
   final producers = <Producer>[].obs;
   final recent = <Producer>[].obs;
   final plots = <String, List<Plot>>{}.obs; // clé : code producteur
@@ -624,140 +617,24 @@ class SessionService extends GetxService {
   final surveyedToday = 0.obs;
   final cropsToday = 0.obs;
 
-  /// Villages ajoutés par le technicien (en plus de [MockData.villages]).
+  /// Villages ajoutés par le technicien.
   final extraVillages = <String>[].obs;
-
-  /// Coopératives / GIE proposés (démarrage = MockData.orgs).
-  final cooperatives = <String>[...MockData.orgs].obs;
 
   /// Journal local ventes / charges / récoltes / destinations (onglet Production).
   final commerceLedger = <CommerceEntry>[].obs;
 
-  List<String> get villages {
-    final all = {...MockData.villages, ...extraVillages};
-    final list = all.toList()..sort();
-    return list;
-  }
-
   void addVillage(String name) {
     final v = name.trim();
     if (v.isEmpty) return;
-    if (MockData.villages.contains(v) || extraVillages.contains(v)) return;
+    if (extraVillages.contains(v)) return;
     extraVillages.add(v);
   }
 
-  void addCooperative(String name) {
-    final v = name.trim();
-    if (v.isEmpty || cooperatives.contains(v)) return;
-    cooperatives.add(v);
-  }
-
-  /// True seulement après [loadDemoCatalog] (seed local) — faux pour un boot API.
-  final usingDemoCatalog = false.obs;
-
-  static const seedTechEmail = 'fatou.sarr@cradesc.example';
-  static const seedTechToken = '${ApiClient.localTokenPrefix}seed-tech';
-
-  /// Seed Fatou (flag prefs, catalogue, ou e-mail technique).
-  bool get isDemoSeed =>
-      usingDemoCatalog.value ||
-      (_prefs.getBool(_kDemoSeed) ?? false) ||
-      account.value.email == seedTechEmail;
-
-  /// Catalogue de démonstration (seed local Fatou Sarr) — pas au cold start API.
-  Future<void> loadDemoCatalog({bool persist = true}) async {
-    usingDemoCatalog.value = true;
-    producers.assignAll(MockData.producers);
-    recent.assignAll(MockData.recent);
-    toFix.assignAll(MockData.syncIssues);
-    pending.assignAll(MockData.pending);
-    todoCount.value = 8;
-    createdToday.value = 4;
-    surveyedToday.value = 1;
-    cropsToday.value = 0;
-    if (persist) {
-      await _prefs.setBool(_kDemoSeed, true);
-    }
-  }
-
-  Future<void> clearDemoSeedFlag() async {
-    usingDemoCatalog.value = false;
-    await _prefs.remove(_kDemoSeed);
-  }
-
-  /// Avant une connexion / inscription API : quitte le mode seed local
-  /// (jeton `local:`, catalogue démo) pour que `ApiClient` frappe vraiment le serveur.
+  /// Avant une connexion / inscription : la coopérative choisie avant ne doit pas suivre.
   Future<void> beginRemoteAuth() async {
-    final api = Get.find<ApiClient>();
-    if (api.isLocalSession) {
-      await api.clearTokens();
-    }
-    // Nouvelle connexion : la coopérative choisie avant ne doit pas suivre.
     if (Get.isRegistered<TenantService>()) {
       await Get.find<TenantService>().clear();
     }
-    await clearDemoSeedFlag();
-    if (account.value.email == seedTechEmail) {
-      account.value =
-          const TestAccount('', 'Technicien', 'Technicien', 'T', '');
-      await _prefs.remove(_kEmail);
-      await _prefs.remove(_kName);
-      await _prefs.remove(_kScoop);
-    }
-    debugPrint(
-        '[SESSION] beginRemoteAuth — seed local désactivé, API autorisée');
-  }
-
-  /// Pose le mode seed complet : jeton `local:`, catalogue, PIN, compte Fatou.
-  /// [quiet] : ne recharge pas les listes Rx si déjà en seed (évite rebuild
-  /// pendant `Get.offAllNamed` → crash `_dependents.isEmpty`).
-  Future<void> ensureLocalSeedSession({bool quiet = false}) async {
-    final api = Get.find<ApiClient>();
-    final alreadySeeded = api.isLocalSession &&
-        usingDemoCatalog.value &&
-        account.value.email == seedTechEmail &&
-        producers.isNotEmpty;
-
-    if (alreadySeeded && quiet) {
-      debugPrint('[SESSION] seed déjà actif — skip reload Rx');
-      return;
-    }
-
-    if (!api.isLocalSession) {
-      await api.clearTokens();
-      await api.setTokens(
-          accessToken: seedTechToken, refreshToken: seedTechToken);
-    }
-
-    if (appRole.value != AppRole.technician) {
-      await setAppRole(AppRole.technician);
-    }
-    if (account.value.email != seedTechEmail) {
-      signIn(
-        const TestAccount(
-          seedTechEmail,
-          'Fatou',
-          'Fatou Sarr',
-          'FS',
-          'SCOOP Démo Niayes',
-        ),
-        permissions: const [
-          'producer.read',
-          'producer.edit',
-          'dashboard.read',
-        ],
-      );
-    }
-    if (pin.value != defaultPin) pin.value = defaultPin;
-    pinMissing.value = false;
-
-    if (!alreadySeeded || !quiet) {
-      await loadDemoCatalog();
-    } else {
-      await _prefs.setBool(_kDemoSeed, true);
-    }
-    debugPrint(
-        '[SESSION] seed local actif (token=${api.isLocalSession}, demo=$isDemoSeed, quiet=$quiet)');
   }
 
   /// `Get.offAllNamed` après le frame — safe avec Obx / InheritedWidget.
@@ -770,9 +647,8 @@ class SessionService extends GetxService {
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  /// Recalcule « À compléter » hors seed : fiches nouvelles + parcelles sans cultures.
+  /// Recalcule « À compléter » : fiches nouvelles + parcelles sans cultures.
   void refreshTodoCount() {
-    if (usingDemoCatalog.value) return;
     // Le badge compte les personnes à compléter, pas les tâches.
     final count = {for (final todo in buildTodos()) todo.groupKey}.length;
     // Tant que tout n'est pas lu, on ne fait pas redescendre le chiffre connu.
@@ -881,10 +757,9 @@ class SessionService extends GetxService {
 
   bool _loadingMissingPlots = false;
 
-  /// Todos dérivés de la session (hors seed MockData) : une tâche par chose à faire,
+  /// Todos dérivés de la session : une tâche par chose à faire,
   /// regroupées par personne à l'écran « À compléter ».
   List<TodoItem> buildTodos() {
-    if (usingDemoCatalog.value) return MockData.todos;
     final out = <TodoItem>[];
     for (final p in activeProducers) {
       if (p.isNew || p.missing.isNotEmpty) {
@@ -1045,7 +920,6 @@ class SessionService extends GetxService {
   /// Lit `GET /me` et enregistre le profil. Silencieux : en cas d'échec
   /// (hors ligne…), on garde le dernier profil connu. Renvoie l'erreur éventuelle.
   Future<ApiException?> loadProfile() async {
-    if (isDemoSeed) return null;
     try {
       await saveProfile(await Get.find<AuthService>().me());
       return null;
@@ -1057,7 +931,6 @@ class SessionService extends GetxService {
 
   /// Dossiers remplis, parcelles relevées et cultures déclarées aujourd'hui par ce compte.
   Future<void> loadTodayActivity() async {
-    if (isDemoSeed) return;
     if (Get.isRegistered<NetworkService>() &&
         !Get.find<NetworkService>().online.value) {
       return;
@@ -1340,7 +1213,7 @@ class SessionService extends GetxService {
             name: name.isEmpty ? row.code : name,
             village: row.village,
             age: row.age,
-            tint: MockData.tints[producers.length % MockData.tints.length],
+            tint: ProducerTints.of(producers.length),
             code: row.code,
             phone: row.phone.isEmpty ? '—' : row.phone,
             sex: row.sex.isEmpty ? '—' : row.sex,
@@ -1468,16 +1341,6 @@ class SessionService extends GetxService {
   /// Annuaire de l'API ; en cas d'échec (hors ligne…), on garde ce qui est déjà affiché.
   /// Renvoie null si tout va bien, sinon l'erreur.
   Future<ApiException?> refreshProducers() async {
-    // Seed local / jeton `local:` : ne pas frapper l’API (évite 401 → Reconnexion).
-    if (isDemoSeed) {
-      debugPrint('[SESSION] refreshProducers skip (seed)');
-      return null;
-    }
-    if (Get.isRegistered<ApiClient>() &&
-        (Get.find<ApiClient>().isLocalSession ||
-            Get.find<ApiClient>().protectSeedSession)) {
-      return null;
-    }
     final offline = Get.isRegistered<NetworkService>() &&
         !Get.find<NetworkService>().online.value;
     if (offline) {
@@ -1531,10 +1394,8 @@ class SessionService extends GetxService {
   }
 
   /// Remplace l'annuaire par celui de l'API / cache ; les fiches locales non sync
-  /// restent en tête. Liste serveur vide → on ne réinjecte pas MockData.
+  /// restent en tête.
   void applyServerProducers(List<Producer> server) {
-    usingDemoCatalog.value = false;
-    unawaited(_prefs.remove(_kDemoSeed));
     final remoteIds = {
       for (final p in server)
         if ((p.remoteId ?? '').isNotEmpty) p.remoteId!,
@@ -2107,7 +1968,7 @@ class SessionService extends GetxService {
       name: '$first $last',
       village: village,
       age: age ?? 0,
-      tint: MockData.tints[producers.length % MockData.tints.length],
+      tint: ProducerTints.of(producers.length),
       code: code ?? nextProducerCode(),
       phone: phone == null || phone.isEmpty ? '—' : '+221 $phone',
       sex: sex,
@@ -4297,25 +4158,7 @@ class SessionService extends GetxService {
     await persistCropPlans(owner, plotCode);
     final plot = plots[owner.code]?.firstWhereOrNull((x) => x.code == plotCode);
 
-    // Pas de route d'écriture cultures producteur dans le contrat mobile.
-    if (owner.code == 'MOI') {
-      lastSyncError.value = 'offline.cropsWait'.tr;
-      if (Get.isRegistered<OutboxService>()) {
-        await Get.find<OutboxService>().enqueueOrReplace(
-          clientMutationId: 'crops:$plotCode',
-          entity: 'crops',
-          operation: 'sync',
-          payload: _cropsPayload(owner, plotCode, plot, removed),
-        );
-      }
-      if (await producerMutationHeld('crops:$plotCode')) {
-        lastSyncError.value = 'offline.awaitAccount'.tr;
-      }
-      pending.removeWhere((x) => x.label.startsWith('Cultures déclarées'));
-      pending.add(const PendingItem(Symbols.eco_rounded, 'Cultures déclarées'));
-      return;
-    }
-
+    final isMe = owner.code == 'MOI';
     final payload = _cropsPayload(owner, plotCode, plot, removed);
     if (Get.isRegistered<OutboxService>()) {
       await Get.find<OutboxService>().enqueueOrReplace(
@@ -4328,7 +4171,14 @@ class SessionService extends GetxService {
     pending.removeWhere((x) => x.label.startsWith('Cultures déclarées'));
     pending.add(const PendingItem(Symbols.eco_rounded, 'Cultures déclarées'));
 
-    final pid = owner.remoteId;
+    // Productrice : saisie faite avec un autre compte encore en attente.
+    if (isMe && await producerMutationHeld('crops:$plotCode')) {
+      lastSyncError.value = 'offline.awaitAccount'.tr;
+      return;
+    }
+
+    // Productrice : `/me/crops`, sans identifiant de fiche.
+    final pid = isMe ? '' : owner.remoteId;
     final plotId = plot?.remoteId;
     final online = !Get.isRegistered<NetworkService>() ||
         Get.find<NetworkService>().online.value;
@@ -4345,7 +4195,7 @@ class SessionService extends GetxService {
       if (Get.isRegistered<OutboxService>()) {
         await Get.find<OutboxService>()
             .dispatchNow('crops:$plotCode', dropOnRefusal: false);
-      } else {
+      } else if (!isMe) {
         await _postCropsDirect(pid, plotId, plotCode, removed);
       }
       _removedCrops = const [];

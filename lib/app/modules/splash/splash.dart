@@ -13,7 +13,6 @@ import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/brand_logo.dart';
 import '../../widgets/layout.dart';
-import '../capture/capture_tour.dart';
 
 /// Écran de démarrage (ajouté : absent du PDF).
 class SplashController extends GetxController {
@@ -22,11 +21,6 @@ class SplashController extends GetxController {
     super.onReady();
     final session = Get.find<SessionService>();
     Future.delayed(const Duration(milliseconds: 2600), () {
-      // Pack captures équipe : seed démo + enchaînement d’écrans.
-      if (CaptureTour.enabled) {
-        unawaited(CaptureTour.run());
-        return;
-      }
       final role = session.appRole.value;
       // Producteur d’abord : jamais le PIN technicien, même si activated est vrai.
       if (role == AppRole.producer) {
@@ -56,14 +50,6 @@ class SplashController extends GetxController {
         return;
       }
       if (session.activated.value) {
-        // Seed déjà posé au cold start (main) : quiet + nav post-frame.
-        if (session.isDemoSeed) {
-          unawaited(session.ensureLocalSeedSession(quiet: true).then((_) {
-            SessionService.safeOffAllNamed(
-                session.locked ? Routes.blocked : Routes.unlock);
-          }));
-          return;
-        }
         // PIN illisible → reconnexion (échec fermé, pas 1234).
         if (session.pinMissing.value) {
           SessionService.safeOffAllNamed(Routes.phone,

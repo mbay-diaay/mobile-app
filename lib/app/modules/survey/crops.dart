@@ -7,7 +7,7 @@ import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../data/crop_catalog.dart';
-import '../../data/mock_data.dart';
+import '../../data/models.dart';
 import '../../routes/app_routes.dart';
 import '../../services/offline.dart';
 import '../../services/session_service.dart';
@@ -44,10 +44,9 @@ String _ha(double v) => v > 0 && v < .01
 /// glissant la ligne. Tout est local : aucun réseau n'est nécessaire.
 class CropsController extends GetxController {
   late final Map _args = (Get.arguments as Map?) ?? {};
-  late final String code = (_args['code'] as String?) ?? 'PA-0034';
-  late final Producer owner =
-      (_args['owner'] as Producer?) ?? MockData.producers[8];
-  late final double area = (_args['area'] as double?) ?? .17;
+  late final String code = _args['code'] as String;
+  late final Producer owner = _args['owner'] as Producer;
+  late final double area = (_args['area'] as num?)?.toDouble() ?? 0;
 
   final session = Get.find<SessionService>();
   final season = 0.obs;
@@ -208,11 +207,9 @@ class CropsController extends GetxController {
                 ),
           ]),
     ];
-    final kept = owner.code == 'MOI'
-        ? 'offline.cropsWait'.tr
-        : (appOffline || (session.lastSyncError.value ?? '').isNotEmpty
-            ? 'offline.kept'.tr
-            : '');
+    final kept = appOffline || (session.lastSyncError.value ?? '').isNotEmpty
+        ? 'offline.kept'.tr
+        : '';
     showSuccess('Cultures enregistrées', '${owner.name} · $code');
     Get.offNamed(Routes.success, arguments: {
       'title': 'Cultures déclarées',

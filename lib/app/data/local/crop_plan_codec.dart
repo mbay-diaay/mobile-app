@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../crop_catalog.dart';
-import '../mock_data.dart';
+import '../models.dart';
 
 /// Sérialise les cultures d'une saison pour Drift / prefs.
 Map<String, dynamic> cropToJson(Crop c) => {

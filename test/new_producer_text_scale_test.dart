@@ -8,8 +8,6 @@ import 'package:mbay_diaay/app/services/session_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Session extends SessionService {
-  @override
-  bool get isDemoSeed => true;
 }
 
 /// Serveur injoignable : le formulaire se rabat sur sa liste gardée.

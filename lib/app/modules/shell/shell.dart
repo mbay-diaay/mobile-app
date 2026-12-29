@@ -30,8 +30,6 @@ class ShellController extends GetxController {
   void onReady() {
     super.onReady();
     final session = Get.find<SessionService>();
-    // Seed local : aucun appel API (sinon 401 → Reconnexion).
-    if (session.isDemoSeed) return;
     final online = !Get.isRegistered<NetworkService>() ||
         Get.find<NetworkService>().online.value;
     if (!online) {

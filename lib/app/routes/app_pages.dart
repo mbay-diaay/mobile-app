@@ -15,7 +15,6 @@ import '../modules/commerce/quick_sale.dart';
 import '../modules/producer/correction_request.dart';
 import '../modules/producer/new_producer.dart';
 import '../modules/producer/producer_detail.dart';
-import '../modules/producer/producer_space.dart';
 import '../modules/producer_app/producer_crop_detail.dart';
 import '../modules/producer_app/producer_crops_list.dart';
 import '../modules/producer_app/producer_finances.dart';
@@ -176,7 +175,6 @@ abstract final class AppPages {
       binding: BindingsBuilder.put(() => NewProducerController()),
       transition: Transition.cupertino,
     ),
-    GetPage(name: Routes.producerSpace, page: () => const ProducerSpaceView()),
     GetPage(
       name: Routes.correctionRequest,
       page: () => const CorrectionRequestView(),

@@ -5,7 +5,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
-import '../../data/mock_data.dart';
+import '../../data/models.dart';
 import '../../i18n/domain_labels.dart';
 import '../../routes/app_routes.dart';
 import '../../services/session_service.dart';
@@ -50,7 +50,7 @@ class TodoController extends GetxController {
   @override
   void onReady() {
     super.onReady();
-    if (!session.isDemoSeed) session.loadMissingPlots();
+    session.loadMissingPlots();
   }
 
   /// Fait choisir la tâche à la personne, puis ouvre son écran.

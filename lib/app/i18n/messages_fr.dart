@@ -58,7 +58,6 @@ const Map<String, String> messagesFr = {
   'auth.tech.password': 'Connexion',
   'auth.tech.email': 'Compte e-mail (test)',
   'auth.tech.reconnect': 'Reconnexion',
-  'auth.tech.seed': 'Accès seed local, Fatou Sarr (PIN 1234)',
   'auth.tech.byPhone': 'Connexion par téléphone',
   'auth.tech.byEmail': 'Compte e-mail (test)',
   'auth.tech.swipeActivate': 'Glissez pour activer',
@@ -75,7 +74,6 @@ const Map<String, String> messagesFr = {
   'auth.prod.lead':
       'Consultez vos parcelles, votre calendrier, et demandez une correction.',
   'auth.prod.preview': 'Aperçu design (sans compte)',
-  'auth.prod.seed': 'Accès seed local, Aïssa Diop (77 000 00 00)',
   'auth.prod.phoneOnly': 'Connexion par numéro de téléphone, pas d’e-mail.',
   'auth.prod.login': 'Connexion',
   'auth.prod.register': 'Créer mon compte',
@@ -297,8 +295,6 @@ const Map<String, String> messagesFr = {
   'profile.network': 'Réseau (simulation)',
   'profile.networkOn': 'Connecté, touchez pour couper',
   'profile.networkOff': 'Coupé, touchez pour rétablir',
-  'profile.producerPreview': 'Compte seed producteur',
-  'profile.producerPreviewSub': 'Aïssa Diop, retour possible',
   'profile.changeRole': 'Changer de rôle',
   'profile.changeRoleSub': 'Technicien ou producteur au démarrage',
 
@@ -318,7 +314,7 @@ const Map<String, String> messagesFr = {
   'offline.expired':
       'Pas de synchro depuis 7 jours. Reconnectez-vous dès que le réseau revient. Vos saisies restent sur le téléphone.',
   'offline.cropsWait':
-      'Cultures gardées sur le téléphone. L’envoi producteur attend une route API.',
+      'Cultures gardées sur le téléphone. Elles partiront dès que la parcelle sera enregistrée.',
   'offline.commerceWait':
       'Vente ou charge gardée. L’envoi commerce attend une route API stable.',
   'offline.cacheHint':

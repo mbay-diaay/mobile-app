@@ -1,9 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:material_symbols_icons/symbols.dart';
 
-import '../core/app_colors.dart';
-
-/// Catalogue d’affichage espace producteur (aperçu / seed / local en attendant l’API).
+/// Modèles d’affichage de l’espace producteur (cultures, carte, finances).
 class ProducerPlotInfo {
   const ProducerPlotInfo({
     required this.code,
@@ -29,7 +26,7 @@ class ProducerPlotInfo {
   final Color statusFg;
   final double? declaredHa;
 
-  /// Centroïde démo (Niayes) — null = pas de GPS.
+  /// Centroïde de la parcelle — null = pas de GPS.
   final double? lat;
   final double? lng;
 
@@ -42,7 +39,7 @@ class ProducerPlotInfo {
   }
 }
 
-/// Point carte parcelle (seed ou API).
+/// Point carte parcelle.
 class ProducerPlotMapPoint {
   const ProducerPlotMapPoint({
     required this.code,
@@ -112,7 +109,7 @@ class ProducerAlertInfo {
   final Color ink;
 }
 
-/// Stade du cycle cultural (trame SAP locale / seed).
+/// Stade du cycle cultural (trame SAP).
 class ProducerCropSapStage {
   const ProducerCropSapStage({
     required this.id,
@@ -157,7 +154,7 @@ class ProducerCropSalePoint {
   final String status;
 }
 
-/// Fiche culture enrichie (seed) — SAP, phyto, récolte, charges, CA.
+/// Fiche culture enrichie — SAP, phyto, récolte, charges, CA.
 class ProducerCropDetail {
   const ProducerCropDetail({
     required this.crop,
@@ -213,343 +210,7 @@ class ProducerCropDetail {
 class ProducerCatalog {
   ProducerCatalog._();
 
-  static const plots = [
-    ProducerPlotInfo(
-      code: 'PA-0006',
-      crop: 'Carotte, Aubergine',
-      ha: 0.43,
-      campaign: '2025-2026',
-      village: 'Mboro',
-      status: 'Relevée',
-      statusBg: AppColors.blueSoft,
-      statusFg: AppColors.blueInk,
-      lat: 15.1482,
-      lng: -16.9614,
-    ),
-    ProducerPlotInfo(
-      code: 'PA-0012',
-      crop: 'Oignon',
-      ha: 0.28,
-      campaign: '2025-2026',
-      village: 'Mboro',
-      status: 'Cultures OK',
-      statusBg: AppColors.sage,
-      statusFg: AppColors.forest,
-      lat: 15.1426,
-      lng: -16.9548,
-    ),
-    ProducerPlotInfo(
-      code: 'PA-0018',
-      crop: 'Chou',
-      ha: 0.15,
-      campaign: '2025-2026',
-      village: 'Kayar',
-      status: 'À compléter',
-      statusBg: AppColors.amberIconBg,
-      statusFg: AppColors.amberInk,
-      lat: 14.9214,
-      lng: -17.1186,
-    ),
-  ];
-
-  static const events = [
-    ProducerEventInfo(
-      title: 'Semis oignon · PA-0012',
-      when: '12 nov. 2025',
-      status: 'done',
-      plotCode: 'PA-0012',
-    ),
-    ProducerEventInfo(
-      title: 'Traitement mildiou · PA-0012',
-      when: 'Cette semaine',
-      status: 'now',
-      plotCode: 'PA-0012',
-    ),
-    ProducerEventInfo(
-      title: 'Récolte chou · PA-0018',
-      when: 'Début déc.',
-      status: 'soon',
-      plotCode: 'PA-0018',
-    ),
-    ProducerEventInfo(
-      title: 'Assemblée SCOOP · Mboro',
-      when: '28 nov. 2025',
-      status: 'soon',
-    ),
-  ];
-
-  static const alerts = [
-    ProducerAlertInfo(
-      icon: Symbols.water_drop_rounded,
-      title: 'Irrigation · PA-0006',
-      sub: 'Prochain passage recommandé cette semaine',
-      tint: AppColors.blueSoft,
-      ink: AppColors.blueInk,
-    ),
-    ProducerAlertInfo(
-      icon: Symbols.agriculture_rounded,
-      title: 'Récolte oignon approche',
-      sub: 'Fenêtre estimée : début décembre',
-      tint: AppColors.lime,
-      ink: AppColors.forest,
-    ),
-    ProducerAlertInfo(
-      icon: Symbols.edit_note_rounded,
-      title: 'Cultures à déclarer · PA-0018',
-      sub: 'Le technicien a relevé la parcelle. Complétez avec votre SCOOP.',
-      tint: AppColors.amberIconBg,
-      ink: AppColors.amberInk,
-    ),
-  ];
-
-  /// Fiches culture démo (une par parcelle / culture en cours).
-  static const cropDetails = <ProducerCropDetail>[
-    ProducerCropDetail(
-      crop: 'Carotte, Aubergine',
-      plotCode: 'PA-0006',
-      ha: 0.43,
-      campaign: '2025-2026',
-      village: 'Mboro',
-      statusLabel: 'Relevée',
-      sapStages: [
-        ProducerCropSapStage(id: 'semis', label: 'Semis', done: true),
-        ProducerCropSapStage(id: 'levee', label: 'Levée', done: true),
-        ProducerCropSapStage(
-            id: 'croissance', label: 'Croissance', done: true, current: true),
-        ProducerCropSapStage(id: 'floraison', label: 'Floraison'),
-        ProducerCropSapStage(id: 'fructification', label: 'Fructification'),
-        ProducerCropSapStage(id: 'recolte', label: 'Récolte'),
-      ],
-      phytoStatus: 'a_surveiller',
-      phytoNote:
-          'Irrigation à renforcer ; aucun traitement fongicide récent sur carotte.',
-      harvestedKg: null,
-      expectedKg: 4200,
-      expenses: [
-        ProducerCropExpensePoint(
-          label: 'Semences carotte',
-          when: '8 oct. 2025',
-          amountFcfa: 45000,
-          category: 'intrants',
-        ),
-        ProducerCropExpensePoint(
-          label: 'Irrigation goutte-à-goutte',
-          when: '22 oct. 2025',
-          amountFcfa: 28000,
-          category: 'irrigation',
-        ),
-        ProducerCropExpensePoint(
-          label: 'Main-d’œuvre binage',
-          when: '15 nov. 2025',
-          amountFcfa: 35000,
-          category: "main-d'œuvre",
-        ),
-      ],
-      sales: [
-        ProducerCropSalePoint(
-          when: '28 nov. 2025',
-          qtyKg: 320,
-          amountFcfa: 128000,
-          status: 'a_valider',
-        ),
-      ],
-    ),
-    ProducerCropDetail(
-      crop: 'Oignon',
-      plotCode: 'PA-0012',
-      ha: 0.28,
-      campaign: '2025-2026',
-      village: 'Mboro',
-      statusLabel: 'Cultures OK',
-      sapStages: [
-        ProducerCropSapStage(id: 'semis', label: 'Semis', done: true),
-        ProducerCropSapStage(id: 'levee', label: 'Levée', done: true),
-        ProducerCropSapStage(id: 'croissance', label: 'Croissance', done: true),
-        ProducerCropSapStage(
-            id: 'floraison', label: 'Bulbaison', done: true, current: true),
-        ProducerCropSapStage(id: 'fructification', label: 'Maturation'),
-        ProducerCropSapStage(id: 'recolte', label: 'Récolte'),
-      ],
-      phytoStatus: 'traite',
-      phytoNote:
-          'Traitement mildiou effectué cette semaine. Observation 7 jours.',
-      harvestedKg: null,
-      expectedKg: 5600,
-      expenses: [
-        ProducerCropExpensePoint(
-          label: 'Plants oignon',
-          when: '12 nov. 2025',
-          amountFcfa: 62000,
-          category: 'intrants',
-        ),
-        ProducerCropExpensePoint(
-          label: 'Fongicide mildiou',
-          when: 'Cette semaine',
-          amountFcfa: 18500,
-          category: 'intrants',
-        ),
-        ProducerCropExpensePoint(
-          label: 'Transport plants',
-          when: '12 nov. 2025',
-          amountFcfa: 8000,
-          category: 'transport',
-        ),
-      ],
-      sales: [
-        ProducerCropSalePoint(
-          when: '5 déc. 2025',
-          qtyKg: 850,
-          amountFcfa: 382500,
-          status: 'validée',
-        ),
-        ProducerCropSalePoint(
-          when: '8 déc. 2025',
-          qtyKg: 400,
-          amountFcfa: 176000,
-          status: 'a_valider',
-        ),
-      ],
-    ),
-    ProducerCropDetail(
-      crop: 'Chou',
-      plotCode: 'PA-0018',
-      ha: 0.15,
-      campaign: '2025-2026',
-      village: 'Kayar',
-      statusLabel: 'À compléter',
-      sapStages: [
-        ProducerCropSapStage(id: 'semis', label: 'Semis', done: true),
-        ProducerCropSapStage(id: 'levee', label: 'Levée', done: true),
-        ProducerCropSapStage(id: 'croissance', label: 'Croissance', done: true),
-        ProducerCropSapStage(id: 'floraison', label: 'Pommaison', done: true),
-        ProducerCropSapStage(
-            id: 'fructification',
-            label: 'Maturation',
-            done: true,
-            current: true),
-        ProducerCropSapStage(id: 'recolte', label: 'Récolte'),
-      ],
-      phytoStatus: 'sain',
-      phytoNote: 'Aucun signalement. Culture saine à ce jour.',
-      harvestedKg: 180,
-      expectedKg: 2100,
-      expenses: [
-        ProducerCropExpensePoint(
-          label: 'Plants chou',
-          when: '20 sept. 2025',
-          amountFcfa: 22000,
-          category: 'intrants',
-        ),
-        ProducerCropExpensePoint(
-          label: 'Engrais de fond',
-          when: '5 oct. 2025',
-          amountFcfa: 15000,
-          category: 'intrants',
-        ),
-      ],
-      sales: [
-        ProducerCropSalePoint(
-          when: '2 déc. 2025',
-          qtyKg: 180,
-          amountFcfa: 54000,
-          status: 'validée',
-        ),
-        ProducerCropSalePoint(
-          when: '4 déc. 2025',
-          qtyKg: 220,
-          amountFcfa: 66000,
-          status: 'validée',
-        ),
-      ],
-    ),
-  ];
-
-  static double get totalHa => plots.fold<double>(0, (n, p) => n + p.ha);
-
-  /// Points GPS démo pour la carte producteur.
-  static List<ProducerPlotMapPoint> get plotMapPoints => [
-        for (final p in plots)
-          if (p.hasGps)
-            ProducerPlotMapPoint(
-              code: p.code,
-              label: p.crop,
-              lat: p.lat!,
-              lng: p.lng!,
-              village: p.village,
-              ha: p.ha,
-            ),
-      ];
-
-  /// Finances seed agrégées par culture (cohérent avec les fiches).
-  static List<ProducerCropFinanceRow> get financeByCrop => [
-        for (final d in cropDetails)
-          ProducerCropFinanceRow(
-            crop: d.crop,
-            expensesFcfa: d.expensesTotalFcfa,
-            revenueValidatedFcfa: d.revenueFcfa,
-            revenuePendingFcfa: d.revenuePendingFcfa,
-            campaign: d.campaign,
-          ),
-      ];
-
-  static int get demoExpensesFcfa =>
-      financeByCrop.fold<int>(0, (n, r) => n + r.expensesFcfa);
-
-  static int get demoRevenueValidatedFcfa =>
-      financeByCrop.fold<int>(0, (n, r) => n + r.revenueValidatedFcfa);
-
-  static int get demoRevenuePendingFcfa =>
-      financeByCrop.fold<int>(0, (n, r) => n + r.revenuePendingFcfa);
-
-  /// Chiffre d’affaires démo (FCFA) — ventes validées.
-  static int get demoRevenueFcfa => demoRevenueValidatedFcfa;
-
-  static String get demoCampaignLabel => '2025-2026';
-
-  static String get mainCrop =>
-      plots.isEmpty ? '—' : plots.first.crop.split(',').first.trim();
-
-  /// Lignes « cultures en cours » (une entrée par parcelle / culture).
-  static List<({String crop, String plot, double ha, String status})>
-      get cropsInProgress => [
-            for (final p in plots)
-              (
-                crop: p.crop,
-                plot: p.code,
-                ha: p.ha,
-                status: p.status,
-              ),
-          ];
-
-  static ProducerCropDetail? cropDetailFor({
-    String? plotCode,
-    String? crop,
-  }) {
-    final code = plotCode?.trim();
-    final name = crop?.trim().toLowerCase();
-    if (code != null && code.isNotEmpty) {
-      for (final d in cropDetails) {
-        if (d.plotCode == code) return d;
-      }
-    }
-    if (name != null && name.isNotEmpty) {
-      for (final d in cropDetails) {
-        if (d.crop.toLowerCase() == name ||
-            d.primaryCrop.toLowerCase() == name) {
-          return d;
-        }
-      }
-      for (final d in cropDetails) {
-        if (d.crop.toLowerCase().contains(name) ||
-            name.contains(d.primaryCrop.toLowerCase())) {
-          return d;
-        }
-      }
-    }
-    return null;
-  }
-
-  /// Trame SAP générique (6 stades) — utile hors seed / API sans stade.
+  /// Trame SAP générique (6 stades) — quand l’API ne donne pas de stade.
   static List<ProducerCropSapStage> defaultSapStages({int currentIndex = 2}) {
     const labels = [
       ('semis', 'Semis'),

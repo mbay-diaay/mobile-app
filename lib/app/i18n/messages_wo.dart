@@ -7,7 +7,7 @@ const Map<String, String> reviewedWo = {
 };
 
 /// Brouillons wolof (non relus par un locuteur) — affichables, à challenger.
-/// Pas de pseudo « [texte ~~~] » : trop bruyant en démo.
+/// Pas de pseudo « [texte ~~~] » : trop bruyant.
 const Map<String, String> brouillonsWo = {
   'locale.switch': 'Làkk',
   'locale.wolofSoon': 'Wolof (brouillon)',
@@ -49,7 +49,6 @@ const Map<String, String> brouillonsWo = {
   'auth.tech.register': 'Bindu',
   'auth.tech.password': 'Dugg',
   'auth.tech.reconnect': 'Dellu dugg',
-  'auth.tech.seed': 'Dugg seed ci telefon, Fatou Sarr (PIN 1234)',
   'auth.tech.swipeRegister': 'Buuxal ngir bindu',
   'auth.tech.swipeLogin': 'Buuxal ngir dugg',
   'auth.tech.hintRegister': 'Tànn code 5. Kooperatif jàpp lañu.',
@@ -57,7 +56,6 @@ const Map<String, String> brouillonsWo = {
   'auth.prod.title': 'Bérab bu beykat bi',
   'auth.prod.lead': 'Xoolal say tool, calendrier, te laaj correction.',
   'auth.prod.preview': 'Xool design (amul kont)',
-  'auth.prod.seed': 'Accès seed, Aïssa Diop (77 000 00 00)',
   'auth.prod.login': 'Duggu',
   'auth.prod.register': 'Sos sa kont',
   'auth.prod.phone': 'Telefon',
@@ -255,8 +253,6 @@ const Map<String, String> brouillonsWo = {
   'profile.network': 'Reseau (simulation)',
   'profile.networkOn': 'Connecté, bësal ngir dog',
   'profile.networkOff': 'Dog, bësal ngir delloo',
-  'profile.producerPreview': 'Xool bérab bu beykat',
-  'profile.producerPreviewSub': 'Aperçu design, mën nga dellu',
   'profile.changeRole': 'Soppi sa rol',
   'profile.changeRoleSub': 'Teknisyen walla beykat',
   'offline.banner': 'Hors ligne, données yu local',
@@ -274,7 +270,7 @@ const Map<String, String> brouillonsWo = {
   'offline.expired':
       'Amul synchro 7 fan. Dellul so reseau dellu. Bind yi des nañu ci telefon.',
   'offline.cropsWait':
-      'Cultures des nañu ci telefon. Yónnee bu beykat xaar na yoon API.',
+      'Cultures des nañu ci telefon. Dinañu leen yónnee bu parsel bi duggee.',
   'offline.commerceWait':
       'Jaay walla njëg des na. Yónnee commerce xaar na yoon API.',
   'offline.cacheHint':

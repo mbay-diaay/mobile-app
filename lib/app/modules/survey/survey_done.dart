@@ -5,7 +5,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
-import '../../data/mock_data.dart';
+import '../../data/models.dart';
 import '../../routes/app_routes.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
@@ -27,8 +27,7 @@ class SurveyDoneView extends StatefulWidget {
 
 class _SurveyDoneViewState extends State<SurveyDoneView> {
   late final Map args = (Get.arguments as Map?) ?? {};
-  late final Producer owner =
-      (args['owner'] as Producer?) ?? MockData.producers[8];
+  late final Producer owner = args['owner'] as Producer;
   late final Plot plot = args['plot'] as Plot;
 
   /// Angles de la parcelle ; vide pour une saisie longueur × largeur.

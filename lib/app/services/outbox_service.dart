@@ -6,7 +6,7 @@ import 'package:get/get.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/local/app_database.dart';
-import '../data/mock_data.dart';
+import '../data/models.dart';
 import '../io/local_fs.dart';
 import '../modules/producer_space/space_data.dart';
 import 'api_client.dart';
@@ -1327,8 +1327,6 @@ class OutboxService extends GetxService {
         !Get.find<NetworkService>().online.value) {
       return 0;
     }
-    // Session locale / seed : pas d’API réelle.
-    if (_client.isLocalSession || _client.protectSeedSession) return 0;
     if (!_client.hasRemoteJwt) return 0;
 
     flushing.value = true;
@@ -3424,15 +3422,12 @@ class OutboxService extends GetxService {
     final plotClientId = payload['plotClientId'] as String?;
     final plotCode = payload['plotCode'] as String?;
 
-    if (ownerClientId == 'MOI') {
-      // Pas de route d'écriture cultures producteur : reste en file (WAIT).
-      throw StateError(
-          'WAIT: Cultures producteur gardées en local (route /me/crops absente)');
-    }
+    // Productrice : ses propres parcelles, route `/me/crops`.
+    final isMe = ownerClientId == 'MOI';
 
     if (Get.isRegistered<SessionService>()) {
       final session = Get.find<SessionService>();
-      if (ownerRemoteId == null && ownerClientId != null) {
+      if (!isMe && ownerRemoteId == null && ownerClientId != null) {
         ownerRemoteId = session.producers
             .firstWhereOrNull((p) => p.code == ownerClientId)
             ?.remoteId;
@@ -3454,9 +3449,10 @@ class OutboxService extends GetxService {
           (await _db.plotByCode(plotCode, accountId: _plotAccountOf(payload)))
               ?.remoteId;
     }
-    if (ownerRemoteId == null || plotRemoteId == null) {
+    if ((!isMe && ownerRemoteId == null) || plotRemoteId == null) {
       throw StateError('WAIT: Cultures en attente de parcelle ($plotCode)');
     }
+    final base = isMe ? '/me/crops' : '/producers/$ownerRemoteId/crops';
 
     const seasons = ['chn', 'cs'];
     final removed = (payload['removed'] as List? ?? const [])
@@ -3474,7 +3470,7 @@ class OutboxService extends GetxService {
     }
 
     for (final id in removed.toList()) {
-      await _client.request('DELETE', '/producers/$ownerRemoteId/crops/$id');
+      await _client.request('DELETE', '$base/$id');
       await remember((stored) {
         stored['removed'] = [
           for (final r in stored['removed'] as List? ?? const [])
@@ -3495,8 +3491,8 @@ class OutboxService extends GetxService {
       };
       final remoteId = c['remoteId'] as String?;
       if (remoteId == null || remoteId.isEmpty) {
-        final data = await _client.post('/producers/$ownerRemoteId/crops',
-            body: {...body, 'plotId': plotRemoteId});
+        final data =
+            await _client.post(base, body: {...body, 'plotId': plotRemoteId});
         final created = data is Map ? '${data['id'] ?? ''}' : '';
         if (created.isEmpty) continue;
         await remember((stored) {
@@ -3523,8 +3519,7 @@ class OutboxService extends GetxService {
           );
         }
       } else {
-        await _client.patch('/producers/$ownerRemoteId/crops/$remoteId',
-            body: body);
+        await _client.patch('$base/$remoteId', body: body);
       }
     }
     if (plotCode != null && Get.isRegistered<SessionService>()) {

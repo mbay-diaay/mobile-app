@@ -1,5 +1,5 @@
 import '../core/app_colors.dart';
-import 'mock_data.dart' show Crop;
+import 'models.dart' show Crop;
 
 /// Une culture du catalogue : abréviation, nom, couleur et variétés courantes
 /// (simples suggestions : la variété reste libre).

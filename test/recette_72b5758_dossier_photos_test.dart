@@ -45,8 +45,6 @@ class _Api extends ApiClient {
   @override
   bool get hasRemoteJwt => true;
 
-  @override
-  bool get isLocalSession => false;
 
   @override
   String? get accessToken => 'jwt-test';

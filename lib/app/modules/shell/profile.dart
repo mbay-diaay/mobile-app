@@ -398,30 +398,33 @@ class _ProfileTabState extends State<ProfileTab> {
                     icon: Symbols.lock_rounded,
                     title: 'profile.lock'.tr,
                     sub: 'profile.lockSub'.tr,
+                    last: true,
                     onTap: () => Get.offAllNamed(Routes.unlock),
                   )),
-                row(_Setting(
-                  icon: Symbols.wifi_rounded,
-                  title: 'profile.network'.tr,
-                  subWidget: Obx(() => Text(
-                        net.simulatedOffline.value || !net.online.value
-                            ? 'profile.networkOff'.tr
-                            : 'profile.networkOn'.tr,
-                        style: jakarta(13, color: AppColors.muted),
-                      )),
-                  last: true,
-                  onTap: () {
-                    net.toggle();
-                    showToast(
-                      net.online.value
-                          ? 'offline.toastOn'.tr
-                          : 'offline.toastOff'.tr,
-                      icon: net.online.value
-                          ? Symbols.wifi_rounded
-                          : Symbols.wifi_off_rounded,
-                    );
-                  },
-                )),
+                // Masqué : « Réseau (simulation) » (bascule hors ligne de test).
+                // Le vrai réseau est détecté automatiquement par NetworkService.
+                // row(_Setting(
+                //   icon: Symbols.wifi_rounded,
+                //   title: 'profile.network'.tr,
+                //   subWidget: Obx(() => Text(
+                //         net.simulatedOffline.value || !net.online.value
+                //             ? 'profile.networkOff'.tr
+                //             : 'profile.networkOn'.tr,
+                //         style: jakarta(13, color: AppColors.muted),
+                //       )),
+                //   last: true,
+                //   onTap: () {
+                //     net.toggle();
+                //     showToast(
+                //       net.online.value
+                //           ? 'offline.toastOn'.tr
+                //           : 'offline.toastOff'.tr,
+                //       icon: net.online.value
+                //           ? Symbols.wifi_rounded
+                //           : Symbols.wifi_off_rounded,
+                //     );
+                //   },
+                // )),
               ]),
               const SizedBox(height: 14),
               FadeSlideIn(

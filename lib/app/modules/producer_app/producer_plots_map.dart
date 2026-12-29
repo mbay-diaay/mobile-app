@@ -9,7 +9,6 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../data/producer_catalog.dart';
-import '../../data/producer_seed.dart';
 import '../../services/api_client.dart';
 import '../../services/offline.dart';
 import '../../services/producer_me_service.dart';
@@ -23,7 +22,7 @@ import '../../widgets/layout.dart';
 
 /// Carte des parcelles producteur — même stack que [MapTab] (flutter_map, fond OpenStreetMap).
 ///
-/// Pas de spinner plein écran bloquant : seed instantané, API en arrière-plan avec
+/// Pas de spinner plein écran bloquant : fond de carte immédiat, API en arrière-plan avec
 /// délai global, empty state clair + retour toujours visible.
 class ProducerPlotsMapPage extends StatefulWidget {
   const ProducerPlotsMapPage({super.key});
@@ -33,7 +32,7 @@ class ProducerPlotsMapPage extends StatefulWidget {
 }
 
 class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
-  /// Centre Niayes (Mboro) — aligné catalogue seed.
+  /// Centre Niayes (Mboro) par défaut.
   static const _defaultCenter = LatLng(15.1482, -16.9614);
   static const _bootDeadline = Duration(seconds: 10);
 
@@ -43,7 +42,6 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
   List<ProducerPlotMapPoint> points = const [];
   bool loading = false;
   String? error;
-  bool seedMode = false;
   bool ready = false;
   ProducerPlotMapPoint? selected;
 
@@ -65,14 +63,7 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
     final args = Get.arguments;
 
     if (args is List<ProducerPlotMapPoint>) {
-      _showPoints(List<ProducerPlotMapPoint>.from(args), seed: false);
-      return;
-    }
-
-    final wantSeed =
-        (args is Map && args['seed'] == true) || _isLocalSeedUser();
-    if (wantSeed) {
-      _applySeed();
+      _showPoints(List<ProducerPlotMapPoint>.from(args));
       return;
     }
 
@@ -135,7 +126,7 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
             ha: p.areaHa,
           ),
     ];
-    _showPoints(local, seed: false);
+    _showPoints(local);
     if (local.isEmpty && mounted) {
       final space = Get.isRegistered<ProducerSpace>()
           ? Get.find<ProducerSpace>()
@@ -150,35 +141,8 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
     }
   }
 
-  bool _isLocalSeedUser() {
-    try {
-      final session = Get.find<SessionService>();
-      final id = session.producerUser.value?.id ?? '';
-      return id == ProducerSeed.id ||
-          id == 'seed-producer-push' ||
-          id == 'preview';
-    } catch (_) {
-      return false;
-    }
-  }
-
-  void _applySeed() {
-    final pts = ProducerCatalog.plotMapPoints;
+  void _showPoints(List<ProducerPlotMapPoint> pts) {
     setState(() {
-      seedMode = true;
-      loading = false;
-      ready = true;
-      points = pts;
-      error = pts.isEmpty
-          ? 'Pas encore de GPS. Le technicien doit relever vos parcelles.'
-          : null;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) => _fitAll());
-  }
-
-  void _showPoints(List<ProducerPlotMapPoint> pts, {required bool seed}) {
-    setState(() {
-      seedMode = seed;
       points = pts;
       loading = false;
       ready = true;
@@ -194,7 +158,6 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
     setState(() {
       loading = true;
       error = null;
-      seedMode = false;
     });
     try {
       final svc = Get.isRegistered<ProducerMeService>()
@@ -384,11 +347,10 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
           foregroundColor: AppColors.ink,
           elevation: 0,
           actions: [
-            if (!seedMode)
-              IconButton(
-                onPressed: loading ? null : () => unawaited(_boot()),
-                icon: const Icon(Symbols.refresh_rounded),
-              ),
+            IconButton(
+              onPressed: loading ? null : () => unawaited(_boot()),
+              icon: const Icon(Symbols.refresh_rounded),
+            ),
           ],
         ),
         body: showEmpty
@@ -546,9 +508,7 @@ class _ProducerPlotsMapPageState extends State<ProducerPlotsMapPage> {
               ],
             ),
             child: Text(
-              seedMode
-                  ? 'Démo · ${points.length} parcelle(s) GPS'
-                  : '${points.length} parcelle(s) avec GPS',
+              '${points.length} parcelle(s) avec GPS',
               style: jakarta(12, weight: FontWeight.w600),
             ),
           ),

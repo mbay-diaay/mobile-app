@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Value;
 import 'package:mbay_diaay/app/core/app_colors.dart';
 import 'package:mbay_diaay/app/data/local/app_database.dart';
-import 'package:mbay_diaay/app/data/mock_data.dart';
+import 'package:mbay_diaay/app/data/models.dart';
 import 'package:mbay_diaay/app/i18n/app_translations.dart';
 import 'package:mbay_diaay/app/services/api_client.dart';
 import 'package:mbay_diaay/app/services/auth_service.dart';
@@ -26,9 +26,6 @@ class _FakeApi extends ApiClient {
 
   @override
   bool get hasRemoteJwt => true;
-
-  @override
-  bool get isLocalSession => false;
 
   @override
   String? get accessToken => 'jwt-test';
@@ -421,7 +418,7 @@ void main() {
     _createV5(file.path);
 
     final db = await _openMigrated(file);
-    expect(db.schemaVersion, 7);
+    expect(db.schemaVersion, 8);
 
     final producers = await db.allProducers(tenantId: 'scoop-1');
     expect(producers, hasLength(1));
@@ -488,6 +485,32 @@ void main() {
         (await db.plotsForOwner('MOI', accountId: 'prod-A')).single.accountId,
         'prod-A');
     expect((await db.cropPlansForPlot('PA-MOI')).single.accountId, 'prod-A');
+
+    // Cultures de la productrice : en attente de sa parcelle, puis envoyées
+    // par `/me/crops` dès que la parcelle a son identifiant serveur.
+    api.calls.clear();
+    await outbox.flush();
+    expect(api.calls.where((c) => c.contains('crops')), isEmpty);
+    await db.markPlotSent('PA-MOI', 'srv-plot', accountId: 'prod-A');
+    final row = (await db.outboxByMutationId('crops:PA-MOI'))!;
+    await db.updateOutboxPayload(
+        row.id,
+        jsonEncode({
+          'plotCode': 'PA-MOI',
+          'ownerClientId': 'MOI',
+          'removed': ['old-1'],
+          'crops': [
+            {'name': 'Arachide', 'season': 0, 'sharePct': 100},
+            {'name': 'Oignon', 'season': 1, 'sharePct': 100, 'remoteId': 'c-2'},
+          ],
+        }));
+    await outbox.dispatchNow('crops:PA-MOI', dropOnRefusal: false);
+    expect(api.calls, [
+      'DELETE /me/crops/old-1',
+      'POST /me/crops',
+      'PATCH /me/crops/c-2',
+    ]);
+    expect((await db.outboxByMutationId('crops:PA-MOI'))?.status, 'sent');
 
     await session.adoptProducerAccount('prod-B');
     await session.saveProducerUser(const AuthUser(
@@ -607,7 +630,7 @@ void main() {
     final file = File('${dir.path}/mbay.sqlite');
     _createV4(file.path);
     final db = await _openMigrated(file);
-    expect(db.schemaVersion, 7);
+    expect(db.schemaVersion, 8);
     final producers = await db.allProducers(tenantId: 'scoop-1');
     expect(producers.single.code, 'PR-4');
     final plots = await db.allPlots(tenantId: 'scoop-1', accountId: '');
@@ -621,7 +644,7 @@ void main() {
     final file = File('${dir.path}/mbay.sqlite');
     _createV3(file.path);
     final db = await _openMigrated(file);
-    expect(db.schemaVersion, 7);
+    expect(db.schemaVersion, 8);
     expect((await db.allProducers(tenantId: 'scoop-1')).single.code, 'PR-3');
     expect(await db.allPlots(tenantId: 'scoop-1'), isEmpty);
   });

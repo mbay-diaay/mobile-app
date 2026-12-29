@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 
+import 'local_cipher.dart';
 import 'tables.dart';
 
 part 'app_database.g.dart';
@@ -41,13 +42,16 @@ class AppDatabase extends _$AppDatabase {
   }
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) => m.createAll(),
         beforeOpen: (details) async {
           await _secureDelete();
+          // Valeurs encore en clair (écrites avant le chiffrement, ou sans
+          // clé) : chiffrées à l'ouverture. Sans effet quand tout l'est.
+          if (!details.wasCreated) await sealExistingRows();
           await repairMisattributedTechnicianOutbox();
         },
         // Tout ou rien, et rejouable : une migration coupée (app tuée,
@@ -86,8 +90,49 @@ class AppDatabase extends _$AppDatabase {
           if (from < 7 && from >= 4) {
             await _addColumnOnce(m, localPlots, localPlots.origin);
           }
+          if (from < 8) await sealExistingRows();
         }),
       );
+
+  /// Chiffre les données personnelles encore en clair (noms, téléphones,
+  /// file d'envoi, journal ventes / charges), sans toucher à ce qui l'est déjà.
+  /// Seules les lignes à chiffrer sont lues : rapide quand tout l'est.
+  Future<void> sealExistingRows() async {
+    if (!LocalCipher.ready) return;
+    Future<void> seal(
+        String table, String idColumn, List<String> columns) async {
+      final plain = columns
+          .map((c) => "($c <> '' AND $c NOT LIKE '${LocalCipher.prefix}%')")
+          .join(' OR ');
+      final rows = await customSelect(
+        'SELECT $idColumn AS id, ${columns.join(', ')} FROM $table '
+        'WHERE $plain',
+      ).get();
+      for (final row in rows) {
+        final sets = <String>[];
+        final values = <Variable>[];
+        for (final column in columns) {
+          final value = row.read<String?>(column);
+          if (value == null || value.isEmpty || LocalCipher.isSealed(value)) {
+            continue;
+          }
+          sets.add('$column = ?');
+          values.add(Variable<String>(LocalCipher.seal(value)));
+        }
+        if (sets.isEmpty) continue;
+        await customUpdate(
+          'UPDATE $table SET ${sets.join(', ')} WHERE $idColumn = ?',
+          variables: [...values, Variable(row.data['id'])],
+          updates: {},
+        );
+      }
+    }
+
+    await seal(
+        'local_producers', 'client_id', ['first_name', 'last_name', 'phone']);
+    await seal('outbox_entries', 'id', ['payload_json']);
+    await seal('local_commerce', 'id', ['label', 'producer_name']);
+  }
 
   Future<List<Map<String, Object?>>> _tableInfo(String table) async => [
         for (final r in await customSelect('PRAGMA table_info("$table")').get())
@@ -800,12 +845,18 @@ FROM local_crop_plans''');
   /// Annule les mutations encore ouvertes dont le payload contient [needle]
   /// (ex. parcelle jamais envoyée, puis supprimée), sauf celles de [except].
   Future<int> cancelPendingContaining(String needle,
-      {Set<String> except = const {}}) {
-    return (update(outboxEntries)
-          ..where((t) =>
-              t.payloadJson.contains(needle) &
-              t.clientMutationId.isNotIn(except) &
-              (t.status.equals('pending') | t.status.equals('error'))))
+      {Set<String> except = const {}}) async {
+    // Contenu chiffré : la recherche se fait après lecture, pas en SQL.
+    final ids = [
+      for (final e in await (select(outboxEntries)
+            ..where((t) =>
+                t.clientMutationId.isNotIn(except) &
+                (t.status.equals('pending') | t.status.equals('error'))))
+          .get())
+        if (e.payloadJson.contains(needle)) e.id
+    ];
+    if (ids.isEmpty) return 0;
+    return (update(outboxEntries)..where((t) => t.id.isIn(ids)))
         .write(OutboxEntriesCompanion(
       status: const Value('sent'),
       lastError: const Value('annulé localement'),
@@ -814,12 +865,17 @@ FROM local_crop_plans''');
   }
 
   /// Annule seulement les envois de période, sans toucher aux plans.
-  Future<int> cancelPendingCampaign(String localId) {
-    return (update(outboxEntries)
-          ..where((t) =>
-              t.entity.equals('me_campaign') &
-              t.payloadJson.contains(localId) &
-              (t.status.equals('pending') | t.status.equals('error'))))
+  Future<int> cancelPendingCampaign(String localId) async {
+    final ids = [
+      for (final e in await (select(outboxEntries)
+            ..where((t) =>
+                t.entity.equals('me_campaign') &
+                (t.status.equals('pending') | t.status.equals('error'))))
+          .get())
+        if (e.payloadJson.contains(localId)) e.id
+    ];
+    if (ids.isEmpty) return 0;
+    return (update(outboxEntries)..where((t) => t.id.isIn(ids)))
         .write(OutboxEntriesCompanion(
       status: const Value('refused'),
       lastError: const Value('période refusée'),

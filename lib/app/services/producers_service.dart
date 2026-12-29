@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 
-import '../data/mock_data.dart';
+import '../data/models.dart';
 import 'api_client.dart';
 import 'api_config.dart';
 import 'dossier_put.dart';

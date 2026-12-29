@@ -1,16 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
-import 'package:mbay_diaay/app/data/mock_data.dart';
+import 'package:mbay_diaay/app/data/models.dart';
 import 'package:mbay_diaay/app/modules/producer/producer_detail.dart';
 import 'package:mbay_diaay/app/services/session_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/sample_data.dart';
+
 /// Session sans serveur : un technicien qui peut modifier, sans les alertes.
 class _Session extends SessionService {
-  @override
-  bool get isDemoSeed => true;
-
   @override
   bool can(String permission) =>
       permission != 'alert.manage' && permission != 'quality.review';
@@ -28,7 +27,7 @@ void main() {
       addTearDown(tester.view.reset);
       SharedPreferences.setMockInitialValues({});
       Get.put<SessionService>(_Session());
-      Get.put(ProducerDetailController());
+      Get.put(ProducerDetailController(producer: SampleData.producers[5]));
       await tester.pumpWidget(const GetMaterialApp(home: ProducerDetailView()));
       await tester.pump(const Duration(seconds: 2));
       expect(tester.takeException(), isNull);

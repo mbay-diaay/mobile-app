@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:mbay_diaay/app/data/commerce_catalog.dart';
-import 'package:mbay_diaay/app/data/mock_data.dart';
+import 'package:mbay_diaay/app/data/models.dart';
 import 'package:mbay_diaay/app/modules/commerce/quick_expense.dart';
 import 'package:mbay_diaay/app/modules/commerce/quick_sale.dart';
 import 'package:mbay_diaay/app/services/session_service.dart';
+
+import 'support/sample_data.dart';
 
 void main() {
   tearDown(Get.reset);
@@ -13,7 +15,7 @@ void main() {
   testWidgets(
       'Dropdown Producer : valeur résolue par code (évite value not in items)',
       (tester) async {
-    final list = MockData.producers.take(3).toList();
+    final list = SampleData.producers.take(3).toList();
     final arg = list.first.copyWith(name: list.first.name);
     // Identité différente, même code.
     expect(identical(arg, list.first), isFalse);
@@ -73,7 +75,7 @@ void main() {
 
   test('QuickSaleController.selectedProducer aligne l’instance catalogue', () {
     final session = SessionService();
-    final catalog = MockData.producers.take(3).toList();
+    final catalog = SampleData.producers.take(3).toList();
     session.producers.assignAll(catalog);
     Get.put<SessionService>(session);
 
@@ -88,7 +90,7 @@ void main() {
 
   test('QuickExpenseController : détail toujours dans options catégorie', () {
     final session = SessionService();
-    session.producers.assignAll(MockData.producers.take(2).toList());
+    session.producers.assignAll(SampleData.producers.take(2).toList());
     Get.put<SessionService>(session);
     final c = QuickExpenseController();
     Get.put(c);

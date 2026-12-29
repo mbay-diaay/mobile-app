@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Value;
 import 'package:mbay_diaay/app/data/local/app_database.dart';
-import 'package:mbay_diaay/app/data/producer_seed.dart';
 import 'package:mbay_diaay/app/i18n/app_translations.dart';
 import 'package:mbay_diaay/app/modules/producer_space/space_data.dart';
 import 'package:mbay_diaay/app/modules/survey/crops.dart';
@@ -27,11 +26,6 @@ void main() {
         const ApiException('FORBIDDEN', '', status: 403).isRetryable, isFalse);
     expect(
         const ApiException('VALIDATION', '', status: 400).isRetryable, isFalse);
-  });
-
-  test('B5. le seed producteur n’expose plus de mot de passe', () {
-    expect(ProducerSeed.phone, isNotEmpty);
-    expect(ProducerSeed.id, 'seed-producer');
   });
 
   test('B7. les saisons suivent l’année courante', () {
@@ -133,8 +127,6 @@ class _PagedSalesApi extends ApiClient {
   @override
   bool get hasRemoteJwt => true;
 
-  @override
-  bool get isLocalSession => false;
 
   @override
   String? get accessToken => 'jwt-test';

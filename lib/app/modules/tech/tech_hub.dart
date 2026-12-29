@@ -63,7 +63,6 @@ class _TechToolsSectionState extends State<TechToolsSection> {
   /// Chaque compteur est indépendant : une route refusée (droit manquant,
   /// hors ligne) n'empêche pas les autres.
   Future<void> _loadBadges() async {
-    if (Get.find<SessionService>().isDemoSeed) return;
     Future<void> one(String route, Future<void> Function() load) async {
       try {
         await load();

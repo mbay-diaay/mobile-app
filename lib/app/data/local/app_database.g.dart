@@ -26,18 +26,16 @@ class $LocalProducersTable extends LocalProducers
   late final GeneratedColumn<String> code = GeneratedColumn<String>(
       'code', aliasedName, false,
       type: DriftSqlType.string, requiredDuringInsert: true);
-  static const VerificationMeta _firstNameMeta =
-      const VerificationMeta('firstName');
   @override
-  late final GeneratedColumn<String> firstName = GeneratedColumn<String>(
-      'first_name', aliasedName, false,
-      type: DriftSqlType.string, requiredDuringInsert: true);
-  static const VerificationMeta _lastNameMeta =
-      const VerificationMeta('lastName');
+  late final GeneratedColumnWithTypeConverter<String, String> firstName =
+      GeneratedColumn<String>('first_name', aliasedName, false,
+              type: DriftSqlType.string, requiredDuringInsert: true)
+          .withConverter<String>($LocalProducersTable.$converterfirstName);
   @override
-  late final GeneratedColumn<String> lastName = GeneratedColumn<String>(
-      'last_name', aliasedName, false,
-      type: DriftSqlType.string, requiredDuringInsert: true);
+  late final GeneratedColumnWithTypeConverter<String, String> lastName =
+      GeneratedColumn<String>('last_name', aliasedName, false,
+              type: DriftSqlType.string, requiredDuringInsert: true)
+          .withConverter<String>($LocalProducersTable.$converterlastName);
   static const VerificationMeta _villageMeta =
       const VerificationMeta('village');
   @override
@@ -46,13 +44,13 @@ class $LocalProducersTable extends LocalProducers
       type: DriftSqlType.string,
       requiredDuringInsert: false,
       defaultValue: const Constant(''));
-  static const VerificationMeta _phoneMeta = const VerificationMeta('phone');
   @override
-  late final GeneratedColumn<String> phone = GeneratedColumn<String>(
-      'phone', aliasedName, false,
-      type: DriftSqlType.string,
-      requiredDuringInsert: false,
-      defaultValue: const Constant(''));
+  late final GeneratedColumnWithTypeConverter<String, String> phone =
+      GeneratedColumn<String>('phone', aliasedName, false,
+              type: DriftSqlType.string,
+              requiredDuringInsert: false,
+              defaultValue: const Constant(''))
+          .withConverter<String>($LocalProducersTable.$converterphone);
   static const VerificationMeta _sexMeta = const VerificationMeta('sex');
   @override
   late final GeneratedColumn<String> sex = GeneratedColumn<String>(
@@ -150,25 +148,9 @@ class $LocalProducersTable extends LocalProducers
     } else if (isInserting) {
       context.missing(_codeMeta);
     }
-    if (data.containsKey('first_name')) {
-      context.handle(_firstNameMeta,
-          firstName.isAcceptableOrUnknown(data['first_name']!, _firstNameMeta));
-    } else if (isInserting) {
-      context.missing(_firstNameMeta);
-    }
-    if (data.containsKey('last_name')) {
-      context.handle(_lastNameMeta,
-          lastName.isAcceptableOrUnknown(data['last_name']!, _lastNameMeta));
-    } else if (isInserting) {
-      context.missing(_lastNameMeta);
-    }
     if (data.containsKey('village')) {
       context.handle(_villageMeta,
           village.isAcceptableOrUnknown(data['village']!, _villageMeta));
-    }
-    if (data.containsKey('phone')) {
-      context.handle(
-          _phoneMeta, phone.isAcceptableOrUnknown(data['phone']!, _phoneMeta));
     }
     if (data.containsKey('sex')) {
       context.handle(
@@ -215,14 +197,17 @@ class $LocalProducersTable extends LocalProducers
           .read(DriftSqlType.string, data['${effectivePrefix}remote_id']),
       code: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}code'])!,
-      firstName: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}first_name'])!,
-      lastName: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}last_name'])!,
+      firstName: $LocalProducersTable.$converterfirstName.fromSql(
+          attachedDatabase.typeMapping.read(
+              DriftSqlType.string, data['${effectivePrefix}first_name'])!),
+      lastName: $LocalProducersTable.$converterlastName.fromSql(attachedDatabase
+          .typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}last_name'])!),
       village: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}village'])!,
-      phone: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}phone'])!,
+      phone: $LocalProducersTable.$converterphone.fromSql(attachedDatabase
+          .typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}phone'])!),
       sex: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}sex'])!,
       org: attachedDatabase.typeMapping
@@ -244,6 +229,12 @@ class $LocalProducersTable extends LocalProducers
   $LocalProducersTable createAlias(String alias) {
     return $LocalProducersTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<String, String> $converterfirstName =
+      const EncryptedText();
+  static TypeConverter<String, String> $converterlastName =
+      const EncryptedText();
+  static TypeConverter<String, String> $converterphone = const EncryptedText();
 }
 
 class LocalProducer extends DataClass implements Insertable<LocalProducer> {
@@ -286,10 +277,19 @@ class LocalProducer extends DataClass implements Insertable<LocalProducer> {
       map['remote_id'] = Variable<String>(remoteId);
     }
     map['code'] = Variable<String>(code);
-    map['first_name'] = Variable<String>(firstName);
-    map['last_name'] = Variable<String>(lastName);
+    {
+      map['first_name'] = Variable<String>(
+          $LocalProducersTable.$converterfirstName.toSql(firstName));
+    }
+    {
+      map['last_name'] = Variable<String>(
+          $LocalProducersTable.$converterlastName.toSql(lastName));
+    }
     map['village'] = Variable<String>(village);
-    map['phone'] = Variable<String>(phone);
+    {
+      map['phone'] =
+          Variable<String>($LocalProducersTable.$converterphone.toSql(phone));
+    }
     map['sex'] = Variable<String>(sex);
     map['org'] = Variable<String>(org);
     map['age'] = Variable<int>(age);
@@ -594,16 +594,19 @@ class LocalProducersCompanion extends UpdateCompanion<LocalProducer> {
       map['code'] = Variable<String>(code.value);
     }
     if (firstName.present) {
-      map['first_name'] = Variable<String>(firstName.value);
+      map['first_name'] = Variable<String>(
+          $LocalProducersTable.$converterfirstName.toSql(firstName.value));
     }
     if (lastName.present) {
-      map['last_name'] = Variable<String>(lastName.value);
+      map['last_name'] = Variable<String>(
+          $LocalProducersTable.$converterlastName.toSql(lastName.value));
     }
     if (village.present) {
       map['village'] = Variable<String>(village.value);
     }
     if (phone.present) {
-      map['phone'] = Variable<String>(phone.value);
+      map['phone'] = Variable<String>(
+          $LocalProducersTable.$converterphone.toSql(phone.value));
     }
     if (sex.present) {
       map['sex'] = Variable<String>(sex.value);
@@ -687,12 +690,11 @@ class $OutboxEntriesTable extends OutboxEntries
   late final GeneratedColumn<String> operation = GeneratedColumn<String>(
       'operation', aliasedName, false,
       type: DriftSqlType.string, requiredDuringInsert: true);
-  static const VerificationMeta _payloadJsonMeta =
-      const VerificationMeta('payloadJson');
   @override
-  late final GeneratedColumn<String> payloadJson = GeneratedColumn<String>(
-      'payload_json', aliasedName, false,
-      type: DriftSqlType.string, requiredDuringInsert: true);
+  late final GeneratedColumnWithTypeConverter<String, String> payloadJson =
+      GeneratedColumn<String>('payload_json', aliasedName, false,
+              type: DriftSqlType.string, requiredDuringInsert: true)
+          .withConverter<String>($OutboxEntriesTable.$converterpayloadJson);
   static const VerificationMeta _statusMeta = const VerificationMeta('status');
   @override
   late final GeneratedColumn<String> status = GeneratedColumn<String>(
@@ -788,14 +790,6 @@ class $OutboxEntriesTable extends OutboxEntries
     } else if (isInserting) {
       context.missing(_operationMeta);
     }
-    if (data.containsKey('payload_json')) {
-      context.handle(
-          _payloadJsonMeta,
-          payloadJson.isAcceptableOrUnknown(
-              data['payload_json']!, _payloadJsonMeta));
-    } else if (isInserting) {
-      context.missing(_payloadJsonMeta);
-    }
     if (data.containsKey('status')) {
       context.handle(_statusMeta,
           status.isAcceptableOrUnknown(data['status']!, _statusMeta));
@@ -847,8 +841,9 @@ class $OutboxEntriesTable extends OutboxEntries
           .read(DriftSqlType.string, data['${effectivePrefix}entity'])!,
       operation: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}operation'])!,
-      payloadJson: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}payload_json'])!,
+      payloadJson: $OutboxEntriesTable.$converterpayloadJson.fromSql(
+          attachedDatabase.typeMapping.read(
+              DriftSqlType.string, data['${effectivePrefix}payload_json'])!),
       status: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}status'])!,
       lastError: attachedDatabase.typeMapping
@@ -870,6 +865,9 @@ class $OutboxEntriesTable extends OutboxEntries
   $OutboxEntriesTable createAlias(String alias) {
     return $OutboxEntriesTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<String, String> $converterpayloadJson =
+      const EncryptedText();
 }
 
 class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
@@ -911,7 +909,10 @@ class OutboxEntry extends DataClass implements Insertable<OutboxEntry> {
     map['client_mutation_id'] = Variable<String>(clientMutationId);
     map['entity'] = Variable<String>(entity);
     map['operation'] = Variable<String>(operation);
-    map['payload_json'] = Variable<String>(payloadJson);
+    {
+      map['payload_json'] = Variable<String>(
+          $OutboxEntriesTable.$converterpayloadJson.toSql(payloadJson));
+    }
     map['status'] = Variable<String>(status);
     if (!nullToAbsent || lastError != null) {
       map['last_error'] = Variable<String>(lastError);
@@ -1206,7 +1207,8 @@ class OutboxEntriesCompanion extends UpdateCompanion<OutboxEntry> {
       map['operation'] = Variable<String>(operation.value);
     }
     if (payloadJson.present) {
-      map['payload_json'] = Variable<String>(payloadJson.value);
+      map['payload_json'] = Variable<String>(
+          $OutboxEntriesTable.$converterpayloadJson.toSql(payloadJson.value));
     }
     if (status.present) {
       map['status'] = Variable<String>(status.value);
@@ -1272,17 +1274,16 @@ class $LocalCommerceTable extends LocalCommerce
   late final GeneratedColumn<String> kind = GeneratedColumn<String>(
       'kind', aliasedName, false,
       type: DriftSqlType.string, requiredDuringInsert: true);
-  static const VerificationMeta _labelMeta = const VerificationMeta('label');
   @override
-  late final GeneratedColumn<String> label = GeneratedColumn<String>(
-      'label', aliasedName, false,
-      type: DriftSqlType.string, requiredDuringInsert: true);
-  static const VerificationMeta _producerNameMeta =
-      const VerificationMeta('producerName');
+  late final GeneratedColumnWithTypeConverter<String, String> label =
+      GeneratedColumn<String>('label', aliasedName, false,
+              type: DriftSqlType.string, requiredDuringInsert: true)
+          .withConverter<String>($LocalCommerceTable.$converterlabel);
   @override
-  late final GeneratedColumn<String> producerName = GeneratedColumn<String>(
-      'producer_name', aliasedName, false,
-      type: DriftSqlType.string, requiredDuringInsert: true);
+  late final GeneratedColumnWithTypeConverter<String, String> producerName =
+      GeneratedColumn<String>('producer_name', aliasedName, false,
+              type: DriftSqlType.string, requiredDuringInsert: true)
+          .withConverter<String>($LocalCommerceTable.$converterproducerName);
   static const VerificationMeta _producerCodeMeta =
       const VerificationMeta('producerCode');
   @override
@@ -1366,20 +1367,6 @@ class $LocalCommerceTable extends LocalCommerce
     } else if (isInserting) {
       context.missing(_kindMeta);
     }
-    if (data.containsKey('label')) {
-      context.handle(
-          _labelMeta, label.isAcceptableOrUnknown(data['label']!, _labelMeta));
-    } else if (isInserting) {
-      context.missing(_labelMeta);
-    }
-    if (data.containsKey('producer_name')) {
-      context.handle(
-          _producerNameMeta,
-          producerName.isAcceptableOrUnknown(
-              data['producer_name']!, _producerNameMeta));
-    } else if (isInserting) {
-      context.missing(_producerNameMeta);
-    }
     if (data.containsKey('producer_code')) {
       context.handle(
           _producerCodeMeta,
@@ -1424,10 +1411,12 @@ class $LocalCommerceTable extends LocalCommerce
           .read(DriftSqlType.int, data['${effectivePrefix}id'])!,
       kind: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}kind'])!,
-      label: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}label'])!,
-      producerName: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}producer_name'])!,
+      label: $LocalCommerceTable.$converterlabel.fromSql(attachedDatabase
+          .typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}label'])!),
+      producerName: $LocalCommerceTable.$converterproducerName.fromSql(
+          attachedDatabase.typeMapping.read(
+              DriftSqlType.string, data['${effectivePrefix}producer_name'])!),
       producerCode: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}producer_code'])!,
       amount: attachedDatabase.typeMapping
@@ -1449,6 +1438,10 @@ class $LocalCommerceTable extends LocalCommerce
   $LocalCommerceTable createAlias(String alias) {
     return $LocalCommerceTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<String, String> $converterlabel = const EncryptedText();
+  static TypeConverter<String, String> $converterproducerName =
+      const EncryptedText();
 }
 
 class LocalCommerceData extends DataClass
@@ -1483,8 +1476,14 @@ class LocalCommerceData extends DataClass
     final map = <String, Expression>{};
     map['id'] = Variable<int>(id);
     map['kind'] = Variable<String>(kind);
-    map['label'] = Variable<String>(label);
-    map['producer_name'] = Variable<String>(producerName);
+    {
+      map['label'] =
+          Variable<String>($LocalCommerceTable.$converterlabel.toSql(label));
+    }
+    {
+      map['producer_name'] = Variable<String>(
+          $LocalCommerceTable.$converterproducerName.toSql(producerName));
+    }
     map['producer_code'] = Variable<String>(producerCode);
     map['amount'] = Variable<double>(amount);
     map['qty'] = Variable<double>(qty);
@@ -1735,10 +1734,12 @@ class LocalCommerceCompanion extends UpdateCompanion<LocalCommerceData> {
       map['kind'] = Variable<String>(kind.value);
     }
     if (label.present) {
-      map['label'] = Variable<String>(label.value);
+      map['label'] = Variable<String>(
+          $LocalCommerceTable.$converterlabel.toSql(label.value));
     }
     if (producerName.present) {
-      map['producer_name'] = Variable<String>(producerName.value);
+      map['producer_name'] = Variable<String>(
+          $LocalCommerceTable.$converterproducerName.toSql(producerName.value));
     }
     if (producerCode.present) {
       map['producer_code'] = Variable<String>(producerCode.value);
@@ -3166,17 +3167,23 @@ class $$LocalProducersTableFilterComposer
   ColumnFilters<String> get code => $composableBuilder(
       column: $table.code, builder: (column) => ColumnFilters(column));
 
-  ColumnFilters<String> get firstName => $composableBuilder(
-      column: $table.firstName, builder: (column) => ColumnFilters(column));
+  ColumnWithTypeConverterFilters<String, String, String> get firstName =>
+      $composableBuilder(
+          column: $table.firstName,
+          builder: (column) => ColumnWithTypeConverterFilters(column));
 
-  ColumnFilters<String> get lastName => $composableBuilder(
-      column: $table.lastName, builder: (column) => ColumnFilters(column));
+  ColumnWithTypeConverterFilters<String, String, String> get lastName =>
+      $composableBuilder(
+          column: $table.lastName,
+          builder: (column) => ColumnWithTypeConverterFilters(column));
 
   ColumnFilters<String> get village => $composableBuilder(
       column: $table.village, builder: (column) => ColumnFilters(column));
 
-  ColumnFilters<String> get phone => $composableBuilder(
-      column: $table.phone, builder: (column) => ColumnFilters(column));
+  ColumnWithTypeConverterFilters<String, String, String> get phone =>
+      $composableBuilder(
+          column: $table.phone,
+          builder: (column) => ColumnWithTypeConverterFilters(column));
 
   ColumnFilters<String> get sex => $composableBuilder(
       column: $table.sex, builder: (column) => ColumnFilters(column));
@@ -3270,16 +3277,16 @@ class $$LocalProducersTableAnnotationComposer
   GeneratedColumn<String> get code =>
       $composableBuilder(column: $table.code, builder: (column) => column);
 
-  GeneratedColumn<String> get firstName =>
+  GeneratedColumnWithTypeConverter<String, String> get firstName =>
       $composableBuilder(column: $table.firstName, builder: (column) => column);
 
-  GeneratedColumn<String> get lastName =>
+  GeneratedColumnWithTypeConverter<String, String> get lastName =>
       $composableBuilder(column: $table.lastName, builder: (column) => column);
 
   GeneratedColumn<String> get village =>
       $composableBuilder(column: $table.village, builder: (column) => column);
 
-  GeneratedColumn<String> get phone =>
+  GeneratedColumnWithTypeConverter<String, String> get phone =>
       $composableBuilder(column: $table.phone, builder: (column) => column);
 
   GeneratedColumn<String> get sex =>
@@ -3473,8 +3480,10 @@ class $$OutboxEntriesTableFilterComposer
   ColumnFilters<String> get operation => $composableBuilder(
       column: $table.operation, builder: (column) => ColumnFilters(column));
 
-  ColumnFilters<String> get payloadJson => $composableBuilder(
-      column: $table.payloadJson, builder: (column) => ColumnFilters(column));
+  ColumnWithTypeConverterFilters<String, String, String> get payloadJson =>
+      $composableBuilder(
+          column: $table.payloadJson,
+          builder: (column) => ColumnWithTypeConverterFilters(column));
 
   ColumnFilters<String> get status => $composableBuilder(
       column: $table.status, builder: (column) => ColumnFilters(column));
@@ -3567,8 +3576,9 @@ class $$OutboxEntriesTableAnnotationComposer
   GeneratedColumn<String> get operation =>
       $composableBuilder(column: $table.operation, builder: (column) => column);
 
-  GeneratedColumn<String> get payloadJson => $composableBuilder(
-      column: $table.payloadJson, builder: (column) => column);
+  GeneratedColumnWithTypeConverter<String, String> get payloadJson =>
+      $composableBuilder(
+          column: $table.payloadJson, builder: (column) => column);
 
   GeneratedColumn<String> get status =>
       $composableBuilder(column: $table.status, builder: (column) => column);
@@ -3739,11 +3749,15 @@ class $$LocalCommerceTableFilterComposer
   ColumnFilters<String> get kind => $composableBuilder(
       column: $table.kind, builder: (column) => ColumnFilters(column));
 
-  ColumnFilters<String> get label => $composableBuilder(
-      column: $table.label, builder: (column) => ColumnFilters(column));
+  ColumnWithTypeConverterFilters<String, String, String> get label =>
+      $composableBuilder(
+          column: $table.label,
+          builder: (column) => ColumnWithTypeConverterFilters(column));
 
-  ColumnFilters<String> get producerName => $composableBuilder(
-      column: $table.producerName, builder: (column) => ColumnFilters(column));
+  ColumnWithTypeConverterFilters<String, String, String> get producerName =>
+      $composableBuilder(
+          column: $table.producerName,
+          builder: (column) => ColumnWithTypeConverterFilters(column));
 
   ColumnFilters<String> get producerCode => $composableBuilder(
       column: $table.producerCode, builder: (column) => ColumnFilters(column));
@@ -3827,11 +3841,12 @@ class $$LocalCommerceTableAnnotationComposer
   GeneratedColumn<String> get kind =>
       $composableBuilder(column: $table.kind, builder: (column) => column);
 
-  GeneratedColumn<String> get label =>
+  GeneratedColumnWithTypeConverter<String, String> get label =>
       $composableBuilder(column: $table.label, builder: (column) => column);
 
-  GeneratedColumn<String> get producerName => $composableBuilder(
-      column: $table.producerName, builder: (column) => column);
+  GeneratedColumnWithTypeConverter<String, String> get producerName =>
+      $composableBuilder(
+          column: $table.producerName, builder: (column) => column);
 
   GeneratedColumn<String> get producerCode => $composableBuilder(
       column: $table.producerCode, builder: (column) => column);

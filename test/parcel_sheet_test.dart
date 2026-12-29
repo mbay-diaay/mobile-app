@@ -2,13 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:latlong2/latlong.dart';
-import 'package:mbay_diaay/app/data/mock_data.dart';
 import 'package:mbay_diaay/app/services/session_service.dart';
 import 'package:mbay_diaay/app/widgets/parcel_map.dart';
 
+import 'support/sample_data.dart';
+
 class _Session extends SessionService {
-  @override
-  bool get isDemoSeed => true;
 }
 
 void main() {
@@ -20,7 +19,7 @@ void main() {
       tester.view.devicePixelRatio = 3;
       addTearDown(tester.view.reset);
       Get.put<SessionService>(_Session());
-      final producer = MockData.producers.first.copyWith(
+      final producer = SampleData.producers.first.copyWith(
         name: 'Aminata Ndiaye Diop Fall',
         scoop: 'SCOOP des producteurs maraîchers de Mboro et environs',
         org: 'GIE And Liggey Keur Djibi Souké',

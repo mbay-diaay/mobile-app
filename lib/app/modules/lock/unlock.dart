@@ -43,12 +43,8 @@ class UnlockController extends GetxController {
     if (session.checkPin(entry.value)) {
       success.value = true;
       final api = Get.isRegistered<ApiClient>() ? Get.find<ApiClient>() : null;
-      // Seed Fatou : tokens only (quiet) — pas de gros assignAll pendant l’anim.
-      if (session.isDemoSeed) {
-        await session.ensureLocalSeedSession(quiet: true);
-      } else if (api != null && !api.hasRemoteJwt && !api.isLocalSession) {
-        debugPrint(
-            '[SESSION] unlock sans JWT → Reconnexion (pas de seed détecté)');
+      if (api != null && !api.hasRemoteJwt) {
+        debugPrint('[SESSION] unlock sans JWT → Reconnexion');
         SessionService.safeOffAllNamed(Routes.phone,
             arguments: {'reconnect': true});
         return;

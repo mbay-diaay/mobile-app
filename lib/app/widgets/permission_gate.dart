@@ -24,7 +24,7 @@ class PermissionGate extends StatelessWidget {
   Widget build(BuildContext context) {
     final session = Get.find<SessionService>();
     return Obx(() {
-      // Seed / sans matrice : on laisse passer pour ne pas casser la démo.
+      // Droits pas encore chargés : on laisse passer.
       final perms = session.permissions;
       final ok = perms.isEmpty || session.can(permission);
       if (ok) return child;
