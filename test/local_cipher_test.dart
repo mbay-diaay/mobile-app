@@ -1,3 +1,7 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:encrypt/encrypt.dart' as enc;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mbay_diaay/app/data/local/local_cipher.dart';
 
@@ -12,7 +16,7 @@ void main() {
   test('chiffre puis déchiffre avec une clé de 32 octets', () {
     LocalCipher.useKey(List<int>.generate(32, (i) => i));
     final sealed = LocalCipher.seal('Awa Diop 77 000 00 00');
-    expect(sealed.startsWith('enc1:'), isTrue);
+    expect(sealed.startsWith('enc2:'), isTrue);
     expect(sealed.contains('Awa'), isFalse);
     expect(LocalCipher.open(sealed), 'Awa Diop 77 000 00 00');
   });
@@ -43,5 +47,27 @@ void main() {
   test('une valeur vide reste vide', () {
     LocalCipher.useKey(List<int>.generate(32, (i) => i));
     expect(LocalCipher.seal(''), '');
+  });
+
+  test('premier format (enc1, AES-GCM) : se lit encore', () {
+    final key = List<int>.generate(32, (i) => i);
+    final iv = enc.IV.fromSecureRandom(12);
+    final old = enc.Encrypter(
+            enc.AES(enc.Key(Uint8List.fromList(key)), mode: enc.AESMode.gcm))
+        .encryptBytes(utf8.encode('Awa Diop'), iv: iv);
+    final stored = 'enc1:${base64Encode([...iv.bytes, ...old.bytes])}';
+    LocalCipher.useKey(key);
+    expect(LocalCipher.open(stored), 'Awa Diop');
+    expect(LocalCipher.isSealed(stored), isTrue);
+  });
+
+  test('une valeur modifiée est refusée', () {
+    LocalCipher.useKey(List<int>.generate(32, (i) => i));
+    final sealed = LocalCipher.sealBytes([1, 2, 3, 4]);
+    expect(LocalCipher.openBytes(sealed), [1, 2, 3, 4]);
+    for (final at in [0, 17, sealed.length - 1]) {
+      final altered = Uint8List.fromList(sealed)..[at] ^= 1;
+      expect(LocalCipher.openBytes(altered), isNull);
+    }
   });
 }

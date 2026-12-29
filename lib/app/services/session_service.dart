@@ -494,6 +494,8 @@ class SessionService extends GetxService {
       final open = [
         for (final e in await db.unfinishedOutbox()) e.payloadJson,
       ];
+      // Contenu illisible (clé absente) : on ne sait plus quelles photos servent.
+      if (open.contains('')) return;
       for (final path in await storedPhotos()) {
         final name = path.split(RegExp(r'[\\/]')).last;
         if (open.any((json) => json.contains(name))) continue;
@@ -501,6 +503,32 @@ class SessionService extends GetxService {
       }
     } catch (e) {
       debugPrint('[ERROR][SessionService.dropUnusedPhotos] $e');
+    }
+  }
+
+  /// Entretien des photos gardées : chiffre celles d'une ancienne version et
+  /// efface celles qu'aucune saisie n'attend plus (déjà reçues par le serveur).
+  /// Une photo de moins d'une heure reste : sa saisie est peut-être en cours.
+  Future<void> tidyStoredPhotos() async {
+    if (!Get.isRegistered<AppDatabase>()) return;
+    try {
+      final photos = await storedPhotos();
+      if (photos.isEmpty) return;
+      final keep = await Get.find<AppDatabase>().payloadsKeepingPhotos();
+      // Contenu illisible (clé absente) : on ne sait plus quelles photos servent.
+      if (!keep.contains('')) {
+        final recent = DateTime.now().subtract(const Duration(hours: 1));
+        for (final path in photos) {
+          final at = storedPhotoDate(path);
+          if (at == null || at.isAfter(recent)) continue;
+          final name = path.split(RegExp(r'[\\/]')).last;
+          if (keep.any((json) => json.contains(name))) continue;
+          await deleteLocalFile(path);
+        }
+      }
+      await sealStoredPhotos();
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.tidyStoredPhotos] $e');
     }
   }
 

@@ -17,6 +17,11 @@ Future<String> persistLocalPhoto(String tempPath,
 /// Le web ne range aucune photo sur disque.
 Future<List<String>> storedPhotos() async => const [];
 
+/// Rien à chiffrer ni à nettoyer sur le web.
+Future<void> sealStoredPhotos() async {}
+DateTime? storedPhotoDate(String path) => null;
+Future<void> dropPickerLeftovers(DateTime before) async {}
+
 /// Le web n'a pas de fichier disque à effacer.
 Future<void> deleteLocalFile(String path) async {}
 

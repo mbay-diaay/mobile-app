@@ -103,7 +103,7 @@ class AppDatabase extends _$AppDatabase {
     Future<void> seal(
         String table, String idColumn, List<String> columns) async {
       final plain = columns
-          .map((c) => "($c <> '' AND $c NOT LIKE '${LocalCipher.prefix}%')")
+          .map((c) => "($c <> '' AND $c NOT LIKE '${LocalCipher.sqlPattern}')")
           .join(' OR ');
       final rows = await customSelect(
         'SELECT $idColumn AS id, ${columns.join(', ')} FROM $table '
@@ -271,6 +271,19 @@ FROM local_crop_plans''');
             t.status.equals('dead'))
         ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
       .get();
+
+  /// Contenu des saisies dont les photos servent encore : pas envoyées, ou
+  /// refusées depuis moins de 7 jours (à corriger).
+  Future<List<String>> payloadsKeepingPhotos() async {
+    final limit = DateTime.now().subtract(const Duration(days: 7));
+    final rows = await (select(outboxEntries)
+          ..where((t) =>
+              t.status.isNotIn(['sent', 'refused']) |
+              (t.status.equals('refused') &
+                  t.updatedAt.isBiggerThanValue(limit))))
+        .get();
+    return [for (final e in rows) e.payloadJson];
+  }
 
   /// Dernières mutations déjà reçues par le serveur, pour l’écran Sync.
   Future<List<OutboxEntry>> recentSentOutbox({int limit = 20}) =>

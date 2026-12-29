@@ -10,6 +10,7 @@ import 'app/data/local/local_cipher.dart';
 import 'app/data/local/sealed_prefs.dart';
 import 'app/core/app_theme.dart';
 import 'app/i18n/app_translations.dart';
+import 'app/io/local_fs.dart';
 import 'app/modules/activation/phone.dart';
 import 'app/routes/app_pages.dart';
 import 'app/routes/app_routes.dart';
@@ -36,6 +37,7 @@ Future<void> main() async {
   SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   Get.put(NetworkService(), permanent: true);
+  final startedAt = DateTime.now();
   // Clé de chiffrement des données locales : prête avant la première lecture de la base.
   await LocalCipher.init();
   await (await SharedPreferences.getInstance()).sealExistingPrefs();
@@ -116,6 +118,12 @@ Future<void> main() async {
     await session.restoreProducerSpace();
   }
   runApp(const MbayDiaayApp());
+  // Photos (CNI comprises) : copies temporaires effacées, puis tri régulier.
+  unawaited(dropPickerLeftovers(startedAt));
+  Timer(
+      const Duration(seconds: 15), () => unawaited(session.tidyStoredPhotos()));
+  Timer.periodic(
+      const Duration(hours: 1), (_) => unawaited(session.tidyStoredPhotos()));
   // Compactage unique, une fois l'app affichée (jamais à l'ouverture).
   Timer(const Duration(seconds: 30),
       () => unawaited(Get.find<AppDatabase>().compactOnce()));
