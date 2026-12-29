@@ -6,6 +6,7 @@ import 'secure_storage.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
+import 'package:uuid/uuid.dart';
 
 import 'api_config.dart';
 import 'device_service.dart';
@@ -30,6 +31,9 @@ class ApiException implements Exception {
     if (isNetwork || code == 'NETWORK' || code == 'RATE_LIMITED') {
       return true;
     }
+    // 409 particulier : le premier envoi de cette même saisie est encore en
+    // cours sur le serveur. Ni refus, ni doublon : on réessaie.
+    if (code == 'IDEMPOTENCY_IN_PROGRESS') return true;
     final s = status;
     if (s == null) return false;
     return s == 408 || s == 429 || s >= 500;
@@ -166,6 +170,33 @@ class ApiClient extends GetxService {
       id == null || id.isEmpty
           ? run()
           : runZoned(run, zoneValues: {_zoneTenant: id});
+
+  static const _zoneCreation = #creationId;
+
+  /// Exécute [run] en marquant ses créations avec [creationId], l'identifiant
+  /// de la saisie dans la file. Voir [idempotencyKeyFor].
+  Future<T> asCreation<T>(String creationId, Future<T> Function() run) =>
+      runZoned(run, zoneValues: {_zoneCreation: creationId});
+
+  /// Créations dont une réponse perdue ferait un doublon au renvoi.
+  static final _creationPaths = RegExp(r'^/(dossiers'
+      r'|me/(campaigns|plans|plots|expenses|sales)'
+      r'|producers/[^/]+/plots'
+      r'|agronomy/(campaigns|plans|operations)'
+      r'|commercial/prices)$');
+
+  /// Clé `Idempotency-Key` : la même tant que la saisie et son contenu ne
+  /// changent pas, pour que le serveur rende sa première réponse au lieu de
+  /// créer une seconde fois. Un contenu corrigé donne une autre clé : le
+  /// serveur ne refuse donc jamais une clé « déjà utilisée ».
+  /// `null` hors création de la file (modification, cultures, session…).
+  @visibleForTesting
+  static String? idempotencyKeyFor(
+      String? creationId, String method, String path, String body) {
+    if (creationId == null || creationId.isEmpty) return null;
+    if (method != 'POST' || !_creationPaths.hasMatch(path)) return null;
+    return const Uuid().v5(Namespace.url.value, '$creationId\n$path\n$body');
+  }
 
   Future<void> setTenant(String? id) async {
     _tenantId = id;
@@ -403,6 +434,9 @@ class ApiClient extends GetxService {
     final req = http.Request(method, _uri(path, query))
       ..headers.addAll(_headers);
     if (body != null) req.body = jsonEncode(body);
+    final key = idempotencyKeyFor(
+        Zone.current[_zoneCreation] as String?, method, path, req.body);
+    if (key != null) req.headers['Idempotency-Key'] = key;
     try {
       final streamed = await req.send().timeout(ApiConfig.timeout);
       return await http.Response.fromStream(streamed);

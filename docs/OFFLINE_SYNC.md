@@ -169,13 +169,15 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 | **Carte** | Pas de tuiles Niayes empaquetées (voir décision ci-dessous) |
 | **SQLCipher** | Non activé (voir décision ci-dessous) |
 
-### En-tête `Idempotency-Key` (à brancher après déploiement de la PR API)
+### En-tête `Idempotency-Key`
 
-Pas encore envoyé par le mobile. À respecter au branchement :
+Envoyé depuis le 29/12/2026 (l'API le comprend depuis la PR #2) :
 
-- **Une clé UUID par création seulement** (POST de dossier, parcelle, culture, charge, vente, période, plan), tirée une fois à la mise en file et gardée dans le payload. La même clé est renvoyée à chaque nouvel essai de cette création.
-- **Jamais l’id fusionné des modifications** (`producer-update:<code>`, `me-campaign-update:<id>`…) : il reste stable d’une modification à l’autre, et l’API refuserait la deuxième (même clé, autre contenu).
-- **422 `IDEMPOTENCY_KEY_REUSED` est une erreur interne** (clé réutilisée par erreur du mobile) : la saisie reste visible en erreur, elle n’est jamais jetée comme un refus métier.
+- **Créations seulement** : POST de dossier, parcelle, charge, vente, période, plan, opération et prix (`ApiClient.idempotencyKeyFor`), quand ils partent de la file (`asCreation`).
+- **Clé** = UUID v5 de l'identifiant de la saisie, du chemin et du contenu. Même saisie renvoyée telle quelle : même clé, le serveur rend sa première réponse. Contenu corrigé : autre clé, donc jamais de 422 `IDEMPOTENCY_KEY_REUSED`.
+- **Pas les cultures** (`crops:<parcelle>` est stable : une culture supprimée puis redéclarée à l'identique serait perdue), ni les modifications.
+- **409 `IDEMPOTENCY_IN_PROGRESS`** : réessayable, la saisie reste en file.
+- La relecture de la liste avant un renvoi reste en place : elle couvre les contenus corrigés.
 
 ---
 

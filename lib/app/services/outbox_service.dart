@@ -1272,7 +1272,7 @@ class OutboxService extends GetxService {
       }
       await notePostAttempted(row.clientMutationId);
       try {
-        return await post();
+        return await _client.asCreation(row.clientMutationId, post);
       } on ApiException catch (e) {
         // Refus net du serveur : rien n'a été créé, un nouvel essai peut
         // repartir sans relecture.
@@ -1685,6 +1685,7 @@ class OutboxService extends GetxService {
 
   bool _looksAlreadyReceived(Object e) {
     if (e is ApiException) {
+      if (e.isRetryable) return false;
       return e.status == 409 ||
           e.code == 'CAMPAIGN_EXISTS' ||
           e.code == 'PLAN_EXISTS' ||
@@ -2717,7 +2718,8 @@ class OutboxService extends GetxService {
           if (abandoned) return;
         }
         await notePostAttempted(entry.clientMutationId);
-        await _send(entry, live);
+        await _client.asCreation(
+            entry.clientMutationId, () => _send(entry, live));
         return;
       }
       if (entry.operation == 'create') {
