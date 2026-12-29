@@ -1,5 +1,5 @@
+import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,10 +14,12 @@ import '../../core/app_theme.dart';
 import '../../core/phone_sn.dart';
 import '../../data/mock_data.dart';
 import '../../routes/app_routes.dart';
-import '../../data/local/app_database.dart';
+import '../../io/local_fs.dart';
 import '../../services/api_client.dart';
+import '../../services/dossier_put.dart' show isUnknownCni;
 import '../../services/network_service.dart';
 import '../../services/outbox_service.dart';
+import '../../services/partial_patch.dart' show isMaskedPhone;
 import '../../services/producer_repository.dart';
 import '../../services/producers_service.dart';
 import '../../services/session_service.dart';
@@ -28,6 +30,19 @@ import '../../widgets/layout.dart';
 import '../../widgets/retry.dart';
 import '../../widgets/senegal_flag.dart';
 import '../producer_space/money_forms.dart' show FormChoice, SlashDateFormatter;
+
+/// Libellé réseau de la création : « En ligne » seulement si le serveur répond.
+String producerCreateNetworkLabel({
+  required bool netOnline,
+  required bool? serverReachable,
+}) {
+  final waiting = netOnline && serverReachable == null;
+  final online = netOnline && serverReachable == true;
+  if (waiting) return 'Vérification du serveur · statut « recensé »';
+  if (online) return 'En ligne · statut « recensé »';
+  if (netOnline) return 'Serveur injoignable · statut « recensé »';
+  return 'Sans réseau · statut « recensé »';
+}
 
 /// 11 · Nouveau producteur, et 12 · suggestion de doublon (panneau qui monte).
 ///
@@ -40,6 +55,14 @@ class NewProducerController extends GetxController {
   bool get isEdit => editing != null;
   final dirty = false.obs;
   String _initial = '';
+
+  /// Valeurs lues à l'ouverture : seuls les écarts partent au serveur.
+  Map<String, dynamic> _editOriginal = {};
+
+  /// Téléphone et CNI masqués par le serveur : champs vides, jamais renvoyés,
+  /// mais la fiche ne les compte pas comme manquants.
+  final phoneMasked = ''.obs;
+  String cniMasked = '';
 
   final first = TextEditingController();
   final last = TextEditingController();
@@ -70,6 +93,9 @@ class NewProducerController extends GetxController {
   final _picker = ImagePicker();
   final saving = false.obs;
 
+  /// `null` tant que le serveur n'a pas été interrogé.
+  final serverReachable = RxnBool();
+
   @override
   void onInit() {
     super.onInit();
@@ -85,10 +111,40 @@ class NewProducerController extends GetxController {
     } else {
       _loadOrgs();
     }
+    unawaited(_probeServer());
+  }
+
+  Future<void> _probeServer() async {
+    if (!Get.isRegistered<NetworkService>() ||
+        !Get.find<NetworkService>().online.value) {
+      serverReachable.value = false;
+      return;
+    }
+    try {
+      await Get.find<ApiClient>().get('/me');
+      serverReachable.value = true;
+    } catch (e) {
+      debugPrint('[ERROR][NewProducer.probeServer] $e');
+      serverReachable.value = false;
+    }
   }
 
   /// Chargement de la fiche à modifier : tant qu'il dure, rien n'est à enregistrer.
   final loadingRecord = false.obs;
+
+  /// Fiche gardée par l'écran « Fiche producteur » à sa dernière lecture.
+  Future<Map<String, dynamic>?> _cachedRecord(String id) async {
+    try {
+      final raw = (await SharedPreferences.getInstance())
+          .getString('producer_record_cache_$id');
+      if (raw == null) return null;
+      final m = jsonDecode(raw);
+      if (m is! Map || m['values'] is! Map) return null;
+      return Map<String, dynamic>.from(m['values'] as Map);
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<void> _loadForEdit() async {
     final e = editing!;
@@ -100,20 +156,47 @@ class NewProducerController extends GetxController {
       'sex': switch (e.sex) { 'Femme' => 'F', 'Homme' => 'H', _ => null },
       'age': e.age > 0 ? e.age : null,
       'village': e.village,
-      'phone': e.phone.contains('•') ? '' : e.phone,
+      'phone': e.phone,
     };
     await _loadOrgs();
     final api = Get.find<ProducersService>();
     final id = e.remoteId;
+    var identityRead = id == null;
     if (id != null) {
       try {
         values = await api.detail(id);
         values['phone'] = '';
         values.addAll(await api.identity(id));
+        identityRead = true;
       } on ApiException catch (error) {
         debugPrint('[ERROR][NewProducer.loadForEdit] $error');
-        showToast('Fiche non chargée en entier : ${error.userMessage}',
-            icon: Symbols.cloud_off_rounded);
+        // Hors ligne : la fiche lue la dernière fois (sans la CNI).
+        final cached = await _cachedRecord(id);
+        if (cached != null) {
+          values = {...values, ...cached}..remove('cni');
+        } else {
+          showToast('Fiche non chargée en entier : ${error.userMessage}',
+              icon: Symbols.cloud_off_rounded);
+        }
+      }
+    }
+    // Modification encore sur le téléphone : c'est elle qu'on reprend.
+    if (Get.isRegistered<OutboxService>()) {
+      final open = await Get.find<OutboxService>()
+          .openPayload('producer-update:${e.code}');
+      for (final k in const [
+        'firstName',
+        'lastName',
+        'village',
+        'sex',
+        'age',
+        'phone',
+        'birthDate',
+        'orgId',
+      ]) {
+        final v = open?[k];
+        if (v == null || (k == 'phone' && isMaskedPhone(v))) continue;
+        values[k] = v;
       }
     }
     String text(String key) => (values[key] ?? '').toString();
@@ -126,13 +209,36 @@ class NewProducerController extends GetxController {
       String two(int n) => n.toString().padLeft(2, '0');
       birth.text = '${two(born.day)}/${two(born.month)}/${born.year}';
     }
-    phone.text = PhoneSn.format(text('phone')
-        .replaceAll(RegExp(r'\D'), '')
-        .replaceFirst(RegExp(r'^221'), ''));
-    cni.text = text('cni');
+    // Masqué (« • » ou « * ») : champ vide, le numéro du serveur reste inchangé.
+    final rawPhone = text('phone').isNotEmpty ? text('phone') : e.phone;
+    phoneMasked.value = isMaskedPhone(rawPhone) ? rawPhone : '';
+    phone.text = isMaskedPhone(text('phone'))
+        ? ''
+        : PhoneSn.format(text('phone')
+            .replaceAll(RegExp(r'\D'), '')
+            .replaceFirst(RegExp(r'^221'), ''));
+    final rawCni = text('cni');
+    // CNI non lue (hors ligne) : on garde l'état connu de la fiche.
+    cniMasked = rawCni.isNotEmpty && isUnknownCni(rawCni)
+        ? rawCni
+        : (!identityRead && !e.missing.contains('CNI') ? '•' : '');
+    cni.text = isUnknownCni(rawCni) ? '' : rawCni;
     village.value = text('village');
+    // Liste des GIE non lue (hors ligne) : garder celui de la fiche.
     org.value =
-        orgs.firstWhereOrNull((o) => o['id'] == text('orgId'))?['name'] ?? '';
+        orgs.firstWhereOrNull((o) => o['id'] == text('orgId'))?['name'] ??
+            (orgs.isEmpty && e.org != '—' ? e.org : '');
+    _editOriginal = {
+      'firstName': first.text.trim(),
+      'lastName': last.text.trim(),
+      'village': village.value,
+      'orgId': orgId.isNotEmpty ? orgId : text('orgId'),
+      'sex': values['sex'],
+      'age': ageValue,
+      'phone': phone.text,
+      'cni': cni.text.trim(),
+      'birthDate': birthDateIso ?? '',
+    };
     _initial = _snapshot();
     loadingRecord.value = false;
     for (final c in [first, last, age, birth, phone, cni]) {
@@ -321,13 +427,11 @@ class NewProducerController extends GetxController {
     target.value = shot.path;
   }
 
-  Producer? _findDuplicate() =>
-      Get.find<SessionService>().producers.firstWhereOrNull(
-            (p) =>
-                p.name.toLowerCase() ==
-                    '${first.text.trim()} ${last.text.trim()}'.toLowerCase() &&
-                p.village == village.value,
-          );
+  Producer? _findDuplicate() => findPossibleDuplicate(
+        Get.find<SessionService>().producers,
+        name: '${first.text.trim()} ${last.text.trim()}',
+        village: village.value,
+      );
 
   Future<void> _saveEdit() async {
     final e = editing!;
@@ -350,7 +454,7 @@ class NewProducerController extends GetxController {
     saving.value = true;
     // Local-first : Drift + outbox, même hors ligne.
     try {
-      final updated = await Get.find<SessionService>().saveProducerEdit(
+      final outcome = await Get.find<SessionService>().saveProducerEditOutcome(
         e,
         first: _cap(first.text),
         last: last.text.trim().isEmpty ? '' : _cap(last.text),
@@ -358,19 +462,33 @@ class NewProducerController extends GetxController {
         org: org.value,
         sex: switch (sex.value) { 0 => 'Femme', 1 => 'Homme', _ => e.sex },
         age: ageValue,
-        phone: phone.text,
+        phone: phone.text.isEmpty ? phoneMasked.value : phone.text,
         missing: missingRecordFields({
-          'cniMasked': cni.text,
-          'phoneMasked': phone.text,
+          'cniMasked': cni.text.isEmpty ? cniMasked : cni.text,
+          'phoneMasked': phone.text.isEmpty ? phoneMasked.value : phone.text,
           'village': village.value,
           'age': ageValue,
         }),
-        orgId: orgId,
-        cni: cni.text.trim(),
+        // Liste des GIE non lue : le GIE de la fiche ne change pas.
+        orgId: orgs.isEmpty && orgId.isEmpty ? null : orgId,
+        cni: cni.text.trim().isEmpty ? null : cni.text.trim(),
         birthDate: birthDateIso,
+        original: _editOriginal,
       );
+      final refused = outcome.refused;
+      if (refused != null) {
+        // Refusée par le serveur : le formulaire reste ouvert avec le motif.
+        saving.value = false;
+        showToast(refused, icon: Symbols.error_rounded);
+        return;
+      }
+      final updated = outcome.producer;
       // Après la fermeture : une notification ouverte intercepterait le retour.
       Get.back(result: updated);
+      if (outcome.kept) {
+        showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+        return;
+      }
       showSuccess(
           updated.missing.isEmpty ? 'Dossier complet' : 'Dossier enregistré',
           updated.missing.isEmpty
@@ -387,9 +505,10 @@ class NewProducerController extends GetxController {
     FocusManager.instance.primaryFocus?.unfocus();
     if (isEdit) return _saveEdit();
     final dup = _findDuplicate();
+    var otherPerson = false;
     if (dup != null) {
       final same = await Get.bottomSheet<bool>(
-        _DuplicateSheet(p: dup),
+        PossibleDuplicateSheet(p: dup, enteredVillage: village.value),
         isScrollControlled: true,
         barrierColor: const Color(0x8C0A140F),
         enterBottomSheetDuration: const Duration(milliseconds: 520),
@@ -400,17 +519,18 @@ class NewProducerController extends GetxController {
         Get.offNamed(Routes.producer, arguments: dup);
         return;
       }
+      otherPerson = true;
     }
     saving.value = true;
     try {
-      await _saveCreate();
+      await _saveCreate(distinctFrom: otherPerson ? dup : null);
     } catch (_) {
       saving.value = false;
       rethrow;
     }
   }
 
-  Future<void> _saveCreate() async {
+  Future<void> _saveCreate({Producer? distinctFrom}) async {
     final firstName = _cap(first.text);
     final lastName = _cap(last.text);
     var synced = false;
@@ -476,6 +596,9 @@ class NewProducerController extends GetxController {
       cniPhotos: hasCni,
       queueRemote: false,
     );
+    if (distinctFrom != null) {
+      session.rememberDistinctProducers(p, distinctFrom);
+    }
     final clientCode = p.code;
     final createPayload = <String, dynamic>{
       'firstName': firstName,
@@ -499,121 +622,174 @@ class NewProducerController extends GetxController {
         if (portraitPath != null) 'portraitPath': portraitPath,
         if (terrainPath != null) 'terrainPath': terrainPath,
       });
+      Get.find<OutboxService>().holdForScreen(outboxMutationId);
     }
 
     Future<void> markOutboxSent() async {
-      if (outboxMutationId == null || !Get.isRegistered<AppDatabase>()) {
+      if (outboxMutationId == null || !Get.isRegistered<OutboxService>()) {
         return;
       }
       try {
-        final pending = await Get.find<AppDatabase>().pendingOutbox();
-        for (final e in pending) {
-          if (e.clientMutationId == outboxMutationId) {
-            await Get.find<AppDatabase>().markOutbox(e.id, status: 'sent');
-            break;
-          }
-        }
-      } catch (_) {}
+        await Get.find<OutboxService>().markSent(outboxMutationId);
+      } catch (e) {
+        debugPrint('[ERROR][NewProducer.markOutboxSent] $e');
+      }
     }
 
-    if (producersApi.canReachServer) {
-      Map<String, dynamic>? remote;
-      try {
-        remote = await createDraft();
-      } on ApiException catch (e) {
-        if (!(e.isNetwork || e.code == 'NETWORK')) {
-          final created = await runWithRetry(() async {
-            remote = await createDraft();
-          }, title: 'Dossier non enregistré', acceptNetworkAsSuccess: true);
-          if (!created && remote == null) {
-            saving.value = false;
-            Get.offNamed(Routes.success, arguments: {
-              'title': 'Fiche enregistrée',
-              'sub':
-                  '${p.name} · ${p.code}.\nGardée sur le téléphone, envoi dès le réseau.',
-              'cta': 'Voir la fiche',
-              'route': Routes.producer,
-              'args': p,
-            });
-            return;
-          }
-        }
-        // NETWORK : outbox déjà en file — succès local.
+    // « POST tenté » noté avant l'appel, sous le verrou de l'entrée : une
+    // réponse perdue est relue avant tout renvoi (jamais un second dossier).
+    // `null` : déjà tenté sans réponse, la file reprend.
+    Future<Map<String, dynamic>?> createOnce() async {
+      final id = outboxMutationId;
+      if (id == null || !Get.isRegistered<OutboxService>()) {
+        return createDraft();
       }
-      if (remote != null) {
-        synced = true;
-        serverCode = remote!['code'] as String?;
-        serverId = (remote!['dossierId'] ?? remote!['id']) as String?;
-        // Garde le dossierId même si submit échoue ensuite.
-        if (serverId != null) {
-          final withDossier = p.copyWith(
-            remoteId: serverId,
-            isNew: false,
-            code: (serverCode != null && serverCode.isNotEmpty)
-                ? serverCode
-                : p.code,
-          );
-          final i = session.producers.indexWhere((x) => x.code == p.code);
-          if (i >= 0) session.producers[i] = withDossier;
-          p = withDossier;
-          await session.persistLocalProducer(p,
-              first: firstName, last: lastName);
+      return Get.find<OutboxService>().sendCreateDirect<Map<String, dynamic>?>(
+          id, createDraft,
+          requireList: false);
+    }
+
+    try {
+      if (producersApi.canReachServer) {
+        Map<String, dynamic>? remote;
+        try {
+          remote = await createOnce();
+        } on ApiException catch (e) {
+          if (e.isRetryable &&
+              outboxMutationId != null &&
+              Get.isRegistered<OutboxService>()) {
+            remote = await Get.find<OutboxService>().recoverLostDossier(
+              firstName: firstName,
+              lastName: lastName,
+              village: village.value,
+              phone: phone.text,
+              mutationId: outboxMutationId,
+            );
+            if (remote == null) {
+              Get.find<OutboxService>().retryAfterPanne();
+            }
+          } else if (!e.isRetryable) {
+            final created = await runWithRetry(() async {
+              if (outboxMutationId != null &&
+                  Get.isRegistered<OutboxService>()) {
+                remote = await Get.find<OutboxService>().recoverLostDossier(
+                  firstName: firstName,
+                  lastName: lastName,
+                  village: village.value,
+                  phone: phone.text,
+                  mutationId: outboxMutationId,
+                );
+                if (remote != null) return;
+              }
+              remote = await createOnce();
+            }, title: 'Dossier non enregistré', acceptNetworkAsSuccess: true);
+            if (!created && remote == null) {
+              saving.value = false;
+              Get.offNamed(Routes.success, arguments: {
+                'title': 'Fiche enregistrée',
+                'sub':
+                    '${p.name} · ${p.code}.\nGardée sur le téléphone, envoi dès le réseau.',
+                'cta': 'Voir la fiche',
+                'route': Routes.producer,
+                'args': p,
+              });
+              return;
+            }
+          }
+          // Panne : outbox déjà en file — succès local, reprise sans fermer l'app.
         }
-        for (final (path, kind) in [
-          (frontPath ?? cniFront.value, 'cni'),
-          (backPath ?? cniBack.value, 'cni'),
-          (portraitPath, 'photo'),
-          (terrainPath, 'terrain'),
-        ]) {
-          if (serverId == null || path == null) continue;
-          final sent = await runWithRetry(
-              () => producersApi.uploadDossierDocument(serverId!, path,
-                  kind: kind),
-              title: 'Pièce non envoyée',
-              acceptNetworkAsSuccess: true);
-          if (!sent) {
-            photoFailed = true;
-            if (Get.isRegistered<OutboxService>()) {
-              await Get.find<OutboxService>().enqueueGeneric(
-                entity: 'dossier_document',
-                operation: 'upload',
-                payload: {'dossierId': serverId, 'path': path, 'kind': kind},
+        if (remote != null) {
+          synced = true;
+          serverCode = remote!['code'] as String?;
+          serverId = (remote!['dossierId'] ?? remote!['id']) as String?;
+          // Garde le dossierId même si submit échoue ensuite.
+          if (serverId != null) {
+            if (outboxMutationId != null && Get.isRegistered<OutboxService>()) {
+              await Get.find<OutboxService>()
+                  .notePostAttempted(outboxMutationId);
+              await Get.find<OutboxService>().rememberProducerDossier(
+                outboxMutationId,
+                serverId,
+                extra: {
+                  if (frontPath != null) 'cniFrontPath': frontPath,
+                  if (backPath != null) 'cniBackPath': backPath,
+                  if (portraitPath != null) 'portraitPath': portraitPath,
+                  if (terrainPath != null) 'terrainPath': terrainPath,
+                },
               );
             }
+            final withDossier = p.copyWith(
+              remoteId: serverId,
+              isNew: false,
+              code: (serverCode != null && serverCode.isNotEmpty)
+                  ? serverCode
+                  : p.code,
+            );
+            final i = session.producers.indexWhere((x) => x.code == p.code);
+            if (i >= 0) session.producers[i] = withDossier;
+            p = withDossier;
+            await session.persistLocalProducer(p,
+                first: firstName, last: lastName, clientId: clientCode);
           }
-        }
-        if (serverId != null) {
-          if (outboxMutationId != null && Get.isRegistered<OutboxService>()) {
-            await Get.find<OutboxService>().updatePayload(outboxMutationId, {
-              ...createPayload,
-              'dossierId': serverId,
-              if (frontPath != null) 'cniFrontPath': frontPath,
-              if (backPath != null) 'cniBackPath': backPath,
-              if (portraitPath != null) 'portraitPath': portraitPath,
-              if (terrainPath != null) 'terrainPath': terrainPath,
-            });
-          }
-          try {
-            producerId = await producersApi.submit(serverId);
-            await markOutboxSent();
-          } on ApiException catch (e) {
-            submitProblem = e.userMessage;
-            // Dossier déjà créé : l'outbox reprendra submit, pas un nouveau POST.
-            if (e.isNetwork || e.code == 'NETWORK') {
-              submitProblem =
-                  'Réseau coupé : dossier en brouillon, finalisation au retour.';
+          for (final (side, path, kind) in [
+            ('cniFrontPath', frontPath ?? cniFront.value, 'cni'),
+            ('cniBackPath', backPath ?? cniBack.value, 'cni'),
+            ('portraitPath', portraitPath, 'photo'),
+            ('terrainPath', terrainPath, 'terrain'),
+          ]) {
+            if (serverId == null || path == null) continue;
+            final sent = await runWithRetry(
+                () => producersApi.uploadDossierDocument(serverId!, path,
+                    kind: kind),
+                title: 'Pièce non envoyée',
+                acceptNetworkAsSuccess: false);
+            if (!sent) {
+              photoFailed = true;
+            } else if (outboxMutationId != null &&
+                Get.isRegistered<OutboxService>()) {
+              // Reçue : la reprise par la file ne la renverra pas.
+              await Get.find<OutboxService>()
+                  .noteProducerSideUploaded(outboxMutationId, side);
             }
           }
+          if (serverId != null) {
+            if (photoFailed) {
+              submitProblem =
+                  'Photos CNI pas encore envoyées : le dossier reste en brouillon.';
+            } else {
+              try {
+                producerId = await producersApi.submit(serverId);
+                if (outboxMutationId != null &&
+                    Get.isRegistered<OutboxService>()) {
+                  await Get.find<OutboxService>().rememberProducerDossier(
+                      outboxMutationId, serverId,
+                      extra: {'submitted': true});
+                }
+                await markOutboxSent();
+              } on ApiException catch (e) {
+                submitProblem = e.userMessage;
+                // Dossier déjà créé : l'outbox reprendra submit, pas un nouveau POST.
+                if (e.isRetryable) {
+                  submitProblem =
+                      'Réseau coupé : dossier en brouillon, finalisation au retour.';
+                }
+              }
+            }
+          }
+          if (producerId != null) {
+            final linked = p.copyWith(remoteId: producerId, isNew: false);
+            final i = session.producers.indexWhere((x) => x.code == p.code);
+            if (i >= 0) session.producers[i] = linked;
+            p = linked;
+            await session.persistLocalProducer(p,
+                first: firstName, last: lastName, clientId: clientCode);
+            await markOutboxSent();
+          }
         }
-        if (producerId != null) {
-          final linked = p.copyWith(remoteId: producerId, isNew: false);
-          final i = session.producers.indexWhere((x) => x.code == p.code);
-          if (i >= 0) session.producers[i] = linked;
-          p = linked;
-          await session.persistLocalProducer(p,
-              first: firstName, last: lastName);
-          await markOutboxSent();
-        }
+      }
+    } finally {
+      if (outboxMutationId != null && Get.isRegistered<OutboxService>()) {
+        Get.find<OutboxService>().releaseFromScreen(outboxMutationId);
       }
     }
     Get.offNamed(Routes.success, arguments: {
@@ -708,18 +884,24 @@ class NewProducerView extends GetView<NewProducerController> {
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 12, vertical: 6),
                           )
-                        : Obx(() => Chip2(
-                              label: net.online.value
-                                  ? 'En ligne · statut « recensé »'
-                                  : 'Sans réseau · statut « recensé »',
-                              icon: net.online.value
+                        : Obx(() {
+                            final online = net.online.value &&
+                                controller.serverReachable.value == true;
+                            return Chip2(
+                              label: producerCreateNetworkLabel(
+                                netOnline: net.online.value,
+                                serverReachable:
+                                    controller.serverReachable.value,
+                              ),
+                              icon: online
                                   ? Symbols.wifi_rounded
                                   : Symbols.wifi_off_rounded,
                               bg: AppColors.forest,
                               fg: Colors.white,
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 12, vertical: 6),
-                            )),
+                            );
+                          }),
                   )),
                   const SizedBox(height: 18),
                   item(Row(children: [
@@ -776,15 +958,17 @@ class NewProducerView extends GetView<NewProducerController> {
                     ])),
                     const SizedBox(height: 18),
                   ],
-                  item(_Field(
-                    label: 'Téléphone *',
-                    controller: controller.phone,
-                    number: true,
-                    formatter: const _PhoneFormatter(),
-                    prefix: '+221',
-                    hint: '77 123 45 67',
-                    leading: const SenegalFlag(size: Size(18, 12)),
-                  )),
+                  item(Obx(() => _Field(
+                        label: 'Téléphone *',
+                        controller: controller.phone,
+                        number: true,
+                        formatter: const _PhoneFormatter(),
+                        prefix: '+221',
+                        hint: controller.phoneMasked.value.isEmpty
+                            ? '77 123 45 67'
+                            : 'Numéro masqué, laissez vide pour le garder',
+                        leading: const SenegalFlag(size: Size(18, 12)),
+                      ))),
                   const SizedBox(height: 18),
                   ...[
                     item(Obx(() => _Select(
@@ -1231,14 +1415,52 @@ class _Handle extends StatelessWidget {
       );
 }
 
+/// Doublon possible : même nom. Le village peut différer ; on ne fusionne pas.
+Producer? findPossibleDuplicate(
+  Iterable<Producer> producers, {
+  required String name,
+  required String village,
+}) {
+  final needle = name.trim().toLowerCase();
+  if (needle.isEmpty) return null;
+  Producer? otherVillage;
+  for (final p in producers) {
+    if (p.archived) continue;
+    if (p.name.trim().toLowerCase() != needle) continue;
+    if (p.village == village) return p;
+    otherVillage ??= p;
+  }
+  return otherVillage;
+}
+
+/// Téléphone de la fiche déjà enregistrée : masqué tel quel, sinon derniers chiffres.
+String duplicatePhoneLabel(String phone) {
+  final raw = phone.trim();
+  if (raw.isEmpty || raw == '—') return 'tél. inconnu';
+  if (raw.contains('•') || raw.contains('*') || raw.contains('·')) {
+    return 'tél. $raw';
+  }
+  final digits = raw.replaceAll(RegExp(r'\D'), '');
+  if (digits.length >= 2) {
+    return 'tél. •• •• ${digits.substring(digits.length - 2)}';
+  }
+  return 'tél. $raw';
+}
+
 /// 12 · « Cette personne existe peut-être déjà »
-class _DuplicateSheet extends StatelessWidget {
-  const _DuplicateSheet({required this.p});
+class PossibleDuplicateSheet extends StatelessWidget {
+  const PossibleDuplicateSheet({
+    super.key,
+    required this.p,
+    this.enteredVillage = '',
+  });
   final Producer p;
+  final String enteredVillage;
 
   @override
   Widget build(BuildContext context) {
     final him = p.sex == 'Homme';
+    final sameVillage = enteredVillage.isEmpty || p.village == enteredVillage;
     return Container(
       decoration: const BoxDecoration(
           color: AppColors.cream,
@@ -1278,7 +1500,10 @@ class _DuplicateSheet extends StatelessWidget {
               const SizedBox(height: 6),
               FadeSlideIn(
                 delay: const Duration(milliseconds: 300),
-                child: Text('Même nom et même village.',
+                child: Text(
+                    sameVillage
+                        ? 'Même nom et même village.'
+                        : 'Même nom, village différent. Ce n\'est peut-être pas la même personne.',
                     style: jakarta(12, color: AppColors.muted)),
               ),
               const SizedBox(height: 12),
@@ -1302,7 +1527,8 @@ class _DuplicateSheet extends StatelessWidget {
                           children: [
                             Text(p.name,
                                 style: jakarta(15, weight: FontWeight.w800)),
-                            Text('${p.age} ans · ${p.village} · tél. …28',
+                            Text(
+                                '${p.age} ans · ${p.village} · ${duplicatePhoneLabel(p.phone)}',
                                 style: jakarta(11, color: AppColors.muted)),
                           ]),
                     ),
@@ -1450,7 +1676,7 @@ class _CniSlot extends StatelessWidget {
                   key: ValueKey(path),
                   borderRadius: BorderRadius.circular(16),
                   child: Stack(fit: StackFit.expand, children: [
-                    Image.file(File(path!), fit: BoxFit.cover),
+                    localPathImage(path!, fit: BoxFit.cover),
                     const DecoratedBox(
                       decoration: BoxDecoration(
                         gradient: LinearGradient(

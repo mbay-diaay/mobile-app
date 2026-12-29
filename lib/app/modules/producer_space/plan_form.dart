@@ -186,6 +186,7 @@ class PlanFormViewState extends State<PlanFormView> {
   bool _plotsFromCache = false;
   bool _plotsNeverLoaded = false;
   Worker? _plotsWatch;
+  Worker? _spaceErrorWatch;
   String? _selectedSurveyPlotKey;
   bool _applyingSurveyPlot = false;
 
@@ -373,6 +374,16 @@ class PlanFormViewState extends State<PlanFormView> {
       if (mounted) setState(() {});
       _tryApplyPendingPlot();
     });
+    _spaceErrorWatch = ever(d.error, (msg) {
+      if (!mounted || _saving) return;
+      if (msg == null &&
+          error != null &&
+          (error == 'Indisponible' ||
+              error!.contains('connexion') ||
+              error!.contains('charger'))) {
+        setState(() => error = null);
+      }
+    });
     final args = Get.arguments;
     if (args is Map &&
         ('${args['plotClientId'] ?? ''}'.trim().isNotEmpty ||
@@ -395,6 +406,7 @@ class PlanFormViewState extends State<PlanFormView> {
   void dispose() {
     if (identical(PlanFormHold.current, this)) PlanFormHold.current = null;
     _plotsWatch?.dispose();
+    _spaceErrorWatch?.dispose();
     notes.dispose();
     super.dispose();
   }

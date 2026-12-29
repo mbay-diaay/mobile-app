@@ -312,13 +312,19 @@ class _ProducerCropDetailPageState extends State<ProducerCropDetailPage> {
     Map<String, dynamic>? stats;
     try {
       expenses = await svc.expenses().timeout(perCall);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[ERROR][ProducerCropDetail.expenses] $e');
+    }
     try {
       sales = await svc.sales().timeout(perCall);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[ERROR][ProducerCropDetail.sales] $e');
+    }
     try {
       stats = await svc.stats().timeout(perCall);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[ERROR][ProducerCropDetail.stats] $e');
+    }
     if (expenses.isEmpty && sales.isEmpty && stats == null) {
       final local = await _buildFromLocal();
       if (local != null) return local;

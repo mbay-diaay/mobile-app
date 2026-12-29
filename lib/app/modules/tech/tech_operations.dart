@@ -68,7 +68,10 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
 
   Future<void> _saveOpsCache() => ReadCache.save('tech_operations', {
         'upcoming': _upcoming,
-        'ops': _ops,
+        'ops': [
+          for (final o in _ops)
+            if (o['_pending'] != true) o
+        ],
         'plans': _plans.values.toList(),
       });
 
@@ -97,10 +100,27 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
       });
     } on ApiException catch (e) {
       await _applyOpsCache();
-      if (!_fromCache) _error = e.isNetwork ? null : e.userMessage;
+      if (!_fromCache) _error = e.isRetryable ? null : e.userMessage;
     } finally {
+      await _withPending();
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  /// Opérations notées encore sur le téléphone, en tête des réalisées.
+  Future<void> _withPending() async {
+    if (!Get.isRegistered<OutboxService>()) return;
+    final outbox = Get.find<OutboxService>();
+    final deleted = {
+      for (final d in await outbox.openHttpWrites('op-del:'))
+        d.id.substring('op-del:'.length)
+    };
+    _ops = [
+      for (final c in (await outbox.openHttpWrites('op:')).reversed)
+        {...c.body, 'id': 'local:${c.id}', '_pending': true},
+      for (final op in _ops)
+        if (!deleted.contains(_s(op['id']))) op,
+    ];
   }
 
   List<Map<String, dynamic>> get _steps => [
@@ -216,9 +236,8 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
               onConfirm: ok
                   ? () async {
                       try {
-                        final sent = await _queueHttp(
+                        final (w, _) = await _queueCreate(
                           mutationId: 'op:${const Uuid().v4()}',
-                          method: 'POST',
                           path: '/agronomy/operations',
                           body: {
                             'planId': _s(plan!['id']),
@@ -234,7 +253,9 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
                               'note': note.text.trim(),
                           },
                         );
-                        if (sent) Get.back(result: true);
+                        if (w != _Write.failed) {
+                          _closeSheet(w, 'Opération enregistrée');
+                        }
                       } on ApiException catch (e) {
                         _toastError(e);
                       }
@@ -246,10 +267,7 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
       },
     );
     _disposeLater([harvest, note]);
-    if (saved == true) {
-      _toastOk('Opération enregistrée');
-      await _load();
-    }
+    if (saved == true) await _load();
   }
 
   Future<void> _open(Map<String, dynamic> op) async {
@@ -310,7 +328,7 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
                         setState(() {});
                         return;
                       }
-                      Get.back(result: true);
+                      _closeSheet(_Write.sent, 'Opération mise à jour');
                     },
               child: _Row(
                 icon: Symbols.photo_camera_rounded,
@@ -372,7 +390,7 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
                         setState(() {});
                         return;
                       }
-                      Get.back(result: true);
+                      _closeSheet(_Write.sent, 'Opération mise à jour');
                     },
                     child: _Pill('Photo ${i + 1}  ✕',
                         bg: Colors.white, fg: AppColors.inkSoft),
@@ -384,16 +402,16 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
               label: 'Glissez pour enregistrer la note',
               busyLabel: 'Enregistrement…',
               onConfirm: () async {
-                final sent = await _queueHttp(
+                final w = await _queueWrite(
                   mutationId: 'op-note:${_s(op['id'])}',
                   method: 'PATCH',
                   path: '/agronomy/operations/${_s(op['id'])}',
                   body: {'note': note.text.trim()},
                 );
-                if (!sent) return;
+                if (w == _Write.failed) return;
                 op['note'] = note.text.trim();
                 await _saveOpsCache();
-                Get.back(result: true);
+                _closeSheet(w, 'Opération mise à jour');
               },
             ),
             const SizedBox(height: 10),
@@ -408,12 +426,17 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
                     icon: Symbols.delete_rounded,
                   );
                   if (!ok) return;
-                  final sent = await _queueHttp(
+                  final w = await _queueWrite(
                     mutationId: 'op-del:${_s(op['id'])}',
                     method: 'DELETE',
                     path: '/agronomy/operations/${_s(op['id'])}',
                   );
-                  if (sent) Get.back(result: true);
+                  if (w == _Write.failed) return;
+                  if (w == _Write.kept) {
+                    _ops.removeWhere((x) => _s(x['id']) == _s(op['id']));
+                    await _saveOpsCache();
+                  }
+                  _closeSheet(w, 'Opération supprimée');
                 },
                 child: Padding(
                   padding: const EdgeInsets.all(10),
@@ -428,10 +451,7 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
       },
     );
     _disposeLater([note]);
-    if (changed == true) {
-      _toastOk('Opération mise à jour');
-      await _load();
-    }
+    if (changed == true) await _load();
   }
 
   @override
@@ -565,12 +585,16 @@ class _TechOperationsPageState extends State<TechOperationsPage> {
           offset: Offset.zero,
           delay: Motion.stagger(i.clamp(0, 8), base: 60, step: 40),
           child: _Card(
-            onTap: () => _open(op),
+            // Pas encore reçue par le serveur : ni note, ni photo, ni suppression.
+            onTap: op['_pending'] == true ? null : () => _open(op),
             child: _Row(
-              icon: _opIcon(_s(op['kind'])),
+              icon: op['_pending'] == true
+                  ? Symbols.schedule_rounded
+                  : _opIcon(_s(op['kind'])),
               title:
                   '${_cap(_s(op['kind']))} · ${_planLabel(_s(op['planId']), _n(op['lineIndex']).toInt())}',
               sub: [
+                if (op['_pending'] == true) 'en attente d\'envoi',
                 _date(op['doneAt']),
                 if (op['harvestKg'] != null) '${_int(_n(op['harvestKg']))} kg',
                 if ((op['photos'] as List? ?? const []).isNotEmpty)

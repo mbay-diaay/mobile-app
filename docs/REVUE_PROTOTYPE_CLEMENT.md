@@ -176,7 +176,7 @@ Le prototype Flutter + GetX est **riche côté parcours UI** (activation, PIN, p
 - Parcours UI activation → shell → producteur → GPS → cultures : **conservable**.
 - Détection contour croisé + précision GPS : **base bonne**.
 - `ProducersService.create` + upload CNI + Profil « Session API » : permet déjà de **créer un producteur sur l’API prod** une fois connecté (technicien démo).
-- Compte démo API : `fatou.sarr@cradesc.example` / `Demonstration2026` / OTP `000000`.
+- Compte démo API : `fatou.sarr@cradesc.example` / OTP `000000`.
 
 ---
 

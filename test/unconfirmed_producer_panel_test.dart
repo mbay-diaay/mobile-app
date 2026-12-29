@@ -80,7 +80,7 @@ void main() {
     addTearDown(() => FlutterError.onError = report);
 
     await _pump(tester, locale: const Locale('wo', 'SN'));
-    expect(find.text('Charge'), findsOneWidget);
+    expect(find.text('Njëg'), findsOneWidget);
     expect(find.text('500 FCFA'), findsWidgets);
     expect(find.text('01/12/2026'), findsOneWidget);
     expect(find.text('Bind yii sama yoon lañu'), findsOneWidget);

@@ -40,7 +40,10 @@ void main() {
     expect('shell.finance'.tr, 'Xalis');
     expect('shell.plots'.tr, 'Ay tool');
     expect('shell.campaigns'.tr, 'Meññeef');
-    expect('shell.profile'.tr, 'Profil');
+    expect('shell.profile'.tr, 'Jumtukaay');
+    expect('prod.logoutAnyway'.tr, isNot(equals('Continuer')));
+    expect(
+        'prod.logoutAnyway'.tr, isNot(equals('Se déconnecter sans envoyer')));
     expect('profile.edit'.tr, 'Soppi samay xibaar');
     expect('profile.fiche'.tr, 'Sama fiche beykat');
     expect('profile.helpContact'.tr, 'Ndimbal ak contact');
@@ -75,7 +78,7 @@ void main() {
     Get.addTranslations(t.keys);
     Get.locale = const Locale('wo', 'SN');
     expect(expenseCategoryLabel("main-d'œuvre"), 'Liggéey');
-    expect(expenseCategoryLabel('intrants'), 'Intrants');
+    expect(expenseCategoryLabel('intrants'), 'Njëmbët');
     expect(cropLabel('Tomate'), 'Tamaate');
     expect(cropLabel('Oignon'), 'Sobu');
     expect(displayFreeLabel('Transport marché (seed)'), 'Transport marché');

@@ -81,8 +81,14 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 - `plotByClientId` / `plotByCode` : résolus avec le `accountId` de l’entrée, pour ne pas lever si deux comptes partagent le même `clientId`.
 - Dossier créé en ligne : l’id `local:` est remplacé par l’id serveur avant `load()`, pour ne pas afficher le brouillon et le dossier serveur ensemble.
 - **Backoff** : 2 s, 4 s, 8 s, 16 s, 32 s, 60 s. Erreurs réseau, `WAIT:` ou route d’écriture 404 restent `pending` sans plafond. Erreurs métier : max 5 tentatives → `dead`.
-- **409 « déjà reçu »** : si le serveur répond `CAMPAIGN_EXISTS` (ou un 409 équivalent) et qu’une campagne du même nom, du même compte et de la même période est déjà sur le serveur, l’id local est remplacé par l’id serveur et l’entrée passe `sent`. Même idée pour un plan, une parcelle, une charge, une vente ou un dossier quand le rapprochement est sûr. Sinon l’entrée reste visible avec `offline.alreadyExistsUnsure`, pas un code technique. Au lancement, les anciennes lignes `dead` de ce type sont rapprochées de la même façon, sans les effacer à la main.
+- **409 « déjà reçu »** : si le serveur répond `CAMPAIGN_EXISTS` (ou un 409 équivalent) et qu’une campagne du même nom, du même compte et de la même période est déjà sur le serveur, l’id local est remplacé par l’id serveur et l’entrée passe `sent`. Même idée pour un plan, une parcelle, une charge, une vente ou un dossier quand le rapprochement est sûr. Sinon l’entrée reste visible avec `offline.alreadyExistsUnsure`, pas un code technique. Une ressemblance (même montant, même surface) ne marque pas l’entrée envoyée. Au lancement, les anciennes lignes `dead` de ce type sont rapprochées de la même façon, sans les effacer à la main.
+- **Après une panne, app encore ouverte** : un envoi direct raté relance la file tout seul (délai 2 s). Panne de lecture de liste (réseau, 5xx, 408, 429) : on attend. 403 ou 404 sur la liste : le premier envoi part quand même. Si la réponse de cet envoi se perd, la saisie reste visible et l’app demande à l’utilisateur, sans second envoi automatique.
 - **Verrou de saisie** : charge, vente, campagne, plan, parcelle et fiche ignorent un second glisser tant que le premier enregistrement n’est pas terminé.
+- **Modification en file + nouvelle modification en ligne** (dossier technicien, « Mon dossier », fiche producteur, parcelle, profil, fiche de l’espace producteur) :
+  - la nouvelle saisie est fusionnée dans l’entrée encore ouverte, y compris quand une modification plus ancienne est déjà `sent` (la ligne de reprise `id-<horodatage>` est retrouvée par `openOutboxFor`) ;
+  - l’envoi direct passe par `OutboxService.sendOpen` : il attend l’envoi de la file en cours pour la même entrée, puis envoie tout ce qui attend (A + B) ; le PUT dossier relit le serveur puis y pose ces champs ;
+  - une saisie arrivée pendant un envoi garde l’entrée ouverte (compteur de saisies) : elle n’est jamais marquée `sent` avec l’ancien contenu ; une modification ou un statut déjà envoyé par l’écran pendant cet envoi est renvoyé une fois, pour que la dernière valeur arrive en dernier ;
+  - d’anciennes lignes ouvertes en double (build précédent) sont regroupées en une ; les autres passent `replaced`.
 - **Plus de skip silencieux** commerce 404 : l’entrée reste en file. L’écran de succès n’affiche `offline.commerceWait` que si le POST n’est pas confirmé.
 - Cultures producteur (`ownerClientId = MOI`) : entrée outbox `crops:{plotCode}` qui lève `WAIT:` (route `/me/crops` absente). Pas d’envoi fantôme. L’écran succès affiche `offline.cropsWait`.
 - Dispatch create producteur : `POST /dossiers` (+ upload pièces + `submit`), **pas** `POST /producers`. Dès que le POST réussit, `dossierId` est écrit dans le payload. Chaque photo réussie est mémorisée dans `uploadedSides` pour ne pas être renvoyée à la reprise. Un submit raté reprend à l’upload / submit, **sans** recréer le dossier.
@@ -158,10 +164,18 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 | **Write API plots/crops** | Le serveur peut refuser ou ignorer `contour`. Mutations restent locales / outbox |
 | **Cultures producteur** | Pas de `POST /me/crops` : file `WAIT:`, dépendance Aldrich |
 | **Commerce API technicien** | Route `/commerce/entries` souvent 404 : reste en file |
-| **Idempotence serveur** | Le corps envoyé au serveur ne contient pas `clientMutationId` (`OwnPlotDto` ne l’accepte pas). L’identifiant reste local, dans la file. Si la réponse se perd, un nouvel essai peut créer la parcelle deux fois. Le client évite le rejeu d’un succès déjà confirmé en marquant `sent` |
+| **Idempotence serveur** | Dépendance Aldrich : le contrat actuel n’accepte pas `clientMutationId` sur les charges, ventes, périodes, plans, parcelles et dossiers. Tant que ce n’est pas le cas, avant le premier envoi l’app note les ids déjà présents. Au renvoi, une saisie n’est « déjà reçue » que si elle était absente de cette liste, et deux saisies du téléphone ne sont jamais reliées au même id serveur. Une parcelle technicien compare aussi le nom envoyé (`Parcelle PA-…`). Une correspondance incertaine n’est pas renvoyée ni abandonnée : l’état reste visible (`offline.alreadyExistsUnsure`). |
 | **Photos d’opération et pièces de dossier technicien** | Copie locale, file `http` avec `filePath`, envoi au retour du réseau. Une pièce gardée hors ligne reste visible sur le dossier |
 | **Carte** | Pas de tuiles Niayes empaquetées (voir décision ci-dessous) |
 | **SQLCipher** | Non activé (voir décision ci-dessous) |
+
+### En-tête `Idempotency-Key` (à brancher après déploiement de la PR API)
+
+Pas encore envoyé par le mobile. À respecter au branchement :
+
+- **Une clé UUID par création seulement** (POST de dossier, parcelle, culture, charge, vente, période, plan), tirée une fois à la mise en file et gardée dans le payload. La même clé est renvoyée à chaque nouvel essai de cette création.
+- **Jamais l’id fusionné des modifications** (`producer-update:<code>`, `me-campaign-update:<id>`…) : il reste stable d’une modification à l’autre, et l’API refuserait la deuxième (même clé, autre contenu).
+- **422 `IDEMPOTENCY_KEY_REUSED` est une erreur interne** (clé réutilisée par erreur du mobile) : la saisie reste visible en erreur, elle n’est jamais jetée comme un refus métier.
 
 ---
 

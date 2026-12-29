@@ -287,7 +287,7 @@ class AuthService extends GetxService {
       if (user == null) {
         // Réseau coupé : on le dit tel quel (« Pas de connexion »), au lieu
         // de parler d'un compte local que la personne n'a jamais créé.
-        if (e.isNetwork) rethrow;
+        if (e.isRetryable) rethrow;
         throw ApiException(
           'NOT_FOUND',
           'Compte introuvable pour ce numéro. Vérifiez-le ou inscrivez-vous.',
@@ -304,7 +304,7 @@ class AuthService extends GetxService {
     final raw = e.message.toLowerCase();
     return e.status == 404 ||
         e.code == 'NOT_FOUND' ||
-        e.isNetwork ||
+        e.isRetryable ||
         raw.contains('cannot post') ||
         raw.contains('/auth/producer') ||
         raw.contains('not found');

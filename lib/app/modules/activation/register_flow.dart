@@ -122,7 +122,9 @@ mixin SoftRegisterFlow on GetxController {
     if (isClosed) return;
     try {
       node.requestFocus();
-    } catch (_) {}
+    } catch (_) {
+      // Écran déjà fermé : le focus n'est plus disponible.
+    }
   }
 
   void _goToStage(int s) {

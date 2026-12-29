@@ -2,10 +2,16 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 
 import 'tables.dart';
 
 part 'app_database.g.dart';
+
+/// Identifiant d'origine d'une ligne d'outbox : retire le suffixe
+/// `-<horodatage ms>` d'une reprise (13 chiffres, jamais un segment d'uuid).
+String outboxBaseId(String clientMutationId) =>
+    clientMutationId.replaceFirst(RegExp(r'-\d{13}$'), '');
 
 @DriftDatabase(tables: [
   LocalProducers,
@@ -16,7 +22,14 @@ part 'app_database.g.dart';
 ])
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor])
-      : super(executor ?? driftDatabase(name: 'mbay_diaay_tech'));
+      : super(executor ??
+            driftDatabase(
+              name: 'mbay_diaay_tech',
+              web: DriftWebOptions(
+                sqlite3Wasm: Uri.parse('sqlite3.wasm'),
+                driftWorker: Uri.parse('drift_worker.js'),
+              ),
+            ));
 
   var _alive = true;
   bool get isAlive => _alive;
@@ -34,45 +47,103 @@ class AppDatabase extends _$AppDatabase {
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) => m.createAll(),
         beforeOpen: (details) async {
+          await _secureDelete();
           await repairMisattributedTechnicianOutbox();
         },
-        onUpgrade: (m, from, to) async {
+        // Tout ou rien, et rejouable : une migration coupée (app tuée,
+        // batterie) laisse `user_version` à l'ancienne valeur ; la suivante
+        // repasse sur ce qui est déjà fait sans erreur ni perte.
+        onUpgrade: (m, from, to) => transaction(() async {
           if (from < 2) {
             await m.createTable(localCommerce);
           } else if (from < 3) {
-            await m.addColumn(localCommerce, localCommerce.tenantId);
+            await _addColumnOnce(m, localCommerce, localCommerce.tenantId);
           }
           if (from < 3) {
-            await m.addColumn(localProducers, localProducers.tenantId);
+            await _addColumnOnce(m, localProducers, localProducers.tenantId);
           }
           if (from < 4) {
             await m.createTable(localPlots);
           }
           if (from < 5) {
             await m.createTable(localCropPlans);
-            await m.addColumn(outboxEntries, outboxEntries.attempts);
-            await m.addColumn(outboxEntries, outboxEntries.nextAttemptAt);
+            await _addColumnOnce(m, outboxEntries, outboxEntries.attempts);
+            await _addColumnOnce(m, outboxEntries, outboxEntries.nextAttemptAt);
           }
           if (from < 6) {
-            await m.addColumn(outboxEntries, outboxEntries.accountId);
+            await _addColumnOnce(m, outboxEntries, outboxEntries.accountId);
             // Tables déjà présentes avant v6 : ajouter accountId puis recréer
             // pour appliquer les nouvelles clés primaires.
             if (from >= 4) {
-              await m.addColumn(localPlots, localPlots.accountId);
+              await _addColumnOnce(m, localPlots, localPlots.accountId);
               await _recreateLocalPlotsV6();
             }
             if (from >= 5) {
-              await m.addColumn(localCropPlans, localCropPlans.accountId);
+              await _addColumnOnce(m, localCropPlans, localCropPlans.accountId);
               await _recreateLocalCropPlansV6();
             }
           }
           if (from < 7 && from >= 4) {
-            await m.addColumn(localPlots, localPlots.origin);
+            await _addColumnOnce(m, localPlots, localPlots.origin);
           }
-        },
+        }),
       );
 
+  Future<List<Map<String, Object?>>> _tableInfo(String table) async => [
+        for (final r in await customSelect('PRAGMA table_info("$table")').get())
+          r.data
+      ];
+
+  Future<void> _addColumnOnce(
+      Migrator m, TableInfo table, GeneratedColumn column) async {
+    final info = await _tableInfo(table.actualTableName);
+    if (info.any((c) => c['name'] == column.name)) return;
+    await m.addColumn(table, column);
+  }
+
+  /// Clé primaire déjà passée à `account_id` (recréation v6 déjà faite).
+  Future<bool> _keyedByAccount(String table) async {
+    final info = await _tableInfo(table);
+    return info
+        .any((c) => c['name'] == 'account_id' && ((c['pk'] as int?) ?? 0) > 0);
+  }
+
+  /// Marque (en-tête `application_id`) d'une base déjà compactée une fois.
+  /// Pas de table ni de migration : `user_version` reste à drift.
+  static const _vacuumedMarker = 0x4D444431;
+
+  /// Données effacées remplies de zéros (CNI retirée après envoi).
+  /// Un échec (ex. stockage web) n'empêche jamais l'ouverture.
+  Future<void> _secureDelete() async {
+    try {
+      await customStatement('PRAGMA secure_delete = ON');
+    } catch (e) {
+      debugPrint('[ERROR][AppDatabase.secureDelete] $e');
+    }
+  }
+
+  /// `VACUUM` unique pour vider l'espace libre des bases plus anciennes, hors
+  /// ouverture (lancé après le démarrage) : une grosse base ne retarde ni ne
+  /// bloque l'ouverture. `true` si la base est déjà compactée ou vient de
+  /// l'être.
+  Future<bool> compactOnce() async {
+    if (!_alive) return false;
+    try {
+      final row = await customSelect('PRAGMA application_id').getSingleOrNull();
+      final id = row?.data.values.firstOrNull;
+      if (id == _vacuumedMarker) return true;
+      await customStatement('VACUUM');
+      await customStatement('PRAGMA application_id = $_vacuumedMarker');
+      return true;
+    } catch (e) {
+      debugPrint('[ERROR][AppDatabase.compactOnce] $e');
+      return false;
+    }
+  }
+
   Future<void> _recreateLocalPlotsV6() async {
+    if (await _keyedByAccount('local_plots')) return;
+    await customStatement('DROP TABLE IF EXISTS local_plots_v6');
     await customStatement('''
 CREATE TABLE local_plots_v6 (
   client_id TEXT NOT NULL,
@@ -111,6 +182,8 @@ FROM local_plots''');
   }
 
   Future<void> _recreateLocalCropPlansV6() async {
+    if (await _keyedByAccount('local_crop_plans')) return;
+    await customStatement('DROP TABLE IF EXISTS local_crop_plans_v6');
     await customStatement('''
 CREATE TABLE local_crop_plans_v6 (
   plot_code TEXT NOT NULL,
@@ -159,10 +232,57 @@ FROM local_crop_plans''');
             ..limit(limit))
           .get();
 
+  /// Toutes les saisies terminées (envoyées, remplacées, refusées), pour
+  /// retirer une CNI restante.
+  Future<List<OutboxEntry>> allSentOutbox() => (select(outboxEntries)
+        ..where((t) =>
+            t.status.equals('sent') |
+            t.status.equals('replaced') |
+            t.status.equals('refused')))
+      .get();
+
   Future<OutboxEntry?> outboxByMutationId(String clientMutationId) =>
       (select(outboxEntries)
             ..where((t) => t.clientMutationId.equals(clientMutationId)))
           .getSingleOrNull();
+
+  /// Lignes encore à envoyer pour [clientMutationId] : la ligne elle-même, ou
+  /// sa reprise `id-<horodatage>` créée une fois l'originale envoyée.
+  /// Les plus anciennes d'abord.
+  Future<List<OutboxEntry>> openOutboxFor(String clientMutationId) async {
+    final rows = await (select(outboxEntries)
+          ..where((t) =>
+              (t.clientMutationId.equals(clientMutationId) |
+                  t.clientMutationId.like('$clientMutationId-%')) &
+              t.status.isIn(const ['pending', 'error', 'dead']))
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.createdAt),
+            (t) => OrderingTerm.asc(t.id),
+          ]))
+        .get();
+    return [
+      for (final e in rows)
+        if (outboxBaseId(e.clientMutationId) == clientMutationId) e,
+    ];
+  }
+
+  /// Saisies refusées par le serveur pour [clientMutationId] (et ses reprises).
+  Future<List<OutboxEntry>> refusedOutboxFor(String clientMutationId) async {
+    final rows = await (select(outboxEntries)
+          ..where((t) =>
+              (t.clientMutationId.equals(clientMutationId) |
+                  t.clientMutationId.like('$clientMutationId-%')) &
+              t.status.equals('refused')))
+        .get();
+    return [
+      for (final e in rows)
+        if (outboxBaseId(e.clientMutationId) == clientMutationId) e,
+    ];
+  }
+
+  /// Toutes les lignes, quel que soit leur état (ids serveur déjà rattachés).
+  Future<List<OutboxEntry>> allOutboxOf(String entity) =>
+      (select(outboxEntries)..where((t) => t.entity.equals(entity))).get();
 
   Future<void> enqueueOutbox({
     required String clientMutationId,
@@ -193,7 +313,10 @@ FROM local_crop_plans''');
     required String payloadJson,
     String accountId = '',
   }) async {
-    final existing = await outboxByMutationId(clientMutationId);
+    final open = await openOutboxFor(clientMutationId);
+    final existing = open.isNotEmpty
+        ? open.last
+        : await outboxByMutationId(clientMutationId);
     if (existing == null) {
       await enqueueOutbox(
         clientMutationId: clientMutationId,
@@ -205,7 +328,10 @@ FROM local_crop_plans''');
       return;
     }
     // `skipped` : anciennes lignes déjà en base, encore lues pour ne pas les rejouer.
-    if (existing.status == 'sent' || existing.status == 'skipped') {
+    // `refused` : la saisie refusée reste à part, jamais mêlée à la nouvelle.
+    if (existing.status == 'sent' ||
+        existing.status == 'skipped' ||
+        existing.status == 'refused') {
       await enqueueOutbox(
         clientMutationId:
             '$clientMutationId-${DateTime.now().millisecondsSinceEpoch}',
@@ -408,6 +534,20 @@ FROM local_crop_plans''');
         updatedAt: Value(DateTime.now()),
       ));
 
+  /// Après validation du dossier : les parcelles suivent le code officiel.
+  Future<void> reassignPlotOwner({
+    required String fromOwner,
+    required String toOwner,
+    String? ownerRemoteId,
+  }) =>
+      (update(localPlots)..where((t) => t.ownerClientId.equals(fromOwner)))
+          .write(LocalPlotsCompanion(
+        ownerClientId: Value(toOwner),
+        ownerRemoteId:
+            ownerRemoteId == null ? const Value.absent() : Value(ownerRemoteId),
+        updatedAt: Value(DateTime.now()),
+      ));
+
   Future<void> deletePlot(String clientId, {String? accountId}) {
     final q = delete(localPlots)..where((t) => t.clientId.equals(clientId));
     if (accountId != null) q.where((t) => t.accountId.equals(accountId));
@@ -439,7 +579,9 @@ FROM local_crop_plans''');
     try {
       final m = jsonDecode(payloadJson);
       if (m is Map) return Map<String, dynamic>.from(m);
-    } catch (_) {}
+    } catch (_) {
+      // Payload illisible : on ignore cette ligne, sans bloquer la file.
+    }
     return null;
   }
 
@@ -640,15 +782,29 @@ FROM local_crop_plans''');
     return plans.any((p) => p.ownerClientId == 'MOI' && p.accountId.isEmpty);
   }
 
-  Future<void> deleteProducerRow(String code) =>
-      (delete(localProducers)..where((t) => t.code.equals(code))).go();
+  Future<void> deleteProducerRow(String code) => (delete(localProducers)
+        ..where((t) => t.code.equals(code) | t.clientId.equals(code)))
+      .go();
+
+  /// Ancienne ligne créée avec le code serveur comme clé, après un premier enregistrement local.
+  Future<void> deleteProducerClientId(String clientId) =>
+      (delete(localProducers)..where((t) => t.clientId.equals(clientId))).go();
+
+  Future<List<OutboxEntry>> recentRefusedOutbox({int limit = 20}) =>
+      (select(outboxEntries)
+            ..where((t) => t.status.equals('refused'))
+            ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)])
+            ..limit(limit))
+          .get();
 
   /// Annule les mutations encore ouvertes dont le payload contient [needle]
-  /// (ex. parcelle jamais envoyée, puis supprimée).
-  Future<int> cancelPendingContaining(String needle) {
+  /// (ex. parcelle jamais envoyée, puis supprimée), sauf celles de [except].
+  Future<int> cancelPendingContaining(String needle,
+      {Set<String> except = const {}}) {
     return (update(outboxEntries)
           ..where((t) =>
               t.payloadJson.contains(needle) &
+              t.clientMutationId.isNotIn(except) &
               (t.status.equals('pending') | t.status.equals('error'))))
         .write(OutboxEntriesCompanion(
       status: const Value('sent'),
@@ -665,7 +821,7 @@ FROM local_crop_plans''');
               t.payloadJson.contains(localId) &
               (t.status.equals('pending') | t.status.equals('error'))))
         .write(OutboxEntriesCompanion(
-      status: const Value('sent'),
+      status: const Value('refused'),
       lastError: const Value('période refusée'),
       updatedAt: Value(DateTime.now()),
     ));
@@ -728,11 +884,70 @@ FROM local_crop_plans''');
     return q.go();
   }
 
-  Future<void> clearAll() async {
-    await delete(outboxEntries).go();
+  /// Saisies non envoyées du compte qui part ([mine]) et des autres comptes
+  /// du téléphone ([others]).
+  Future<({int mine, int others})> unsentByOwner({
+    required bool producerSession,
+    required String accountId,
+  }) async {
+    var mine = 0;
+    var others = 0;
+    for (final e in await unfinishedOutbox()) {
+      if (await outboxSendableBy(
+          entry: e, producerSession: producerSession, accountId: accountId)) {
+        mine++;
+      } else {
+        others++;
+      }
+    }
+    return (mine: mine, others: others);
+  }
+
+  /// Efface les données du compte qui part. Les saisies des autres comptes
+  /// restent en file : elles ne partent que sous leur propre compte.
+  /// Renvoie le nombre de saisies non envoyées gardées.
+  Future<int> clearAccount({
+    required bool producerSession,
+    required String accountId,
+  }) async {
+    var kept = 0;
+    for (final e in await select(outboxEntries).get()) {
+      if (await outboxSendableBy(
+          entry: e, producerSession: producerSession, accountId: accountId)) {
+        await (delete(outboxEntries)..where((t) => t.id.equals(e.id))).go();
+      } else if (const ['pending', 'error', 'dead'].contains(e.status)) {
+        kept++;
+      }
+    }
+    if (producerSession) {
+      if (accountId.isNotEmpty) {
+        await (delete(localPlots)..where((t) => t.accountId.equals(accountId)))
+            .go();
+        await (delete(localCropPlans)
+              ..where((t) => t.accountId.equals(accountId)))
+            .go();
+      } else {
+        await (delete(localPlots)
+              ..where((t) =>
+                  t.accountId.equals('') & t.ownerClientId.equals('MOI')))
+            .go();
+        await (delete(localCropPlans)
+              ..where((t) =>
+                  t.accountId.equals('') & t.ownerClientId.equals('MOI')))
+            .go();
+      }
+      return kept;
+    }
     await delete(localProducers).go();
     await delete(localCommerce).go();
-    await delete(localPlots).go();
-    await delete(localCropPlans).go();
+    await (delete(localPlots)
+          ..where((t) =>
+              t.accountId.equals('') & t.ownerClientId.equals('MOI').not()))
+        .go();
+    await (delete(localCropPlans)
+          ..where((t) =>
+              t.accountId.equals('') & t.ownerClientId.equals('MOI').not()))
+        .go();
+    return kept;
   }
 }

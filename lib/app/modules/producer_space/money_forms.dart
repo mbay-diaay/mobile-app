@@ -207,6 +207,45 @@ class _SaleFormViewState extends State<SaleFormView> {
   bool _paidAll = true;
   bool _busy = false;
   String? _error;
+  String _replaceSaleId = '';
+
+  @override
+  void initState() {
+    super.initState();
+    final args = Get.arguments;
+    final restore = args is Map ? args['restore'] : null;
+    if (restore is! Map) return;
+    final crop = '${restore['crop'] ?? ''}'.trim();
+    if (crop.isNotEmpty) _crop = crop;
+    final campaign = '${restore['campaign'] ?? ''}'.trim();
+    if (campaign.isNotEmpty) _campaign = campaign;
+    final qty = restore['quantityKg'];
+    if (qty != null) _qty.text = '$qty';
+    final price = restore['pricePerKgFcfa'];
+    if (price != null) _price.text = '$price';
+    final buyer = '${restore['buyer'] ?? ''}'.trim();
+    if (buyer.isNotEmpty) _buyer.text = buyer;
+    final channel = '${restore['channel'] ?? ''}'.trim();
+    if (channel.isNotEmpty) _channel = channel;
+    final date = DateTime.tryParse('${restore['saleDate'] ?? ''}');
+    if (date != null) _date = date;
+    _replaceSaleId = '${restore['saleId'] ?? ''}'.trim();
+    // Reprendre « Pas tout » et le montant déjà reçu, sans le recalculer.
+    if (restore.containsKey('paidFcfa')) {
+      final paid = int.tryParse(
+              '${restore['paidFcfa']}'.replaceAll(RegExp(r'\D'), '')) ??
+          0;
+      final kg =
+          double.tryParse(_qty.text.replaceAll(' ', '').replaceAll(',', '.')) ??
+              0;
+      final unit = int.tryParse(_price.text.replaceAll(RegExp(r'\D'), '')) ?? 0;
+      final total = (kg * unit).round();
+      if (paid < total) {
+        _paidAll = false;
+        _paid.text = '$paid';
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -251,17 +290,26 @@ class _SaleFormViewState extends State<SaleFormView> {
         if (_buyer.text.trim().isNotEmpty) 'buyer': _buyer.text.trim(),
         'channel': _channel,
         'saleDate': isoDay(_date),
+        if (_replaceSaleId.isNotEmpty) 'replaceSaleId': _replaceSaleId,
       });
       HapticFeedback.mediumImpact();
       Get.back();
+      final keptOnPhone = _space.sales.any(
+          (s) => s.id.startsWith('local:') && s.state != SaleState.refused);
+      final offline = Get.isRegistered<NetworkService>() &&
+          !Get.find<NetworkService>().online.value;
       showToast(
-          Get.isRegistered<NetworkService>() &&
-                  !Get.find<NetworkService>().online.value
-              ? 'offline.kept'.tr
+          offline || keptOnPhone
+              ? 'Gardée sur le téléphone, envoi dès que possible'
               : 'Vente envoyée à votre coopérative pour validation',
           icon: Symbols.check_circle_rounded);
     } on ApiException catch (e) {
       if (mounted) {
+        // Formulaire resté ouvert : le prochain envoi remplace la vente refusée.
+        final refusedId =
+            '${_space.lastSaleRefusalNotice.value?.body['saleId'] ?? ''}'
+                .trim();
+        if (refusedId.isNotEmpty) _replaceSaleId = refusedId;
         setState(() {
           _error = e.userMessage;
           _busy = false;

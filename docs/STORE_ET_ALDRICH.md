@@ -27,6 +27,22 @@ Décision produit (08/12) : **option A** — création fiche = `POST /dossiers` 
 
 ---
 
+## Question ouverte — `PUT /dossiers/{id}` avec un champ omis
+
+Owner : **Aldrich**. Non vérifiable côté mobile (aucune route dossiers dans le dépôt API local, aucun appel production fait).
+
+Ce que fait le mobile (`lib/app/services/dossier_put.dart`, `mergeDossierDraftForPut`) :
+
+1. relit le dossier (`GET /dossiers/{id}`) juste avant l'envoi ;
+2. y superpose seulement les champs modifiés (plusieurs modifications hors ligne sont fusionnées dans une seule ligne d'outbox) ;
+3. garde une CNI complète venue du serveur, n'envoie jamais une CNI masquée ;
+4. si le serveur ne renvoie que la CNI masquée, le champ `cni` est **omis** du `draft`.
+
+Question : un `PUT` dont le `draft` omet `cni` laisse-t-il la CNI enregistrée intacte (fusion), ou remplace-t-il tout le brouillon (CNI effacée) ?  
+Si c'est un remplacement : prévoir un `PATCH /dossiers/{id}` partiel, ou ignorer les clés absentes côté API. Tant que la réponse n'est pas connue, une modification d'un dossier dont la CNI est masquée par le serveur peut effacer cette CNI.
+
+---
+
 ## Carte
 
 `flutter_map` (Leaflet) + OpenStreetMap. Pas de token Mapbox requis.

@@ -15,11 +15,14 @@ import '../data/crop_catalog.dart';
 import '../data/mock_data.dart';
 import '../data/local/app_database.dart';
 import '../data/local/crop_plan_codec.dart';
+import '../io/local_fs.dart';
 import 'api_client.dart';
 import 'auth_service.dart';
+import 'dossier_put.dart';
 import 'network_service.dart';
 import 'offline.dart';
 import 'outbox_service.dart';
+import 'partial_patch.dart';
 import 'producer_api_body.dart';
 import 'producer_repository.dart';
 import 'producers_service.dart';
@@ -98,8 +101,16 @@ class SessionService extends GetxService {
   static const _kProdScoop = 'producer_user_scoop';
   static const _kLastProdId = 'producer_last_id';
   static const _kKnownProdIds = 'producer_known_ids_v1';
+  static const _kKnownMembers = 'producer_known_members_v1';
+  static const _kDistinctFrom = 'producer_distinct_from_v1';
   late final SharedPreferences _prefs;
   final AppSecureStorage _secure = appSecureStorage;
+
+  /// Membres déjà dans l'annuaire au moment où une fiche a été créée.
+  final _knownMembersAtCreate = <String, Set<String>>{};
+
+  /// Fiches que l'utilisateur a déclarées distinctes (« autre personne »).
+  final _distinctFrom = <String, Set<String>>{};
 
   /// Profil producteur persisté (cold start sans `Get.arguments`).
   final producerUser = Rxn<AuthUser>();
@@ -107,11 +118,14 @@ class SessionService extends GetxService {
   /// Relit l'activation enregistrée ; le PIN est dans le trousseau, jamais en clair.
   Future<SessionService> init() async {
     _prefs = await SharedPreferences.getInstance();
+    await ReadCache.scrubStoredDossierCni();
     // Dernier nombre de personnes à compléter : affiché tout de suite au lancement.
     _savedTodoCount = _prefs.getInt(_kTodoCount) ?? 0;
     todoCount.value = _savedTodoCount;
     _nextPlot = _prefs.getInt(_kPlotSeq) ?? 35;
+    _nextProducer = _prefs.getInt(_kProducerSeq) ?? 20;
     await _loadIdMap();
+    _loadProducerLinkGuards();
     await loadOfflinePolicy();
     activated.value = _prefs.getBool(_kActivated) ?? false;
     appRole.value = _parseAppRole(_prefs.getString(_kAppRole));
@@ -453,7 +467,51 @@ class SessionService extends GetxService {
     await _prefs.remove(_kPin);
   }
 
-  /// Révocation (écran 25) : le prochain démarrage repasse par l'activation.
+  /// Saisies non envoyées du compte connecté ([mine]) et des autres comptes
+  /// gardés sur ce téléphone ([others]).
+  Future<({int mine, int others})> unsentByOwner() async {
+    if (!Get.isRegistered<AppDatabase>()) return (mine: 0, others: 0);
+    final producer = appRole.value == AppRole.producer;
+    try {
+      return await Get.find<AppDatabase>().unsentByOwner(
+        producerSession: producer,
+        accountId: producer ? producerAccountId : '',
+      );
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.unsentByOwner] $e');
+      return (mine: 0, others: 0);
+    }
+  }
+
+  /// Saisies non envoyées d'un technicien encore sur le téléphone, et le
+  /// compte (e-mail) qui les a faites.
+  Future<({int count, String email})> technicianLeftovers() async {
+    if (!Get.isRegistered<AppDatabase>()) return (count: 0, email: '');
+    final n = await Get.find<AppDatabase>()
+        .unsentByOwner(producerSession: false, accountId: '');
+    return (count: n.mine, email: _prefs.getString(_kEmail) ?? '');
+  }
+
+  /// Photos de CNI qu'aucune saisie gardée n'envoie plus : effacées.
+  Future<void> _dropUnusedPhotos(AppDatabase db) async {
+    try {
+      final open = [
+        for (final e in await db.unfinishedOutbox()) e.payloadJson,
+      ];
+      for (final path in await storedPhotos()) {
+        final name = path.split(RegExp(r'[\\/]')).last;
+        if (open.any((json) => json.contains(name))) continue;
+        await deleteLocalFile(path);
+      }
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.dropUnusedPhotos] $e');
+    }
+  }
+
+  /// Révocation (écran 25), déconnexion : le prochain démarrage repasse par
+  /// l'activation. Seules les données du compte qui part sont effacées ; les
+  /// saisies non envoyées d'autres comptes restent en file, envoyées
+  /// seulement sous leur propre compte.
   Future<void> revoke() async {
     if (Get.isRegistered<AuthService>()) {
       unawaited(Get.find<AuthService>().logout());
@@ -461,8 +519,19 @@ class SessionService extends GetxService {
     if (Get.isRegistered<ProducerRepository>()) {
       await Get.find<ProducerRepository>().clearCache();
     }
+    final leavingProducer = appRole.value == AppRole.producer;
+    var kept = 0;
+    var technicianKept = false;
     if (Get.isRegistered<AppDatabase>()) {
-      await Get.find<AppDatabase>().clearAll();
+      final db = Get.find<AppDatabase>();
+      kept = await db.clearAccount(
+        producerSession: leavingProducer,
+        accountId: leavingProducer ? producerAccountId : '',
+      );
+      technicianKept = leavingProducer &&
+          (await db.unsentByOwner(producerSession: false, accountId: '')).mine >
+              0;
+      await _dropUnusedPhotos(db);
     }
     await ReadCache.clearAll();
     activated.value = false;
@@ -493,18 +562,26 @@ class SessionService extends GetxService {
     await _prefs.remove('producer_dossier_cache_v1');
     for (final k in _prefs.getKeys().toList()) {
       if (k.startsWith('producer_space_snapshot_v1_') ||
-          k.startsWith('producer_dossier_cache_v1_')) {
+          k.startsWith('producer_dossier_cache_v1_') ||
+          k.startsWith('producer_record_cache_')) {
         await _prefs.remove(k);
       }
     }
-    await _prefs.remove(_kIdMap);
+    // Les saisies gardées peuvent encore viser des ids locaux déjà créés.
+    if (kept == 0) {
+      await _prefs.remove(_kIdMap);
+      _idMap.clear();
+    }
     await _prefs.remove(_kLastOnline);
-    _idMap.clear();
     appRole.value = null;
     await clearProducerUser();
-    await _prefs.remove(_kEmail);
-    await _prefs.remove(_kName);
-    await _prefs.remove(_kScoop);
+    // Compte du technicien gardé avec ses saisies : un autre compte devra
+    // confirmer leur perte avant de les remplacer.
+    if (!technicianKept) {
+      await _prefs.remove(_kEmail);
+      await _prefs.remove(_kName);
+      await _prefs.remove(_kScoop);
+    }
     await _prefs.remove(_kProfile);
     await _secure.delete(key: _kProfile);
     await _secure.delete(key: _kBirth);
@@ -525,11 +602,20 @@ class SessionService extends GetxService {
   /// Cultures déclarées par parcelle (clé : code parcelle) et par saison
   /// (0 = campagne horticole, 1 = contre-saison). Persistées dans Drift.
   final cropPlans = <String, Map<int, List<Crop>>>{}.obs;
+
+  /// Année de chaque saison déclarée (plot → saison → année).
+  final cropSeasonYears = <String, Map<int, int>>{};
+
+  int cropSeasonYear(String plotCode, int season) =>
+      cropSeasonYears[plotCode]?[season] ?? DateTime.now().year;
   final toFix = <SyncIssue>[].obs;
   final pending = <PendingItem>[].obs;
 
   /// Dernières saisies déjà reçues par le serveur, pour l’écran Sync.
   final recentSent = <PendingItem>[].obs;
+
+  /// Saisies refusées par le serveur : affichées à part, pas comme « Déjà envoyé ».
+  final recentRefused = <PendingItem>[].obs;
   final todoCount = 0.obs;
   Set<String> _lastOutboxPendingLabels = {};
 
@@ -707,6 +793,12 @@ class SessionService extends GetxService {
 
   String? remoteIdOf(String localId) => _idMap[localId];
 
+  /// Ids serveur déjà reliés à une autre saisie locale.
+  Set<String> remoteIdsMappedExcept(String? localId) => {
+        for (final e in _idMap.entries)
+          if (localId == null || e.key != localId) e.value,
+      };
+
   void reconcileLocalId(String localId, String remoteId) {
     _idMap[localId] = remoteId;
     unawaited(_prefs.setString(_kIdMap, jsonEncode(_idMap)));
@@ -842,6 +934,7 @@ class SessionService extends GetxService {
   int _nextProducer = 20;
   int _nextPlot = 35;
   static const _kPlotSeq = 'plot_seq';
+  static const _kProducerSeq = 'producer_seq';
 
   /// Permissions du technicien (copie de `GET /me`), pour les gardes UI.
   final permissions = <String>[].obs;
@@ -943,7 +1036,9 @@ class SessionService extends GetxService {
       for (final s in all) {
         if (s.id == scoopId) return s.name;
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[ERROR][SessionService._scoopNameOf] $e');
+    }
     return null;
   }
 
@@ -1074,6 +1169,7 @@ class SessionService extends GetxService {
       await Get.find<AppDatabase>().repairMisattributedTechnicianOutbox();
     }
     await hydrateLocalProducers();
+    await bumpProducerSeqFromStore();
     await hydrateLocalPlots();
     await hydrateLocalCropPlans();
     await hydrateCommerce();
@@ -1130,17 +1226,63 @@ class SessionService extends GetxService {
           await Get.find<AppDatabase>().allProducers(tenantId: _activeTenantId);
       final pendingCodes = await _pendingProducerCodes();
       for (final row in rows) {
-        final idx = producers.indexWhere((p) =>
+        var idx = producers.indexWhere((p) =>
             p.code == row.code ||
+            p.code == row.clientId ||
             (row.remoteId != null &&
                 row.remoteId!.isNotEmpty &&
-                p.remoteId == row.remoteId));
+                p.remoteId == row.remoteId) ||
+            (row.isNew &&
+                _sameProducerLink(
+                    p,
+                    Producer(
+                      initials: '',
+                      name: '${row.firstName} ${row.lastName}'.trim(),
+                      village: row.village,
+                      age: row.age,
+                      tint: p.tint,
+                      code: row.code,
+                      phone: row.phone,
+                      sex: row.sex.isEmpty ? '—' : row.sex,
+                      remoteId: row.remoteId,
+                      dossierId: row.clientId,
+                    ))));
+        // Après validation, le code et l'id changent : dossier si le serveur
+        // l'indique, sinon nom + village + sexe + âge + téléphone. Jamais le nom seul.
+        if (idx < 0) {
+          final probe = Producer(
+            initials: '',
+            name: '${row.firstName} ${row.lastName}'.trim(),
+            village: row.village,
+            age: row.age,
+            tint: AppColors.forest,
+            code: row.code,
+            phone: row.phone,
+            sex: row.sex.isEmpty ? '—' : row.sex,
+            remoteId: row.remoteId,
+            dossierId: row.clientId,
+          );
+          final hits = [
+            for (var i = 0; i < producers.length; i++)
+              if (_sameProducerLink(producers[i], probe)) i
+          ];
+          if (hits.length == 1) idx = hits.single;
+        }
+        if (idx < 0 &&
+            row.remoteId != null &&
+            row.remoteId!.isNotEmpty &&
+            producers.any((p) => p.remoteId == row.remoteId)) {
+          continue;
+        }
         if (idx >= 0) {
           final cur = producers[idx];
-          final keepLocal = row.isNew ||
-              row.archived ||
-              pendingCodes.contains(row.code) ||
-              pendingCodes.contains('producer-update:${row.code}');
+          final pendingLocal = pendingCodes.contains(row.code) ||
+              pendingCodes.contains(row.clientId) ||
+              pendingCodes.contains('producer-update:${row.code}') ||
+              pendingCodes.contains('producer-update:${row.clientId}');
+          final alreadySynced = (cur.remoteId ?? '').isNotEmpty && !cur.isNew;
+          final keepLocal =
+              pendingLocal || row.archived || (row.isNew && !alreadySynced);
           if (keepLocal) {
             final name = '${row.firstName} ${row.lastName}'.trim();
             final initials = name.isEmpty
@@ -1165,10 +1307,23 @@ class SessionService extends GetxService {
                     : cur.remoteId,
               ),
             );
-          } else if (row.remoteId != null &&
-              row.remoteId!.isNotEmpty &&
-              cur.remoteId != row.remoteId) {
+          } else if ((cur.remoteId ?? '').isEmpty &&
+              row.remoteId != null &&
+              row.remoteId!.isNotEmpty) {
             _replace(cur, cur.copyWith(remoteId: row.remoteId, isNew: false));
+          }
+          final kept = producers.firstWhere(
+              (p) =>
+                  p.code == cur.code ||
+                  ((cur.remoteId ?? '').isNotEmpty &&
+                      p.remoteId == cur.remoteId),
+              orElse: () => cur);
+          if (kept.code != row.code || kept.code != row.clientId) {
+            await _adoptOfficialProducer(
+              fromCode: row.code,
+              fromClientId: row.clientId,
+              official: kept,
+            );
           }
           continue;
         }
@@ -1207,12 +1362,34 @@ class SessionService extends GetxService {
   }
 
   /// Persiste une fiche dans Drift pour survivre au cold start.
+  /// [clientId] reste le code local d'origine quand le serveur donne un autre code.
   Future<void> persistLocalProducer(Producer p,
-      {required String first, required String last, String? tenantId}) async {
+      {required String first,
+      required String last,
+      String? tenantId,
+      String? clientId}) async {
     if (!Get.isRegistered<AppDatabase>()) return;
     try {
-      await Get.find<AppDatabase>().upsertProducer(LocalProducersCompanion(
-        clientId: drift.Value(p.code),
+      final db = Get.find<AppDatabase>();
+      var id = (clientId ?? '').trim().isEmpty ? p.code : clientId!.trim();
+      final rows = await db.allProducers(tenantId: tenantId ?? _activeTenantId);
+      LocalProducer? found;
+      for (final row in rows) {
+        if (row.clientId == id) {
+          found = row;
+          break;
+        }
+      }
+      found ??= rows.cast<LocalProducer?>().firstWhere(
+            (row) =>
+                row!.code == p.code ||
+                row.clientId == p.code ||
+                ((p.remoteId ?? '').isNotEmpty && row.remoteId == p.remoteId),
+            orElse: () => null,
+          );
+      if (found != null) id = found.clientId;
+      await db.upsertProducer(LocalProducersCompanion(
+        clientId: drift.Value(id),
         remoteId: drift.Value(p.remoteId),
         code: drift.Value(p.code),
         firstName: drift.Value(first),
@@ -1227,6 +1404,9 @@ class SessionService extends GetxService {
         updatedAt: drift.Value(DateTime.now()),
         tenantId: drift.Value(tenantId ?? _activeTenantId ?? ''),
       ));
+      if (id != p.code) {
+        await db.deleteProducerClientId(p.code);
+      }
     } catch (e) {
       debugPrint('[ERROR][SessionService.persistLocalProducer] $e');
     }
@@ -1245,6 +1425,10 @@ class SessionService extends GetxService {
     final match = producers.firstWhereOrNull((p) {
       if (p.remoteId == remoteId) return true;
       if (code != null && code.isNotEmpty && p.code == code) return true;
+      final localCode = payload['clientCode']?.toString();
+      if (localCode != null && localCode.isNotEmpty && p.code == localCode) {
+        return true;
+      }
       final sameName = name.isNotEmpty && p.name == name;
       final samePhone = phone.isNotEmpty &&
           p.phone
@@ -1266,8 +1450,10 @@ class SessionService extends GetxService {
       code: (code != null && code.isNotEmpty) ? code : match.code,
       isNew: false,
     );
+    _aliasProducerLinkGuards(match.code, sent.code);
     _replace(match, sent);
-    unawaited(persistLocalProducer(sent, first: first, last: last));
+    unawaited(persistLocalProducer(sent,
+        first: first, last: last, clientId: match.code));
     // Les parcelles locales en attente pourront résoudre ownerRemoteId au flush.
     if (Get.isRegistered<AppDatabase>()) {
       unawaited(
@@ -1303,6 +1489,7 @@ class SessionService extends GetxService {
         applyServerProducers(cached);
       }
       await hydrateLocalProducers();
+      await bumpProducerSeqFromStore();
       await hydrateLocalPlots();
       await hydrateLocalCropPlans();
       await hydrateCommerce();
@@ -1321,6 +1508,7 @@ class SessionService extends GetxService {
       if (tenant != _activeTenantId) return null;
       applyServerProducers(server);
       await hydrateLocalProducers();
+      await bumpProducerSeqFromStore();
       await hydrateLocalPlots();
       await hydrateLocalCropPlans();
       await hydrateCommerce();
@@ -1334,6 +1522,7 @@ class SessionService extends GetxService {
         applyServerProducers(cached);
       }
       await hydrateLocalProducers();
+      await bumpProducerSeqFromStore();
       await hydrateLocalPlots();
       await hydrateLocalCropPlans();
       await hydrateCommerce();
@@ -1346,7 +1535,31 @@ class SessionService extends GetxService {
   void applyServerProducers(List<Producer> server) {
     usingDemoCatalog.value = false;
     unawaited(_prefs.remove(_kDemoSeed));
-    final local = producers.where((p) => p.isNew).toList();
+    final remoteIds = {
+      for (final p in server)
+        if ((p.remoteId ?? '').isNotEmpty) p.remoteId!,
+    };
+    final before = [...producers];
+    final local = producers.where((p) {
+      final id = p.remoteId ?? '';
+      if (id.isNotEmpty && remoteIds.contains(id)) return false;
+      if (server.any((s) =>
+          s.code == p.code ||
+          ((s.remoteId ?? '').isNotEmpty && s.remoteId == id) ||
+          _linkedByDossier(p, s))) {
+        return false;
+      }
+      final identityHits =
+          server.where((s) => _sameProducerIdentity(p, s)).length;
+      if (identityHits == 1) return false;
+      if ((p.isNew || (p.remoteId ?? '').isNotEmpty) &&
+          server.where((s) => _canLinkAfterCoopFix(p, s)).length == 1) {
+        return false;
+      }
+      // Fiche déjà envoyée (dossier) : la garder tant que l'annuaire
+      // officiel ne l'a pas encore reconnue.
+      return p.isNew || id.isNotEmpty;
+    }).toList();
     if (server.isEmpty) {
       if (local.isEmpty) {
         // Cache vide : ne pas effacer un annuaire déjà en mémoire (échec clé).
@@ -1364,13 +1577,439 @@ class SessionService extends GetxService {
       refreshTodoCount();
       return;
     }
-    final previous = {for (final p in producers) p.code: p};
+    final previous = {for (final p in before) p.code: p};
     producers.assignAll([
       ...local,
-      for (final p in server) _keepLocalProducer(previous[p.code], p),
+      for (final p in server)
+        _keepLocalProducer(
+            previous[p.code] ??
+                before.cast<Producer?>().firstWhere(
+                      (x) =>
+                          x != null &&
+                          x.code != p.code &&
+                          _uniqueOfficialLink(x, server) == p,
+                      orElse: () => null,
+                    ),
+            p),
     ]);
+    for (final old in before) {
+      Producer? official;
+      for (final s in producers) {
+        if (s.code == old.code) continue;
+        if (_uniqueOfficialLink(old, producers) == s) {
+          official = s;
+          break;
+        }
+      }
+      if (official != null) {
+        _movePlotsMemory(old.code, official.code);
+        unawaited(_adoptOfficialProducer(
+          fromCode: old.code,
+          fromClientId: old.code,
+          official: official,
+        ));
+      }
+    }
     recent.assignAll(producers.where((p) => !p.archived).take(3));
     refreshTodoCount();
+  }
+
+  bool _phoneMasked(String phone) =>
+      phone.contains('•') || phone.contains('*') || phone.contains('·');
+
+  bool _fieldKnown(String value) {
+    final s = value.trim();
+    return s.isNotEmpty && s != '—';
+  }
+
+  /// Relie seulement si le serveur indique le dossier d'origine de la fiche.
+  bool _linkedByDossier(Producer local, Producer official) {
+    final localIds = {
+      if ((local.remoteId ?? '').trim().isNotEmpty) local.remoteId!.trim(),
+      if ((local.dossierId ?? '').trim().isNotEmpty) local.dossierId!.trim(),
+    };
+    if (localIds.isEmpty) return false;
+    final officialDossier = (official.dossierId ?? '').trim();
+    if (officialDossier.isNotEmpty && localIds.contains(officialDossier)) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Fiche officielle unique : id, dossier indiqué, sinon identité stricte.
+  Producer? _uniqueOfficialLink(Producer local, Iterable<Producer> server) {
+    Producer? byId;
+    for (final s in server) {
+      if (s.code == local.code) return s;
+      final id = (local.remoteId ?? '').trim();
+      if (id.isNotEmpty &&
+          ((s.remoteId ?? '').trim() == id ||
+              (s.dossierId ?? '').trim() == id)) {
+        if (byId != null && byId.code != s.code) return null;
+        byId = s;
+      }
+    }
+    if (byId != null) return byId;
+    final dossierHits = [
+      for (final s in server)
+        if (_linkedByDossier(local, s)) s
+    ];
+    if (dossierHits.length == 1) return dossierHits.single;
+    if (dossierHits.length > 1) return null;
+    final hits = [
+      for (final s in server)
+        if (_sameProducerIdentity(local, s)) s
+    ];
+    if (hits.length == 1) return hits.single;
+    if (local.isNew || (local.remoteId ?? '').isNotEmpty) {
+      final relaxed = [
+        for (final s in server)
+          if (_canLinkAfterCoopFix(local, s)) s
+      ];
+      if (relaxed.length == 1) return relaxed.single;
+    }
+    return null;
+  }
+
+  /// Après validation, la coopérative peut corriger village, sexe ou âge.
+  /// Le nom et le téléphone restent la preuve d'identité, jamais le nom seul.
+  bool _sameProducerAfterCoopFix(Producer a, Producer b) {
+    final sameName =
+        a.name.trim().toLowerCase() == b.name.trim().toLowerCase() &&
+            a.name.trim().isNotEmpty;
+    if (!sameName) return false;
+    return _phonesCompatible(a.phone, b.phone);
+  }
+
+  /// Relie une fiche locale à un membre officiel seulement si ce membre
+  /// n'existait pas déjà avant la création, et si l'utilisateur n'a pas
+  /// dit que c'était une autre personne.
+  bool _canLinkAfterCoopFix(Producer local, Producer official) {
+    if (!_sameProducerAfterCoopFix(local, official)) return false;
+    if (_declaredDistinct(local, official)) return false;
+    if (_wasKnownMemberAtCreate(local, official)) return false;
+    if (_alreadySeparateLocalMember(local, official)) return false;
+    return true;
+  }
+
+  Set<String> _producerKeys(Producer p) => {
+        if (p.code.trim().isNotEmpty) p.code.trim(),
+        if ((p.remoteId ?? '').trim().isNotEmpty) p.remoteId!.trim(),
+        if ((p.dossierId ?? '').trim().isNotEmpty) p.dossierId!.trim(),
+      };
+
+  bool _keysOverlap(Set<String> a, Set<String> b) => a.any(b.contains);
+
+  Set<String> _guardKeysFor(Producer p) {
+    final keys = _producerKeys(p);
+    final out = <String>{};
+    for (final e in _knownMembersAtCreate.entries) {
+      if (keys.contains(e.key)) out.addAll(e.value);
+    }
+    return out;
+  }
+
+  bool _wasKnownMemberAtCreate(Producer local, Producer official) {
+    final localKnown = _guardKeysFor(local);
+    if (localKnown.isNotEmpty &&
+        _keysOverlap(localKnown, _producerKeys(official))) {
+      return true;
+    }
+    final officialKnown = _guardKeysFor(official);
+    if (officialKnown.isNotEmpty &&
+        _keysOverlap(officialKnown, _producerKeys(local))) {
+      return true;
+    }
+    return false;
+  }
+
+  bool _declaredDistinct(Producer a, Producer b) {
+    final aKeys = _producerKeys(a);
+    final bKeys = _producerKeys(b);
+    for (final key in aKeys) {
+      final marked = _distinctFrom[key];
+      if (marked != null && _keysOverlap(marked, bKeys)) return true;
+    }
+    for (final key in bKeys) {
+      final marked = _distinctFrom[key];
+      if (marked != null && _keysOverlap(marked, aKeys)) return true;
+    }
+    return false;
+  }
+
+  /// Un membre déjà affiché sous un autre code ne peut pas absorber une fiche.
+  bool _alreadySeparateLocalMember(Producer local, Producer official) {
+    final officialKeys = _producerKeys(official);
+    return producers.any((p) {
+      if (p.code == local.code) return false;
+      if ((local.remoteId ?? '').isNotEmpty && p.remoteId == local.remoteId) {
+        return false;
+      }
+      return _keysOverlap(_producerKeys(p), officialKeys);
+    });
+  }
+
+  void _loadProducerLinkGuards() {
+    _knownMembersAtCreate
+      ..clear()
+      ..addAll(_decodeGuardMap(_prefs.getString(_kKnownMembers)));
+    _distinctFrom
+      ..clear()
+      ..addAll(_decodeGuardMap(_prefs.getString(_kDistinctFrom)));
+  }
+
+  Map<String, Set<String>> _decodeGuardMap(String? raw) {
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final m = jsonDecode(raw);
+      if (m is! Map) return {};
+      return {
+        for (final e in m.entries)
+          '${e.key}': {
+            for (final x in (e.value is List ? e.value as List : const []))
+              if ('$x'.trim().isNotEmpty) '$x'.trim(),
+          },
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> _saveProducerLinkGuards() async {
+    await _prefs.setString(
+      _kKnownMembers,
+      jsonEncode({
+        for (final e in _knownMembersAtCreate.entries) e.key: e.value.toList(),
+      }),
+    );
+    await _prefs.setString(
+      _kDistinctFrom,
+      jsonEncode({
+        for (final e in _distinctFrom.entries) e.key: e.value.toList(),
+      }),
+    );
+  }
+
+  /// Photo des membres déjà présents, comme la liste d'avant pour les ventes.
+  void rememberKnownMembersAtCreate(String clientCode) {
+    final code = clientCode.trim();
+    if (code.isEmpty) return;
+    final known = <String>{
+      for (final p in producers)
+        if (p.code != code) ..._producerKeys(p),
+    };
+    _knownMembersAtCreate[code] = known;
+    unawaited(_saveProducerLinkGuards());
+  }
+
+  void rememberDistinctProducers(Producer created, Producer other) {
+    final a = _producerKeys(created);
+    final b = _producerKeys(other);
+    for (final key in a) {
+      _distinctFrom.putIfAbsent(key, () => <String>{}).addAll(b);
+    }
+    for (final key in b) {
+      _distinctFrom.putIfAbsent(key, () => <String>{}).addAll(a);
+    }
+    unawaited(_saveProducerLinkGuards());
+  }
+
+  void _aliasProducerLinkGuards(String from, String to) {
+    if (from.isEmpty || to.isEmpty || from == to) return;
+    final known = _knownMembersAtCreate[from];
+    if (known != null) _knownMembersAtCreate[to] = {...known};
+    final distinct = _distinctFrom[from];
+    if (distinct != null) {
+      _distinctFrom[to] = {...distinct};
+      for (final other in distinct) {
+        _distinctFrom.putIfAbsent(other, () => <String>{}).add(to);
+      }
+    }
+    unawaited(_saveProducerLinkGuards());
+  }
+
+  /// Retrouve une fiche même si le code local est devenu celui du dossier.
+  Producer? producerForAnyCode(String? code, {String? remoteId}) {
+    final needle = (code ?? '').trim();
+    final rid = (remoteId ?? '').trim();
+    return producers.firstWhereOrNull((p) =>
+        (needle.isNotEmpty &&
+            (p.code == needle ||
+                p.remoteId == needle ||
+                p.dossierId == needle)) ||
+        (rid.isNotEmpty && (p.remoteId == rid || p.dossierId == rid)));
+  }
+
+  Future<Producer?> producerForPhotoIssue({
+    String? clientCode,
+    String? mutationId,
+  }) async {
+    final direct = producerForAnyCode(clientCode);
+    if (direct != null) return direct;
+    if (!Get.isRegistered<OutboxService>()) return null;
+    final entry = await Get.find<OutboxService>().pendingProducerCreateFor(
+      clientCode: clientCode,
+      mutationId: mutationId,
+    );
+    if (entry == null) return producerForAnyCode(clientCode);
+    final payload = _payloadOf(entry);
+    final dossierId = '${payload['dossierId'] ?? ''}'.trim();
+    final fromPayload = producerForAnyCode(
+      '${payload['clientCode'] ?? clientCode ?? ''}',
+      remoteId: dossierId,
+    );
+    if (fromPayload != null) return fromPayload;
+    if (!Get.isRegistered<AppDatabase>()) return null;
+    final code = '${payload['clientCode'] ?? clientCode ?? ''}'.trim();
+    for (final row in await Get.find<AppDatabase>()
+        .allProducers(tenantId: _activeTenantId)) {
+      if (row.clientId == code ||
+          row.code == code ||
+          (dossierId.isNotEmpty && row.remoteId == dossierId)) {
+        return producerForAnyCode(row.code, remoteId: row.remoteId) ??
+            producerForAnyCode(row.clientId, remoteId: row.remoteId);
+      }
+    }
+    return null;
+  }
+
+  bool _sameProducerLink(Producer a, Producer b) =>
+      _uniqueOfficialLink(a, [b]) != null ||
+      _uniqueOfficialLink(b, [a]) != null;
+
+  /// Téléphone complet, ou masqué (`77 •• •• 33`) : préfixe et suffixe visibles.
+  /// Un téléphone vide n'est jamais une preuve d'identité.
+  bool _phonesCompatible(String a, String b) {
+    if (!_fieldKnown(a) || !_fieldKnown(b)) {
+      return false;
+    }
+    final phoneA = a.replaceAll(RegExp(r'\D'), '');
+    final phoneB = b.replaceAll(RegExp(r'\D'), '');
+    if (phoneA.isEmpty || phoneB.isEmpty) return false;
+    if (phoneA.length >= 8 &&
+        phoneB.length >= 8 &&
+        (phoneA.endsWith(phoneB) || phoneB.endsWith(phoneA))) {
+      return true;
+    }
+    if (!_phoneMasked(a) && !_phoneMasked(b)) return false;
+    final masked = _phoneMasked(a) ? a : b;
+    final fullDigits = _phoneMasked(a) ? phoneB : phoneA;
+    final vis = masked.replaceAll(RegExp(r'\D'), '');
+    if (vis.length < 2 || fullDigits.length < 8) return false;
+    final local = fullDigits.length >= 9
+        ? fullDigits.substring(fullDigits.length - 9)
+        : fullDigits;
+    if (vis.length >= 4) {
+      return local.startsWith(vis.substring(0, 2)) &&
+          local.endsWith(vis.substring(vis.length - 2));
+    }
+    return local.endsWith(vis);
+  }
+
+  bool _sameProducerIdentity(Producer a, Producer b) {
+    final sameName =
+        a.name.trim().toLowerCase() == b.name.trim().toLowerCase() &&
+            a.name.trim().isNotEmpty;
+    if (!sameName) return false;
+    if (!_fieldKnown(a.village) ||
+        !_fieldKnown(b.village) ||
+        a.village.trim().toLowerCase() != b.village.trim().toLowerCase()) {
+      return false;
+    }
+    if (_fieldKnown(a.sex) &&
+        _fieldKnown(b.sex) &&
+        a.sex.trim().toLowerCase() != b.sex.trim().toLowerCase()) {
+      return false;
+    }
+    if (!_fieldKnown(a.sex) || !_fieldKnown(b.sex)) return false;
+    if (a.age <= 0 || b.age <= 0 || a.age != b.age) return false;
+    return _phonesCompatible(a.phone, b.phone);
+  }
+
+  void _movePlotsMemory(String from, String to) {
+    if (from == to) return;
+    final moved = plots.remove(from);
+    if (moved == null || moved.isEmpty) return;
+    final existing = plots[to] ?? const <Plot>[];
+    plots[to] = [
+      ...moved,
+      for (final p in existing)
+        if (!moved.any((m) => samePlot(m, p))) p
+    ];
+    plots.refresh();
+  }
+
+  /// La fiche locale (souvent `DO-…`) devient la fiche officielle, parcelles comprises.
+  Future<void> _adoptOfficialProducer({
+    required String fromCode,
+    required String fromClientId,
+    required Producer official,
+  }) async {
+    _movePlotsMemory(fromCode, official.code);
+    if (fromClientId != fromCode) {
+      _movePlotsMemory(fromClientId, official.code);
+    }
+    if (!Get.isRegistered<AppDatabase>()) return;
+    try {
+      final db = Get.find<AppDatabase>();
+      await db.reassignPlotOwner(
+        fromOwner: fromCode,
+        toOwner: official.code,
+        ownerRemoteId: official.remoteId,
+      );
+      if (fromClientId != fromCode) {
+        await db.reassignPlotOwner(
+          fromOwner: fromClientId,
+          toOwner: official.code,
+          ownerRemoteId: official.remoteId,
+        );
+      }
+      final parts = official.name.trim().split(RegExp(r'\s+'));
+      final first = parts.isEmpty ? official.name : parts.first;
+      final last = parts.length > 1 ? parts.sublist(1).join(' ') : '';
+      await persistLocalProducer(official,
+          first: first, last: last, clientId: fromClientId);
+      if (fromCode != official.code && fromCode != fromClientId) {
+        await db.deleteProducerRow(fromCode);
+      }
+      await _retargetOwnerOutbox(fromCode: fromCode, official: official);
+      if (fromClientId != fromCode) {
+        await _retargetOwnerOutbox(fromCode: fromClientId, official: official);
+      }
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.adoptOfficialProducer] $e');
+    }
+  }
+
+  Future<void> _retargetOwnerOutbox({
+    required String fromCode,
+    required Producer official,
+  }) async {
+    if (!Get.isRegistered<AppDatabase>()) return;
+    try {
+      final db = Get.find<AppDatabase>();
+      for (final e in await db.unfinishedOutbox()) {
+        if (e.entity != 'plot' && e.entity != 'crops') continue;
+        final payload = _payloadOf(e);
+        if ('${payload['ownerClientId'] ?? ''}' != fromCode) continue;
+        payload['ownerClientId'] = official.code;
+        final remote = official.remoteId ?? '';
+        if (remote.isNotEmpty) {
+          payload['ownerRemoteId'] = remote;
+          final path = '${payload['path'] ?? ''}';
+          if (path.contains('/producers/')) {
+            payload['path'] = path.replaceFirst(
+                RegExp(r'/producers/[^/]+'), '/producers/$remote');
+          }
+        }
+        if (Get.isRegistered<OutboxService>()) {
+          await Get.find<OutboxService>()
+              .updatePayload(e.clientMutationId, payload);
+        }
+      }
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.retargetOwnerOutbox] $e');
+    }
   }
 
   /// L'édition locale est réappliquée ensuite par [hydrateLocalProducers]
@@ -1378,22 +2017,19 @@ class SessionService extends GetxService {
   Producer _keepLocalProducer(Producer? local, Producer server) {
     if (local == null) return server;
     if (local.isNew) {
+      // La fiche officielle (éventuellement corrigée à la validation) l'emporte.
       return server.copyWith(
-        name: local.name,
-        initials: local.initials,
-        village: local.village,
-        phone: local.phone,
-        sex: local.sex,
-        org: local.org,
-        age: local.age,
         archived: local.archived,
-        isNew: true,
-        remoteId: local.remoteId ?? server.remoteId,
+        isNew: false,
+        remoteId: (server.remoteId ?? '').isNotEmpty
+            ? server.remoteId
+            : local.remoteId,
       );
     }
     return server.copyWith(
       archived: local.archived,
-      remoteId: local.remoteId ?? server.remoteId,
+      remoteId:
+          (server.remoteId ?? '').isNotEmpty ? server.remoteId : local.remoteId,
     );
   }
 
@@ -1410,7 +2046,9 @@ class SessionService extends GetxService {
           if (m is Map && m['clientCode'] != null) {
             codes.add('${m['clientCode']}');
           }
-        } catch (_) {}
+        } catch (_) {
+          // Payload illisible : on ignore cette ligne, sans bloquer la file.
+        }
       }
       return codes;
     } catch (_) {
@@ -1470,7 +2108,7 @@ class SessionService extends GetxService {
       village: village,
       age: age ?? 0,
       tint: MockData.tints[producers.length % MockData.tints.length],
-      code: code ?? 'PR-${(_nextProducer++).toString().padLeft(5, '0')}',
+      code: code ?? nextProducerCode(),
       phone: phone == null || phone.isEmpty ? '—' : '+221 $phone',
       sex: sex,
       org: org,
@@ -1478,6 +2116,7 @@ class SessionService extends GetxService {
       createdAt: DateTime.now(),
       remoteId: remoteId,
     );
+    rememberKnownMembersAtCreate(p.code);
     producers.insert(0, p);
     visit(p);
     createdToday.value++;
@@ -1536,13 +2175,38 @@ class SessionService extends GetxService {
       org: org,
       sex: sex,
       age: age ?? 0,
-      phone: phone == null || phone.isEmpty ? '—' : '+221 $phone',
+      phone: phone == null || phone.isEmpty
+          ? '—'
+          : isMaskedPhone(phone)
+              ? (old.phone.isEmpty || old.phone == '—' ? phone : old.phone)
+              : '+221 $phone',
     );
     _replace(old, updated);
     unawaited(_persistProducerRow(updated));
     if (push) {
       _queue(Symbols.edit_rounded, 'Modification · ${updated.name}');
-      unawaited(_pushUpdate(updated, first, last, phone));
+      final parts = old.name.trim().split(RegExp(r'\s+'));
+      unawaited(_pushUpdate(
+        updated,
+        buildProducerEditPatch(
+          original: {
+            'firstName': parts.isEmpty ? old.name : parts.first,
+            'lastName': parts.length > 1 ? parts.sublist(1).join(' ') : '',
+            'village': old.village,
+            'phone': old.phone,
+            'sex': old.sex,
+            'age': old.age > 0 ? old.age : null,
+          },
+          typed: {
+            'firstName': first,
+            'lastName': last,
+            'village': village,
+            'phone': phone,
+            'sex': sex,
+            'age': age,
+          },
+        ),
+      ));
     }
     return updated;
   }
@@ -1595,7 +2259,7 @@ class SessionService extends GetxService {
       debugPrint('[ERROR][SessionService._pushCreate] $e');
       // Réseau / erreur métier : outbox dossier — pas de POST /producers.
       lastSyncError.value = e.userMessage;
-      if (e.isNetwork || e.code == 'NETWORK') {
+      if (e.isRetryable) {
         if (Get.isRegistered<OutboxService>()) {
           unawaited(Get.find<OutboxService>().enqueueProducerCreate(payload));
         }
@@ -1604,62 +2268,188 @@ class SessionService extends GetxService {
   }
 
   /// Envoie la modification (fiche déjà connue de l'API) via `PATCH /producers/{id}`.
-  Future<void> _pushUpdate(Producer p, String first, String last, String? phone,
-      {Map<String, dynamic>? extra}) async {
-    final sexApi = switch (p.sex) {
-      'Femme' => 'F',
-      'Homme' => 'H',
-      _ => null,
-    };
+  /// [patch] ne contient que les champs réellement modifiés.
+  /// `kept` : gardée sur le téléphone ; `refused` : motif du refus du serveur
+  /// (la saisie refusée a quitté la file).
+  Future<({bool kept, String? refused})> _pushUpdate(
+      Producer p, Map<String, dynamic> patch) async {
+    var merged = Map<String, dynamic>.from(patch);
+    final mutationId = 'producer-update:${p.code}';
+    if (Get.isRegistered<AppDatabase>()) {
+      try {
+        final existing =
+            (await Get.find<AppDatabase>().openOutboxFor(mutationId))
+                .lastOrNull;
+        if (existing != null) {
+          final prev = jsonDecode(existing.payloadJson);
+          if (prev is Map) {
+            merged = mergePatchBodies(
+              {
+                for (final e in prev.entries)
+                  if ('${e.key}' != 'clientCode' &&
+                      '${e.key}' != 'remoteId' &&
+                      !'${e.key}'.startsWith('_'))
+                    '${e.key}': e.value,
+              },
+              patch,
+            );
+          }
+        }
+      } catch (e) {
+        debugPrint('[ERROR][SessionService._pushUpdate.merge] $e');
+      }
+    }
+    bool hidden(String k, Object? v) {
+      if (k == 'phone') return isMaskedPhone(v);
+      if (k == 'cni') return isUnknownCni(v);
+      return false;
+    }
+
+    merged.removeWhere(hidden);
+    // Seulement cette saisie : la file additionne elle-même ce qui attend,
+    // et retire cette saisie seule si le serveur la refuse.
     final payload = <String, dynamic>{
       'clientCode': p.code,
       if (p.remoteId != null) 'remoteId': p.remoteId,
-      'firstName': first,
-      if (last.isNotEmpty) 'lastName': last,
-      'village': p.village,
-      if (ProducerRepository.apiPhone(phone) != null)
-        'phone': ProducerRepository.apiPhone(phone),
-      if (p.age > 0) 'age': p.age,
-      if (sexApi != null) 'sex': sexApi,
-      ...?extra,
+      ...Map<String, dynamic>.from(patch)..removeWhere(hidden),
     };
     if (Get.isRegistered<OutboxService>()) {
       await Get.find<OutboxService>().enqueueOrReplace(
-        clientMutationId: 'producer-update:${p.code}',
+        clientMutationId: mutationId,
         entity: 'producer',
         operation: 'update',
         payload: payload,
       );
     }
+    if (merged.isEmpty) return (kept: false, refused: null);
     if (appOffline) {
       lastSyncError.value =
           'Pas de réseau : la modification est gardée sur le téléphone.';
-      return;
+      return (kept: true, refused: null);
     }
     final id = p.remoteId;
-    if (id == null) return;
+    if (id == null) return (kept: true, refused: null);
+    Future<void> send(Map<String, dynamic> fields) =>
+        Get.find<ProducersService>().update(
+          id,
+          firstName: fields['firstName'] as String?,
+          lastName: fields['lastName'] as String?,
+          village: fields['village'] as String?,
+          phone: isMaskedPhone(fields['phone'])
+              ? null
+              : fields['phone'] as String?,
+          sex: fields['sex'] as String?,
+          age: (fields['age'] as num?)?.toInt(),
+          orgId: fields['orgId'] as String?,
+          cni: isUnknownCni(fields['cni']) ? null : fields['cni'] as String?,
+          birthDate: fields['birthDate'] as String?,
+        );
     try {
-      await Get.find<ProducersService>().update(
-        id,
-        firstName: first,
-        lastName: last.isEmpty ? null : last,
-        village: p.village,
-        phone: phone,
-        sex: sexApi,
-        age: p.age > 0 ? p.age : null,
-        orgId: extra?['orgId'] as String?,
-        cni: extra?['cni'] as String?,
-        birthDate: extra?['birthDate'] as String?,
-      );
+      // Après un envoi de la file en cours, avec toutes les saisies en attente.
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().sendOpen(mutationId, send);
+      } else {
+        await send(merged);
+      }
       pending.removeWhere((x) => x.label == 'Modification · ${p.name}');
-      await _markOutboxSent('producer-update:${p.code}');
+      return (kept: false, refused: null);
     } on ApiException catch (e) {
       debugPrint('[ERROR][SessionService._pushUpdate] $e');
       lastSyncError.value = e.userMessage;
+      if (OutboxService.isRefusal(e)) {
+        return (kept: false, refused: e.userMessage);
+      }
+      return (kept: true, refused: null);
+    }
+  }
+
+  Future<bool> _hasOpenOutbox(String mutationId) async {
+    if (!Get.isRegistered<AppDatabase>()) return false;
+    try {
+      return (await Get.find<AppDatabase>().openOutboxFor(mutationId))
+          .isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Saisie refusée par le serveur depuis la file : l'écran reprend la valeur
+  /// enregistrée sur le serveur (la saisie refusée reste dans Sync).
+  Future<void> restoreAfterRefusal(
+      String entity, String operation, Map<String, dynamic> payload) async {
+    if (entity == 'producer' && operation == 'update') {
+      final code = '${payload['clientCode'] ?? ''}';
+      final remoteId = '${payload['remoteId'] ?? ''}';
+      final local = producers.firstWhereOrNull((x) => x.code == code);
+      if (local == null || remoteId.isEmpty) return;
+      if (await _hasOpenOutbox('producer-update:$code')) return;
+      final r = await Get.find<ProducersService>().detail(remoteId);
+      String s(String k) => '${r[k] ?? ''}'.trim();
+      final first = s('firstName');
+      final last = s('lastName');
+      final sex = s('sex');
+      final age = (r['age'] as num?)?.toInt();
+      final restored = local.copyWith(
+        name: [first, last].where((x) => x.isNotEmpty).join(' ').isEmpty
+            ? local.name
+            : [first, last].where((x) => x.isNotEmpty).join(' '),
+        village: s('village').isEmpty ? local.village : s('village'),
+        sex: sex == 'F'
+            ? 'Femme'
+            : sex == 'H'
+                ? 'Homme'
+                : local.sex,
+        age: age ?? local.age,
+      );
+      _replace(local, restored);
+      await _persistProducerRow(restored);
+      return;
+    }
+    if (entity == 'plot' && operation == 'update') {
+      final code = '${payload['ownerClientId'] ?? ''}';
+      final owner = producers.firstWhereOrNull((x) => x.code == code);
+      if (owner == null) return;
+      final plotId = '${payload['plotClientId'] ?? ''}';
+      if (await _hasOpenOutbox('plot-update:$plotId')) return;
+      final local = (plots[owner.code] ?? const <Plot>[])
+          .firstWhereOrNull((pl) => pl.localId == plotId);
+      if (local != null) {
+        await persistLocalPlot(owner, local, syncStatus: 'synced');
+      }
+      await loadPlots(owner);
+      return;
+    }
+    if (entity == 'http') {
+      final method = '${payload['method'] ?? ''}'.toUpperCase();
+      if (method != 'PATCH' || payload['path'] != '/me') return;
+      await loadProfile();
+      // Une saisie valide encore en attente reste affichée.
+      final open = Get.isRegistered<OutboxService>()
+          ? await Get.find<OutboxService>().openPayload('profile-patch')
+          : null;
+      final body = open?['body'];
+      final cur = profile.value;
+      if (body is! Map || cur == null) return;
+      await saveProfile(AuthUser(
+        id: cur.id,
+        email: cur.email,
+        name: body['name'] as String? ?? cur.name,
+        role: cur.role,
+        scoopId: cur.scoopId,
+        scoopName: cur.scoopName,
+        permissions: cur.permissions,
+        phone: body['phone'] as String? ?? cur.phone,
+        sex: body['sex'] as String? ?? cur.sex,
+        age: (body['age'] as num?)?.toInt() ?? cur.age,
+      ));
     }
   }
 
   Future<void> _markOutboxSent(String mutationId) async {
+    if (Get.isRegistered<OutboxService>()) {
+      await Get.find<OutboxService>().markSent(mutationId);
+      return;
+    }
     if (!Get.isRegistered<AppDatabase>()) return;
     try {
       final rows = await Get.find<AppDatabase>().unfinishedOutbox();
@@ -1668,9 +2458,6 @@ class SessionService extends GetxService {
             e.clientMutationId.startsWith('$mutationId-')) {
           await Get.find<AppDatabase>().markOutbox(e.id, status: 'sent');
         }
-      }
-      if (Get.isRegistered<OutboxService>()) {
-        await Get.find<OutboxService>().refreshCounts();
       }
     } catch (e) {
       debugPrint('[ERROR][SessionService._markOutboxSent] $e');
@@ -1691,13 +2478,51 @@ class SessionService extends GetxService {
     String? orgId,
     String? cni,
     String? birthDate,
+    Map<String, dynamic>? original,
+  }) async =>
+      (await saveProducerEditOutcome(
+        old,
+        first: first,
+        last: last,
+        village: village,
+        org: org,
+        sex: sex,
+        age: age,
+        phone: phone,
+        missing: missing,
+        orgId: orgId,
+        cni: cni,
+        birthDate: birthDate,
+        original: original,
+      ))
+          .producer;
+
+  /// Comme [saveProducerEdit] ; `kept` : gardée sur le téléphone ;
+  /// `refused` : motif du serveur, la fiche reprend son état d'avant.
+  Future<({Producer producer, bool kept, String? refused})>
+      saveProducerEditOutcome(
+    Producer old, {
+    required String first,
+    required String last,
+    required String village,
+    required String org,
+    required String sex,
+    int? age,
+    String? phone,
+    List<String>? missing,
+    String? orgId,
+    String? cni,
+    String? birthDate,
+    Map<String, dynamic>? original,
   }) async {
+    // GIE inconnu du formulaire (hors ligne) : garder celui de la fiche.
+    final keepOrg = org.trim().isEmpty && (orgId ?? '').isEmpty;
     final updated = updateProducer(
       old,
       first: first,
       last: last,
       village: village,
-      org: org,
+      org: keepOrg ? old.org : org,
       sex: sex,
       age: age,
       phone: phone,
@@ -1706,12 +2531,39 @@ class SessionService extends GetxService {
     );
     _queue(Symbols.edit_rounded, 'Modification · ${updated.name}');
     await _persistProducerRow(updated);
-    await _pushUpdate(updated, first, last, phone, extra: {
-      if (orgId != null) 'orgId': orgId,
-      if (cni != null) 'cni': cni,
-      if (birthDate != null) 'birthDate': birthDate,
-    });
-    return updated;
+    final parts = old.name.trim().split(RegExp(r'\s+'));
+    final orig = original ??
+        <String, dynamic>{
+          'firstName': parts.isEmpty ? old.name : parts.first,
+          'lastName': parts.length > 1 ? parts.sublist(1).join(' ') : '',
+          'village': old.village,
+          'phone': old.phone,
+          'sex': old.sex,
+          'age': old.age > 0 ? old.age : null,
+          'orgId': orgId,
+        };
+    final patch = buildProducerEditPatch(
+      original: orig,
+      typed: {
+        'firstName': first,
+        'lastName': last,
+        'village': village,
+        'orgId': orgId ?? orig['orgId'],
+        'sex': sex,
+        'age': age,
+        'phone': phone,
+        'cni': cni,
+        'birthDate': birthDate,
+      },
+    );
+    final outcome = await _pushUpdate(updated, patch);
+    if (outcome.refused != null) {
+      _replace(updated, old);
+      await _persistProducerRow(old);
+      pending.removeWhere((x) => x.label == 'Modification · ${updated.name}');
+      return (producer: old, kept: false, refused: outcome.refused);
+    }
+    return (producer: updated, kept: outcome.kept, refused: null);
   }
 
   /// Dernière erreur d'envoi à l'API (null si tout est parti).
@@ -1763,9 +2615,35 @@ class SessionService extends GetxService {
       await persistLocalPlot(owner, updated,
           syncStatus: updated.remoteId == null ? 'pending' : 'pending');
     }
+    final own = buildPlotEditPatch(
+      name0: plot.title,
+      area0: plot.areaHa,
+      name: name,
+      areaHa: areaHa,
+    );
+    var body = own;
+    final mutationId = 'plot-update:${plot.localId}';
+    if (Get.isRegistered<AppDatabase>()) {
+      try {
+        final existing =
+            (await Get.find<AppDatabase>().openOutboxFor(mutationId))
+                .lastOrNull;
+        if (existing != null) {
+          final prev = jsonDecode(existing.payloadJson);
+          if (prev is Map && prev['body'] is Map) {
+            body = mergePatchBodies(
+              Map<String, dynamic>.from(prev['body'] as Map),
+              body,
+            );
+          }
+        }
+      } catch (e) {
+        debugPrint('[ERROR][SessionService.updatePlot.merge] $e');
+      }
+    }
     if (Get.isRegistered<OutboxService>()) {
       await Get.find<OutboxService>().enqueueOrReplace(
-        clientMutationId: 'plot-update:${plot.localId}',
+        clientMutationId: mutationId,
         entity: 'plot',
         operation: 'update',
         payload: {
@@ -1773,24 +2651,45 @@ class SessionService extends GetxService {
           if (owner.remoteId != null) 'ownerRemoteId': owner.remoteId,
           'plotClientId': plot.localId,
           if (plot.remoteId != null) 'plotRemoteId': plot.remoteId,
-          'body': {'name': name, 'areaHa': areaHa},
+          'body': own,
         },
       );
     }
-    if (await producerMutationHeld('plot-update:${plot.localId}')) {
+    if (body.isEmpty) return;
+    if (await producerMutationHeld(mutationId)) {
       lastSyncError.value = 'offline.awaitAccount'.tr;
       return;
     }
     if (owner.remoteId != null && plot.remoteId != null && !appOffline) {
+      final path = '/producers/${owner.remoteId}/plots/${plot.remoteId}';
       try {
-        await Get.find<ApiClient>().patch(
-            '/producers/${owner.remoteId}/plots/${plot.remoteId}',
-            body: {'name': name, 'areaHa': areaHa});
+        // Après un envoi de la file en cours, avec toutes les saisies en attente.
+        if (Get.isRegistered<OutboxService>()) {
+          await Get.find<OutboxService>().sendOpen(mutationId, (open) async {
+            final all = open['body'] is Map
+                ? Map<String, dynamic>.from(open['body'] as Map)
+                : body;
+            if (all.isNotEmpty) {
+              await Get.find<ApiClient>().patch(path, body: all);
+            }
+          });
+        } else {
+          await Get.find<ApiClient>().patch(path, body: body);
+        }
         await persistLocalPlot(owner, updated ?? plot, syncStatus: 'synced');
-        await _markOutboxSent('plot-update:${plot.localId}');
       } on ApiException catch (e) {
         lastSyncError.value = e.userMessage;
-        if (!e.isNetwork) rethrow;
+        if (OutboxService.isRefusal(e)) {
+          // Refusée : la parcelle reprend son état d'avant cette saisie.
+          plots[owner.code] = [
+            for (final pl in plots[owner.code] ?? const <Plot>[])
+              samePlot(pl, plot) ? plot : pl
+          ];
+          await persistLocalPlot(owner, plot,
+              syncStatus:
+                  await _hasOpenOutbox(mutationId) ? 'pending' : 'synced');
+        }
+        if (!e.isRetryable) rethrow;
       }
     } else {
       lastSyncError.value = appOffline
@@ -1806,6 +2705,17 @@ class SessionService extends GetxService {
         if (!samePlot(pl, plot)) pl
     ];
     cropPlans.remove(plot.code);
+    var plotRemoteId = plot.remoteId;
+    // Création peut-être reçue (réponse perdue) : la suppression attend l'id.
+    var awaitingId = false;
+    var keep = const <String>{};
+    if (plotRemoteId == null && Get.isRegistered<OutboxService>()) {
+      final settled = await Get.find<OutboxService>()
+          .settlePlotCreateForDelete(plot.localId);
+      plotRemoteId = settled.remoteId;
+      awaitingId = plotRemoteId == null && settled.waiting;
+      keep = settled.keep;
+    }
     if (Get.isRegistered<AppDatabase>()) {
       final db = Get.find<AppDatabase>();
       var account = owner.code == 'MOI' ? producerAccountId : '';
@@ -1819,12 +2729,15 @@ class SessionService extends GetxService {
       await db.deleteCropPlans(plot.code,
           tenantId: _activeTenantId, accountId: account);
       await db.deletePlot(plot.localId, accountId: account);
-      // Création jamais partie : on retire l’envoi, pas de DELETE serveur.
-      if (plot.remoteId == null) {
-        await Get.find<AppDatabase>().cancelPendingContaining(plot.localId);
+      // Pas d'id serveur : on retire les envois de la parcelle. Une création
+      // tentée sans réponse reste en file, sans renvoi, pour la relecture.
+      if (plotRemoteId == null) {
+        await Get.find<AppDatabase>()
+            .cancelPendingContaining(plot.localId, except: keep);
       }
     }
-    if (owner.remoteId != null && plot.remoteId != null) {
+    if ((owner.remoteId != null && plotRemoteId != null) ||
+        (awaitingId && owner.code != 'MOI')) {
       final mutationId = 'plot-delete:${plot.localId}';
       if (Get.isRegistered<OutboxService>()) {
         await Get.find<OutboxService>().enqueueOrReplace(
@@ -1832,23 +2745,32 @@ class SessionService extends GetxService {
           entity: 'plot',
           operation: 'delete',
           payload: {
-            'ownerRemoteId': owner.remoteId,
-            'plotRemoteId': plot.remoteId,
+            if (owner.remoteId != null) 'ownerRemoteId': owner.remoteId,
+            'ownerClientId': owner.code,
+            if (plotRemoteId != null) 'plotRemoteId': plotRemoteId,
             'plotClientId': plot.localId,
           },
         );
       }
       if (await producerMutationHeld(mutationId)) {
         lastSyncError.value = 'offline.awaitAccount'.tr;
-      } else if (!appOffline) {
+      } else if (!appOffline &&
+          owner.remoteId != null &&
+          plotRemoteId != null) {
+        final path = '/producers/${owner.remoteId}/plots/$plotRemoteId';
         try {
-          await Get.find<ApiClient>().request(
-              'DELETE', '/producers/${owner.remoteId}/plots/${plot.remoteId}');
-          await _markOutboxSent(mutationId);
+          if (Get.isRegistered<OutboxService>()) {
+            await Get.find<OutboxService>().sendOpen(mutationId,
+                (_) => Get.find<ApiClient>().request('DELETE', path));
+          } else {
+            await Get.find<ApiClient>().request('DELETE', path);
+          }
         } on ApiException catch (e) {
           lastSyncError.value = e.userMessage;
-          if (!e.isNetwork) rethrow;
+          if (!e.isRetryable) rethrow;
         }
+      } else if (awaitingId && Get.isRegistered<OutboxService>()) {
+        Get.find<OutboxService>().scheduleRetrySoon();
       }
     }
     refreshTodoCount();
@@ -1902,6 +2824,54 @@ class SessionService extends GetxService {
   List<Crop> cropsOf(String plotCode, int season) => [
         for (final c in cropPlans[plotCode]?[season] ?? const <Crop>[]) c.copy()
       ];
+
+  /// Code local de fiche qui ne recule jamais, même après un redémarrage.
+  String nextProducerCode() {
+    _bumpProducerSeqFromKnownCodes();
+    final code = 'PR-${(_nextProducer++).toString().padLeft(5, '0')}';
+    unawaited(_prefs.setInt(_kProducerSeq, _nextProducer));
+    return code;
+  }
+
+  void _bumpProducerSeqFromKnownCodes() {
+    var max = _nextProducer - 1;
+    void consider(String code) {
+      final m = RegExp(r'^PR-(\d+)$').firstMatch(code.trim());
+      if (m == null) return;
+      final n = int.tryParse(m[1]!) ?? 0;
+      if (n > max) max = n;
+    }
+
+    for (final p in producers) {
+      consider(p.code);
+    }
+    if (max + 1 > _nextProducer) _nextProducer = max + 1;
+  }
+
+  Future<void> bumpProducerSeqFromStore() async {
+    _bumpProducerSeqFromKnownCodes();
+    if (!Get.isRegistered<AppDatabase>()) {
+      await _prefs.setInt(_kProducerSeq, _nextProducer);
+      return;
+    }
+    try {
+      final rows =
+          await Get.find<AppDatabase>().allProducers(tenantId: _activeTenantId);
+      var max = _nextProducer - 1;
+      for (final r in rows) {
+        for (final code in [r.code, r.clientId]) {
+          final m = RegExp(r'^PR-(\d+)$').firstMatch(code.trim());
+          if (m == null) continue;
+          final n = int.tryParse(m[1]!) ?? 0;
+          if (n > max) max = n;
+        }
+      }
+      if (max + 1 > _nextProducer) _nextProducer = max + 1;
+      await _prefs.setInt(_kProducerSeq, _nextProducer);
+    } catch (e) {
+      debugPrint('[ERROR][SessionService.bumpProducerSeqFromStore] $e');
+    }
+  }
 
   /// Code d'affichage qui ne recule jamais (base locale, mémoire, serveur).
   String nextPlotCode() {
@@ -1974,7 +2944,7 @@ class SessionService extends GetxService {
     } on ApiException catch (e) {
       debugPrint('[ERROR][SessionService.loadPlots] $e');
       await _applyLocalPlotsForOwner(p.code);
-      if (e.isNetwork) return;
+      if (e.isRetryable) return;
       rethrow;
     }
     final items = data['items'] as List? ?? const [];
@@ -2061,7 +3031,9 @@ class SessionService extends GetxService {
               if (m[k] != null) ids.add('${m[k]}');
             }
           }
-        } catch (_) {}
+        } catch (_) {
+          // Payload illisible : on ignore cette ligne, sans bloquer la file.
+        }
         if (e.clientMutationId.startsWith('plot-update:')) {
           ids.add(e.clientMutationId.substring('plot-update:'.length));
         }
@@ -2105,8 +3077,20 @@ class SessionService extends GetxService {
           : await Get.find<AppDatabase>()
               .allPlots(tenantId: _activeTenantId, accountId: '');
       if (rows.isEmpty) return;
+      final localRemote = {
+        for (final r in rows)
+          if (r.origin != 'server' &&
+              r.remoteId != null &&
+              r.remoteId!.isNotEmpty)
+            r.remoteId!
+      };
       final byOwner = <String, List<Plot>>{};
       for (final r in rows) {
+        if (r.origin == 'server' &&
+            r.remoteId != null &&
+            localRemote.contains(r.remoteId)) {
+          continue;
+        }
         (byOwner[r.ownerClientId] ??= []).add(_plotFromLocal(r));
       }
       final pendingIds = await _pendingPlotClientIds();
@@ -2173,7 +3157,16 @@ class SessionService extends GetxService {
       for (final r in rows) {
         final raw = jsonDecode(r.cropsJson);
         if (raw is! List) continue;
-        (byPlot[r.plotCode] ??= {})[r.season] = cropsFromJsonList(raw);
+        final crops = cropsFromJsonList(raw);
+        final storedYear = crops
+            .map((c) => c.seasonYear)
+            .firstWhere((y) => y != null, orElse: () => null);
+        (cropSeasonYears[r.plotCode] ??= {})[r.season] =
+            storedYear ?? r.updatedAt.year;
+        for (final c in crops) {
+          c.seasonYear ??= storedYear ?? r.updatedAt.year;
+        }
+        (byPlot[r.plotCode] ??= {})[r.season] = crops;
       }
       for (final e in byPlot.entries) {
         if (cropPlans.containsKey(e.key) &&
@@ -2209,6 +3202,11 @@ class SessionService extends GetxService {
         return;
       }
       for (final e in plan.entries) {
+        final year = cropSeasonYear(plotCode, e.key);
+        (cropSeasonYears[plotCode] ??= {})[e.key] = year;
+        for (final c in e.value) {
+          c.seasonYear ??= year;
+        }
         await db.upsertCropPlan(LocalCropPlansCompanion(
           plotCode: drift.Value(plotCode),
           season: drift.Value(e.key),
@@ -2344,9 +3342,20 @@ class SessionService extends GetxService {
         )) {
           continue;
         }
+        final err = e.lastError ?? '';
+        final payload = _payloadOf(e);
         fromOutbox.add(PendingItem(
           _iconForOutbox(e.entity),
           await _labelForOutbox(db, e, producerSession: producerSession),
+          mutationId: e.clientMutationId,
+          unsure: _isUnsureOutboxError(err) &&
+              e.entity != 'producer' &&
+              e.entity != 'dossier',
+          photoIssue: err.contains('PHOTO:'),
+          dossierConfirm: err.contains('DOSSIER_CONFIRM'),
+          clientCode: '${payload['clientCode'] ?? ''}'.trim().isEmpty
+              ? null
+              : '${payload['clientCode']}',
         ));
       }
       final outboxLabels = {for (final p in fromOutbox) p.label};
@@ -2362,6 +3371,7 @@ class SessionService extends GetxService {
       ]);
       final sentRows = await db.recentSentOutbox();
       final sentItems = <PendingItem>[];
+      final seenCampaigns = <String>{};
       for (final e in sentRows) {
         if (!await db.outboxVisibleTo(
           entry: e,
@@ -2370,12 +3380,46 @@ class SessionService extends GetxService {
         )) {
           continue;
         }
+        if (e.entity == 'me_campaign') {
+          final payload = _payloadOf(e);
+          final body = _bodyOf(payload);
+          final key =
+              '${body['name'] ?? payload['name'] ?? payload['id'] ?? payload['localId'] ?? e.clientMutationId}'
+                  .trim()
+                  .toLowerCase();
+          if (key.isNotEmpty && !seenCampaigns.add(key)) continue;
+        }
         sentItems.add(PendingItem(
           _iconForOutbox(e.entity),
           await _readableOutboxLabel(db, e),
         ));
       }
       recentSent.assignAll(sentItems);
+      final refusedRows = await db.recentRefusedOutbox();
+      final refusedItems = <PendingItem>[];
+      for (final e in refusedRows) {
+        if (!await db.outboxVisibleTo(
+          entry: e,
+          producerSession: producerSession,
+          accountId: account,
+        )) {
+          continue;
+        }
+        final label = await _readableOutboxLabel(db, e);
+        final why = (e.lastError ?? '').trim();
+        final editable = OutboxService.refusableInQueue(e);
+        refusedItems.add(PendingItem(
+          _iconForOutbox(e.entity),
+          why.isEmpty ? label : '$label · $why',
+          mutationId: editable ? e.clientMutationId : null,
+          refusedEdit: editable,
+          fixTarget: editable ? refusedFixTarget(e) : null,
+          clientCode: '${_payloadOf(e)['clientCode'] ?? ''}'.trim().isEmpty
+              ? null
+              : '${_payloadOf(e)['clientCode']}',
+        ));
+      }
+      recentRefused.assignAll(refusedItems);
     } catch (e) {
       debugPrint('[ERROR][SessionService.refreshPendingFromOutbox] $e');
     }
@@ -2383,7 +3427,12 @@ class SessionService extends GetxService {
 
   /// Libellés mémoire déjà représentés par la file outbox (FR historique + i18n).
   bool _mirrorsOutboxPending(String label) {
-    const historical = ['Nouvelle fiche', 'Parcelle'];
+    const historical = [
+      'Nouvelle fiche',
+      'Parcelle',
+      'CNI recto + verso',
+      'Modification · ',
+    ];
     if (historical.any(label.startsWith)) return true;
     const keys = [
       'offline.label.producerCreate',
@@ -2414,26 +3463,54 @@ class SessionService extends GetxService {
         await db.isProducerScopedOutbox(e)) {
       return '$base · ${'offline.awaitAccount'.tr}';
     }
-    if (e.status == 'dead' || e.status == 'error') {
+    if (e.status == 'dead' ||
+        e.status == 'error' ||
+        (e.lastError ?? '').contains('DOSSIER_ASK_COOP') ||
+        (e.lastError ?? '').contains('DOSSIER_CONFIRM') ||
+        (e.lastError ?? '').contains('PHOTO:')) {
       final hint = _humanOutboxError(e);
       return hint.isEmpty ? base : '$base · $hint';
     }
     return base;
   }
 
+  bool _isUnsureOutboxError(String raw) =>
+      raw.contains('UNSURE_ALREADY_EXISTS') ||
+      raw.contains('alreadyExistsUnsure') ||
+      raw.contains('sans nouvel envoi automatique');
+
   String _humanOutboxError(OutboxEntry e) {
     final raw = e.lastError ?? '';
-    if (raw.contains('alreadyExistsUnsure') ||
+    if (raw.contains('DOSSIER_ASK_COOP')) {
+      return 'offline.dossierAskCoop'.tr;
+    }
+    if (raw.contains('DOSSIER_CONFIRM')) {
+      return 'offline.dossierConfirm'.tr;
+    }
+    if (_isUnsureOutboxError(raw) ||
         raw.contains('CAMPAIGN_EXISTS') ||
         raw.contains('PLAN_EXISTS') ||
         raw.contains('409')) {
       return 'offline.alreadyExistsUnsure'.tr;
     }
+    if (raw.contains('PHOTO:')) {
+      return raw
+          .replaceFirst(RegExp(r'^attempt=\d+\|'), '')
+          .replaceFirst(RegExp(r'^(Bad state:\s*)+'), '')
+          .replaceFirst('PHOTO: ', '');
+    }
     if (e.status == 'dead') return 'sync.dead'.tr;
-    if (e.status == 'error') return 'sync.error'.tr;
-    final cleaned = raw.replaceFirst(RegExp(r'^attempt=\d+\|'), '');
+    final cleaned = raw
+        .replaceFirst(RegExp(r'^attempt=\d+\|'), '')
+        .replaceFirst(RegExp(r'^(Bad state:\s*)+'), '');
+    final technical = cleaned.trim().isEmpty ||
+        cleaned.contains('ApiException') ||
+        cleaned.contains('HTTP_') ||
+        cleaned.startsWith('WAIT:');
+    // Motif lisible du serveur : le montrer plutôt que « Envoi en erreur ».
+    if (e.status == 'error') return technical ? 'sync.error'.tr : cleaned;
     if (cleaned.contains('ApiException') || cleaned.contains('HTTP_')) {
-      return e.status == 'dead' ? 'sync.dead'.tr : 'sync.error'.tr;
+      return 'sync.error'.tr;
     }
     return cleaned;
   }
@@ -2533,12 +3610,78 @@ class SessionService extends GetxService {
         tenantId: _activeTenantId,
         accountId: producerAccountId,
         includeUnassigned: true);
+    final claimedLocal = <String>{};
+    final attemptedPlots = await _attemptedOwnPlotIds();
     for (final m in items) {
       final remoteId = '${m['id'] ?? ''}';
       if (remoteId.isEmpty) continue;
       final code = '${m['code'] ?? remoteId}';
-      final byRemote = rows.where((r) => r.remoteId == remoteId).firstOrNull;
-      if (byRemote != null && byRemote.syncStatus != 'synced') continue;
+      var byRemote = rows.where((r) => r.remoteId == remoteId).firstOrNull;
+      // Au redémarrage, la parcelle déjà reçue n'a pas encore d'id local.
+      // On la rattache au relevé en attente si le rapprochement est unique.
+      if (byRemote == null) {
+        final areaRaw =
+            m['areaHa'] ?? m['declaredAreaHa'] ?? m['cultivatedAreaHa'];
+        final haGuess = areaRaw is num
+            ? areaRaw.toDouble()
+            : double.tryParse('$areaRaw') ?? 0;
+        final pending = [
+          for (final r in rows)
+            if ((r.remoteId == null || r.remoteId!.isEmpty) &&
+                r.syncStatus != 'synced' &&
+                r.origin != 'server' &&
+                !claimedLocal.contains(r.clientId) &&
+                attemptedPlots.contains(r.clientId) &&
+                (r.areaHa - haGuess).abs() < 0.0001)
+              r
+        ];
+        final knownRemote = {
+          for (final r in rows)
+            if (r.remoteId != null && r.remoteId!.isNotEmpty) r.remoteId!
+        };
+        final unmatchedSameArea = [
+          for (final other in items)
+            if (!knownRemote.contains('${other['id'] ?? ''}') &&
+                ((((other['areaHa'] ?? other['declaredAreaHa']) as num?)
+                                    ?.toDouble() ??
+                                -1) -
+                            haGuess)
+                        .abs() <
+                    0.0001)
+              other
+        ];
+        final landmark = '${m['landmark'] ?? ''}'.trim();
+        final pendingByMark = [
+          for (final r in pending)
+            if (landmark.isNotEmpty &&
+                (landmark == r.code || landmark == (r.label ?? '')))
+              r
+        ];
+        LocalPlot? chosen;
+        if (pendingByMark.length == 1) {
+          chosen = pendingByMark.first;
+        } else if (pending.length == 1 && unmatchedSameArea.length == 1) {
+          // Surface unique parmi les ids apparus depuis l'envoi, pas une ancienne.
+          final before = await _knownBeforePlotIds(pending.first.clientId);
+          if (before != null && !before.contains(remoteId)) {
+            chosen = pending.first;
+          }
+        }
+        if (chosen != null) {
+          claimedLocal.add(chosen.clientId);
+          await Get.find<AppDatabase>().markPlotSent(
+            chosen.clientId,
+            remoteId,
+            accountId: chosen.accountId,
+          );
+          byRemote = chosen;
+        }
+      }
+      final justMerged =
+          byRemote != null && claimedLocal.contains(byRemote.clientId);
+      if (!justMerged && byRemote != null && byRemote.syncStatus != 'synced') {
+        continue;
+      }
       final localSurvey = byRemote != null && _originOf(byRemote) != 'server';
       final area = m['areaHa'] ?? m['declaredAreaHa'] ?? m['cultivatedAreaHa'];
       final ha = area is num ? area.toDouble() : double.tryParse('$area') ?? 0;
@@ -2590,6 +3733,49 @@ class SessionService extends GetxService {
     await hydrateLocalPlots();
   }
 
+  /// Relevés producteur dont l'envoi a déjà été tenté (réponse peut-être perdue).
+  Future<Set<String>> _attemptedOwnPlotIds() async {
+    if (!Get.isRegistered<AppDatabase>()) return {};
+    final ids = <String>{};
+    try {
+      for (final e in await Get.find<AppDatabase>().unfinishedOutbox()) {
+        if (e.entity != 'plot' || e.operation != 'create') continue;
+        final payload = jsonDecode(e.payloadJson);
+        if (payload is! Map) continue;
+        if ('${payload['ownerClientId'] ?? ''}' != 'MOI') continue;
+        final attempted = payload['_sendAttempted'] == true ||
+            e.attempts > 0 ||
+            (e.lastError ?? '').trim().isNotEmpty;
+        if (!attempted) continue;
+        final clientId = '${payload['clientId'] ?? ''}'.trim();
+        if (clientId.isNotEmpty) ids.add(clientId);
+      }
+    } catch (e) {
+      debugPrint('[ERROR][SessionService._attemptedOwnPlotIds] $e');
+    }
+    return ids;
+  }
+
+  /// Ids déjà sur le serveur avant le premier envoi de ce relevé.
+  Future<List<String>?> _knownBeforePlotIds(String clientId) async {
+    if (!Get.isRegistered<AppDatabase>()) return null;
+    try {
+      for (final e in await Get.find<AppDatabase>().unfinishedOutbox()) {
+        if (e.entity != 'plot' || e.operation != 'create') continue;
+        final payload = jsonDecode(e.payloadJson);
+        if (payload is! Map) continue;
+        if ('${payload['clientId'] ?? ''}' != clientId) continue;
+        if (payload['_knownBeforeUnknown'] == true) return null;
+        final raw = payload['_knownBeforeIds'];
+        if (raw is List) return [for (final x in raw) '$x'];
+        return null;
+      }
+    } catch (e) {
+      debugPrint('[ERROR][SessionService._knownBeforePlotIds] $e');
+    }
+    return null;
+  }
+
   /// Après flush outbox plot : rattache `remoteId` Drift + mémoire.
   void reconcilePlotCreate({
     required String clientId,
@@ -2611,7 +3797,8 @@ class SessionService extends GetxService {
       if (i < 0) continue;
       final updated = list[i].withRemoteId(remoteId);
       plots[entry.key] = [
-        for (var k = 0; k < list.length; k++) k == i ? updated : list[k]
+        for (var k = 0; k < list.length; k++)
+          if (k == i) updated else if (list[k].remoteId != remoteId) list[k]
       ];
       pending.removeWhere((x) =>
           x.label.contains(list[i].code) && x.label.startsWith('Parcelle'));
@@ -2731,9 +3918,9 @@ class SessionService extends GetxService {
             'name': 'Parcelle ${stored.code}',
             'areaHa': double.parse(stored.areaHa.toStringAsFixed(4)),
             if (owner.village.isNotEmpty) 'village': owner.village,
-            if (stored.lat != null) 'lat': stored.lat,
-            if (stored.lng != null) 'lng': stored.lng,
-            if (contour != null && contour.length >= 3) 'contour': contour,
+            if (realFix) 'lat': stored.lat,
+            if (realFix) 'lng': stored.lng,
+            if (gps) 'contour': contour,
           };
     final path = isOwn
         ? '/me/plots'
@@ -2778,30 +3965,54 @@ class SessionService extends GetxService {
             stored.localId, 'syncing',
             accountId: plotAccount);
       }
-      final data = await Get.find<ApiClient>()
-          .post(path, body: isOwn ? plotBodyForApi(body) : body);
-      final id = data is Map ? data['id']?.toString() : null;
-      if (id != null) {
-        reconcilePlotCreate(
-            clientId: stored.localId, remoteId: id, accountId: plotAccount);
-        // Marque l’entrée outbox fraîche comme envoyée (évite double POST).
-        await _markLatestPlotOutboxSent(mutationId);
+      Future<String?> post() async {
+        final data = await Get.find<ApiClient>()
+            .post(path, body: isOwn ? plotBodyForApi(body) : body);
+        final id = data is Map ? data['id']?.toString() : null;
+        if (id != null) {
+          reconcilePlotCreate(
+              clientId: stored.localId, remoteId: id, accountId: plotAccount);
+          if (Get.isRegistered<OutboxService>()) {
+            await Get.find<OutboxService>().updatePayload(mutationId, {
+              ...payload,
+              'plotRemoteId': id,
+            });
+          }
+          // Marque l’entrée outbox fraîche comme envoyée (évite double POST).
+          await _markLatestPlotOutboxSent(mutationId);
+        }
+        return id;
+      }
+
+      if (!Get.isRegistered<OutboxService>()) return await post();
+      final outbox = Get.find<OutboxService>();
+      var posted = false;
+      final id = await outbox.sendCreateDirect(mutationId, () {
+        posted = true;
+        return post();
+      });
+      if (!posted) {
+        lastSyncError.value =
+            'Pas de réseau : la parcelle est gardée sur le téléphone.';
       }
       return id;
     } on ApiException catch (e) {
       debugPrint('[ERROR][SessionService.sendPlot] $e');
       if (Get.isRegistered<AppDatabase>()) {
         await Get.find<AppDatabase>().setPlotSyncStatus(
-            stored.localId, e.isNetwork ? 'pending' : 'error',
+            stored.localId, e.isRetryable ? 'pending' : 'error',
             accountId: isOwn ? producerAccountId : '');
       }
       lastSyncError.value = e.code == 'NOT_FOUND'
           ? 'Envoi parcelle pas encore disponible sur le serveur. Gardée en local.'
-          : e.isNetwork
+          : e.isRetryable
               ? 'Pas de réseau : la parcelle est gardée sur le téléphone.'
               : e.userMessage;
-      if (!e.isNetwork && e.code != 'NOT_FOUND' && e.code != 'NETWORK') {
+      if (!e.isRetryable && e.code != 'NOT_FOUND' && e.code != 'NETWORK') {
         rethrow;
+      }
+      if (Get.isRegistered<OutboxService>()) {
+        Get.find<OutboxService>().retryAfterPanne();
       }
       return null;
     }
@@ -2888,11 +4099,16 @@ class SessionService extends GetxService {
       return;
     }
     try {
-      await Get.find<ApiClient>().post(path);
-      await persistLocalPlot(owner, updated, syncStatus: 'synced');
-      await _markOutboxSent(mutationId);
+      // Sous le verrou de l'entrée : jamais en même temps que la file.
+      final sent = !Get.isRegistered<OutboxService>()
+          ? await Get.find<ApiClient>().post(path).then((_) => true)
+          : await Get.find<OutboxService>()
+              .sendOpen(mutationId, (_) => Get.find<ApiClient>().post(path));
+      if (sent) {
+        await persistLocalPlot(owner, updated, syncStatus: 'synced');
+      }
     } on ApiException catch (e) {
-      if (e.isNetwork || e.code == 'NETWORK') {
+      if (e.isRetryable) {
         lastSyncError.value = 'offline.kept'.tr;
         return;
       }
@@ -3040,8 +4256,16 @@ class SessionService extends GetxService {
     ];
     cropPlans[plotCode] = {
       for (final e in perSeason.entries)
-        if (e.value.isNotEmpty) e.key: [for (final c in e.value) c.copy()],
+        if (e.value.isNotEmpty)
+          e.key: [
+            for (final c in e.value)
+              c.copy()..seasonYear = c.seasonYear ?? DateTime.now().year
+          ],
     };
+    for (final e in cropPlans[plotCode]!.entries) {
+      (cropSeasonYears[plotCode] ??= {})[e.key] =
+          e.value.first.seasonYear ?? DateTime.now().year;
+    }
     cropsToday.value++;
     _removedCrops = before;
     refreshTodoCount();
@@ -3115,52 +4339,88 @@ class SessionService extends GetxService {
       return;
     }
 
-    final api = Get.find<ApiClient>();
     try {
-      final keep = {
-        for (final l in cropPlans[plotCode]?.values ?? const <List<Crop>>[])
-          for (final c in l) c.remoteId
-      };
-      for (final c in removed) {
-        if (c.remoteId != null && !keep.contains(c.remoteId)) {
-          await api.request('DELETE', '/producers/$pid/crops/${c.remoteId}');
-        }
+      // Même chemin que la file, sous le verrou de l'entrée : jamais deux
+      // envois des mêmes cultures en même temps.
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>()
+            .dispatchNow('crops:$plotCode', dropOnRefusal: false);
+      } else {
+        await _postCropsDirect(pid, plotId, plotCode, removed);
       }
       _removedCrops = const [];
-      final plan = cropPlans[plotCode] ?? const <int, List<Crop>>{};
-      for (final e in plan.entries) {
-        for (final c in e.value) {
-          final body = {
-            'name': c.name,
-            if (c.variety.isNotEmpty) 'variety': c.variety,
-            'season': _seasonLabels[e.key],
-            'sharePct': c.share,
-          };
-          if (c.remoteId == null) {
-            final data = await api.post('/producers/$pid/crops',
-                body: {...body, 'plotId': plotId}) as Map<String, dynamic>;
-            c.remoteId = data['id'].toString();
-          } else {
-            await api.patch('/producers/$pid/crops/${c.remoteId}', body: body);
-          }
-        }
-      }
       await persistCropPlans(owner, plotCode, syncStatus: 'synced');
       await markCropsSynced(plotCode);
       await _markCropsOutboxSent(plotCode);
       lastSyncError.value = null;
       pending.removeWhere((x) => x.label.startsWith('Cultures déclarées'));
+    } on StateError catch (e) {
+      debugPrint('[SessionService._pushCrops] $e');
+      lastSyncError.value = 'offline.cropsWait'.tr;
     } on ApiException catch (e) {
       debugPrint('[ERROR][SessionService._pushCrops] $e');
       lastSyncError.value = e.code == 'NOT_FOUND'
           ? 'offline.cropsWait'.tr
-          : e.isNetwork
+          : e.isRetryable
               ? 'offline.kept'.tr
               : e.userMessage;
-      if (e.code != 'NOT_FOUND' && e.code != 'NETWORK' && !e.isNetwork) {
+      if (e.code != 'NOT_FOUND' && e.code != 'NETWORK' && !e.isRetryable) {
         rethrow;
       }
     }
+  }
+
+  /// Sans file (tests isolés) : envoi direct des cultures.
+  Future<void> _postCropsDirect(
+      String pid, String plotId, String plotCode, List<Crop> removed) async {
+    final api = Get.find<ApiClient>();
+    final keep = {
+      for (final l in cropPlans[plotCode]?.values ?? const <List<Crop>>[])
+        for (final c in l) c.remoteId
+    };
+    for (final c in removed) {
+      if (c.remoteId != null && !keep.contains(c.remoteId)) {
+        await api.request('DELETE', '/producers/$pid/crops/${c.remoteId}');
+      }
+    }
+    final plan = cropPlans[plotCode] ?? const <int, List<Crop>>{};
+    for (final e in plan.entries) {
+      for (final c in e.value) {
+        final body = {
+          'name': c.name,
+          if (c.variety.isNotEmpty) 'variety': c.variety,
+          'season': _seasonLabels[e.key],
+          'sharePct': c.share,
+        };
+        if (c.remoteId == null) {
+          final data = await api.post('/producers/$pid/crops',
+              body: {...body, 'plotId': plotId}) as Map<String, dynamic>;
+          c.remoteId = data['id'].toString();
+        } else {
+          await api.patch('/producers/$pid/crops/${c.remoteId}', body: body);
+        }
+      }
+    }
+  }
+
+  /// Culture créée sur le serveur par la file : son id est gardé (mémoire et
+  /// téléphone), un prochain envoi la modifie au lieu de la recréer.
+  Future<void> rememberCropRemoteId({
+    required String ownerClientId,
+    required String plotCode,
+    required int season,
+    required String name,
+    required String variety,
+    required String remoteId,
+  }) async {
+    final list = cropPlans[plotCode]?[season];
+    final crop = list?.firstWhereOrNull(
+        (c) => c.remoteId == null && c.name == name && c.variety == variety);
+    if (crop == null) return;
+    crop.remoteId = remoteId;
+    cropPlans.refresh();
+    final owner = producers.firstWhereOrNull((p) => p.code == ownerClientId);
+    if (owner != null) await persistCropPlans(owner, plotCode);
   }
 
   Map<String, dynamic> _cropsPayload(
@@ -3170,6 +4430,10 @@ class SessionService extends GetxService {
     List<Crop> removed,
   ) {
     final plan = cropPlans[plotCode] ?? const <int, List<Crop>>{};
+    final kept = {
+      for (final l in plan.values)
+        for (final c in l) c.remoteId
+    };
     return {
       'plotCode': plotCode,
       'plotClientId': plot?.localId ?? plotCode,
@@ -3178,7 +4442,7 @@ class SessionService extends GetxService {
       if (owner.remoteId != null) 'ownerRemoteId': owner.remoteId,
       'removed': [
         for (final c in removed)
-          if (c.remoteId != null) c.remoteId,
+          if (c.remoteId != null && !kept.contains(c.remoteId)) c.remoteId,
       ],
       'crops': [
         for (final e in plan.entries)
@@ -3280,7 +4544,7 @@ class SessionService extends GetxService {
     } on ApiException catch (e) {
       debugPrint('[ERROR][SessionService.submitCorrection] $e');
       lastSyncError.value = e.userMessage;
-      if (!e.isNetwork) rethrow;
+      if (!e.isRetryable) rethrow;
     }
   }
 
@@ -3294,7 +4558,9 @@ class SessionService extends GetxService {
     try {
       final raw = jsonDecode(e.payloadJson);
       if (raw is Map) return Map<String, dynamic>.from(raw);
-    } catch (_) {}
+    } catch (_) {
+      // Payload illisible : on ignore cette ligne, sans bloquer la file.
+    }
     return {};
   }
 
@@ -3312,7 +4578,11 @@ class SessionService extends GetxService {
         'me_plan' => 'plan',
         'dossier' || 'dossier_document' => 'dossier',
         'me_campaign' => 'campaign',
-        'me_producer' || 'me_piece' || 'producer' => 'record',
+        'me_producer' ||
+        'me_piece' ||
+        'producer' ||
+        'producer_piece' =>
+          'record',
         'commerce' => 'commerce',
         'correction' || 'me_correction' => 'correction',
         _ => 'other',
@@ -3321,9 +4591,110 @@ class SessionService extends GetxService {
   String _outboxTypeLabel(OutboxEntry e) =>
       'offline.type.${_outboxTypeKey(e.entity)}'.tr;
 
+  /// Libellé Sync d'un envoi direct à l'API (prix, opération, profil…).
+  static String? httpOutboxLabel(
+      String method, String path, Map<String, dynamic> body,
+      {String? filePath}) {
+    final m = method.toUpperCase();
+    String cap(String s) =>
+        s.isEmpty ? s : s[0].toUpperCase() + s.substring(1).toLowerCase();
+    String text(Object? v) => '${v ?? ''}'.trim();
+    if (path == '/commercial/prices' && m == 'POST') {
+      final product = text(body['product']);
+      return product.isEmpty ? 'Prix' : 'Prix · $product';
+    }
+    if (RegExp(r'^/commercial/prices/[^/]+/cancel$').hasMatch(path)) {
+      return 'Annulation · prix';
+    }
+    if (path == '/agronomy/operations' && m == 'POST') {
+      final kind = text(body['kind']);
+      return kind.isEmpty ? 'Opération' : 'Opération · ${cap(kind)}';
+    }
+    if (path.startsWith('/agronomy/operations/')) {
+      if (filePath != null) return 'Opération · photo';
+      if (m == 'DELETE') return 'Opération · suppression';
+      return 'Opération · note';
+    }
+    if (path == '/agronomy/campaigns' && m == 'POST') {
+      final name = text(body['name']);
+      return name.isEmpty ? 'Campagne' : 'Campagne · $name';
+    }
+    if (path == '/agronomy/plans' && m == 'POST') {
+      final campaign = text(body['campaign']);
+      return campaign.isEmpty ? 'Plan' : 'Plan · $campaign';
+    }
+    if (path == '/me') return 'Profil';
+    if (path == '/users/me/preferences') return 'Préférences';
+    if (RegExp(r'^/dossiers/[^/]+/submit$').hasMatch(path)) {
+      return 'Dossier · soumission';
+    }
+    if (path.startsWith('/dossiers/')) {
+      if (m == 'DELETE') return 'Pièce retirée';
+      if (filePath != null) return 'Pièce du dossier';
+    }
+    return null;
+  }
+
+  /// Écran où corriger une saisie refusée (Sync › « Corriger »).
+  String? refusedFixTarget(OutboxEntry e) {
+    final payload = _payloadOf(e);
+    if (e.entity == 'http') {
+      final path = '${payload['path'] ?? ''}';
+      if (path.startsWith('/commercial/prices')) return 'prices';
+      if (path.startsWith('/agronomy/operations')) return 'operations';
+      if (path.startsWith('/agronomy/')) return 'assist';
+      if (path == '/me') return 'profile';
+      if (path == '/users/me/preferences') return 'settings';
+      final dossier = RegExp(r'^/dossiers/([^/]+)').firstMatch(path);
+      if (dossier != null) return 'dossier:${dossier.group(1)}';
+      return null;
+    }
+    final code = '${payload['clientCode'] ?? payload['ownerClientId'] ?? ''}';
+    return switch (e.entity) {
+      'producer' ||
+      'producer_piece' ||
+      'correction' =>
+        code.isEmpty || code == 'MOI' ? null : 'producer:$code',
+      'plot' =>
+        code.isEmpty || code == 'MOI' ? 'myPlots' : 'producerPlots:$code',
+      'dossier' || 'dossier_document' => 'myDossier',
+      'me_producer' || 'me_piece' || 'me_correction' => 'fiche',
+      'me_campaign' => 'campaigns',
+      'me_plan' => 'plans',
+      'me_expense' || 'me_sale' => 'finances',
+      _ => null,
+    };
+  }
+
   Future<String> _readableOutboxLabel(AppDatabase db, OutboxEntry e) async {
     final payload = _payloadOf(e);
     final body = _bodyOf(payload);
+    if (e.entity == 'http') {
+      final method = '${payload['method'] ?? e.operation}';
+      final path = '${payload['path'] ?? ''}';
+      if (isDossierDraftPut(method, path)) {
+        final draft = draftFromPutBody(payload['body']);
+        var detail =
+            '${payload['firstName'] ?? body['firstName'] ?? draft['firstName'] ?? ''} ${payload['lastName'] ?? body['lastName'] ?? draft['lastName'] ?? ''}'
+                .trim();
+        if (detail.isEmpty) {
+          final id = dossierIdFromPutPath(path);
+          if (id != null) {
+            final cached = await ReadCache.load('tech_dossier_$id');
+            if (cached is Map && cached['dossier'] is Map) {
+              final d = cached['dossier'] as Map;
+              final dft = d['draft'] is Map ? d['draft'] as Map : d;
+              detail =
+                  '${dft['firstName'] ?? ''} ${dft['lastName'] ?? ''}'.trim();
+            }
+          }
+        }
+        return detail.isEmpty ? 'Dossier' : 'Dossier · $detail';
+      }
+      final named = httpOutboxLabel(method, path, body,
+          filePath: payload['filePath'] as String?);
+      if (named != null) return named;
+    }
     final type = _outboxTypeLabel(e);
     String detail = '';
     switch (e.entity) {
@@ -3342,19 +4713,21 @@ class SessionService extends GetxService {
           detail = detail.isEmpty ? reason : '$detail, $reason';
         }
       case 'plot':
-        detail =
-            '${body['name'] ?? payload['plotCode'] ?? payload['plotClientId'] ?? payload['clientId'] ?? ''}'
-                .trim();
+        final id =
+            '${payload['clientId'] ?? payload['plotClientId'] ?? ''}'.trim();
+        final plot = id.isEmpty
+            ? null
+            : await db.plotByClientIdForAccount(id,
+                accountId:
+                    e.accountId.isEmpty ? producerAccountId : e.accountId);
+        detail = (plot?.code ?? payload['plotCode'] ?? '').toString().trim();
         if (detail.isEmpty) {
-          final id =
-              '${payload['plotClientId'] ?? payload['clientId'] ?? ''}'.trim();
-          final plot = id.isEmpty
-              ? null
-              : await db.plotByClientIdForAccount(id,
-                  accountId:
-                      e.accountId.isEmpty ? producerAccountId : e.accountId);
-          detail = (plot?.label ?? plot?.code ?? id).trim();
+          final name = '${body['name'] ?? ''}'.trim();
+          detail = name.startsWith('Parcelle ')
+              ? name.substring('Parcelle '.length)
+              : name;
         }
+        if (detail.isEmpty) detail = (plot?.label ?? '').trim();
       case 'crops':
         final crops = payload['crops'];
         if (crops is List && crops.isNotEmpty) {
@@ -3371,7 +4744,9 @@ class SessionService extends GetxService {
         detail = '${body['campaign'] ?? payload['campaign'] ?? ''}'.trim();
       case 'dossier':
         final draft = payload['draft'];
-        if (draft is Map) {
+        detail =
+            '${payload['firstName'] ?? ''} ${payload['lastName'] ?? ''}'.trim();
+        if (detail.isEmpty && draft is Map) {
           detail =
               '${draft['firstName'] ?? ''} ${draft['lastName'] ?? ''}'.trim();
         }
@@ -3384,10 +4759,26 @@ class SessionService extends GetxService {
         detail = '${body['name'] ?? payload['name'] ?? ''}'.trim();
       case 'me_producer':
         detail = body.keys.take(3).join(', ');
+      case 'producer' when e.operation == 'update':
+        final owner = producerForAnyCode('${payload['clientCode'] ?? ''}',
+            remoteId: '${payload['remoteId'] ?? ''}');
+        final name = owner?.name ??
+            '${payload['clientCode'] ?? payload['remoteId'] ?? ''}'.trim();
+        // Même libellé que la ligne locale : une seule ligne dans Sync.
+        return name.isEmpty ? 'Modification' : 'Modification · $name';
       case 'producer':
         detail =
             '${payload['firstName'] ?? ''} ${payload['lastName'] ?? payload['clientCode'] ?? ''}'
                 .trim();
+      case 'producer_piece':
+        final code = '${payload['clientCode'] ?? ''}'.trim();
+        final remote = '${payload['remoteId'] ?? ''}'.trim();
+        final owner = producerForAnyCode(code, remoteId: remote);
+        detail = owner?.name ?? (code.isNotEmpty ? code : remote);
+        final kind = '${payload['kind'] ?? ''}'.trim();
+        if (kind.isNotEmpty) {
+          detail = detail.isEmpty ? kind : '$detail · $kind';
+        }
       case 'commerce':
         detail = '${body['label'] ?? payload['label'] ?? ''}'.trim();
       case 'correction':

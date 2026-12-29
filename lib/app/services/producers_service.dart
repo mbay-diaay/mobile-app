@@ -1,8 +1,12 @@
+import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 
+import '../data/mock_data.dart';
 import 'api_client.dart';
 import 'api_config.dart';
+import 'dossier_put.dart';
 import 'network_service.dart';
+import 'partial_patch.dart';
 
 /// Appels API producteurs — création **uniquement** via `POST /dossiers` (choix A Aldrich).
 class ProducersService extends GetxService {
@@ -93,7 +97,9 @@ class ProducersService extends GetxService {
     try {
       final me = await _client.get('/me');
       if (me is Map && me['scoopId'] != null) return me['scoopId'].toString();
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[ERROR][ProducersService._scoopId] $e');
+    }
     return null;
   }
 
@@ -148,12 +154,13 @@ class ProducersService extends GetxService {
   }) async {
     await _client.patch('/producers/$producerId', body: {
       if (orgId != null && orgId.isNotEmpty) 'orgId': orgId,
-      if (cni != null && cni.isNotEmpty) 'cni': cni,
+      if (isCompleteCni(cni)) 'cni': '$cni'.replaceAll(RegExp(r'\D'), ''),
       if (birthDate != null) 'birthDate': birthDate,
       if (firstName != null) 'firstName': firstName,
       if (lastName != null) 'lastName': lastName,
       if (village != null) 'village': village,
-      if (phone != null && phone.isNotEmpty) 'phone': _normalizePhone(phone),
+      if (phone != null && phone.isNotEmpty && !isMaskedPhone(phone))
+        'phone': _normalizePhone(phone),
       if (sex != null) 'sex': sex,
       if (age != null) 'age': age,
       if (status != null) 'status': status,
@@ -183,6 +190,65 @@ class ProducersService extends GetxService {
       _client.postFile('/producers/$producerId/pieces', filePath,
           fields: {'kind': kind});
 
+  /// Tant que la fiche n'est pas validée, l'id est celui du dossier.
+  /// `POST /dossiers/:id/files`. Une fiche validée passe par `/producers`.
+  Future<void> uploadPieceForFiche(String id, String filePath,
+      {String kind = 'cni', bool ficheValidated = false}) async {
+    if (ficheValidated) {
+      await uploadCniPhoto(id, filePath, kind: kind);
+      return;
+    }
+    try {
+      final data = await _client.get('/dossiers/$id');
+      final status =
+          data is Map ? '${data['status'] ?? ''}'.trim().toLowerCase() : '';
+      if (status == 'brouillon' ||
+          status == 'complément demandé' ||
+          status.isEmpty) {
+        await uploadDossierDocument(id, filePath, kind: kind);
+        return;
+      }
+      throw const ApiException(
+        'DOSSIER_SUBMITTED',
+        'Ce dossier est déjà soumis : les photos ne peuvent plus être ajoutées.',
+        status: 409,
+      );
+    } on ApiException catch (e) {
+      if (e.code == 'DOSSIER_SUBMITTED') rethrow;
+      if (e.status == 404 ||
+          e.code == 'NOT_FOUND' ||
+          e.status == 403 ||
+          e.code == 'FORBIDDEN') {
+        await uploadCniPhoto(id, filePath, kind: kind);
+        return;
+      }
+      rethrow;
+    }
+  }
+
+  /// Soumet un dossier encore en brouillon, après reprise des photos.
+  Future<void> submitIfDraft(String id, {bool ficheValidated = false}) async {
+    if (ficheValidated) return;
+    try {
+      final data = await _client.get('/dossiers/$id');
+      final status =
+          data is Map ? '${data['status'] ?? ''}'.trim().toLowerCase() : '';
+      if (status.isEmpty ||
+          status == 'brouillon' ||
+          status == 'complément demandé') {
+        await submit(id);
+      }
+    } on ApiException catch (e) {
+      if (e.status == 404 ||
+          e.code == 'NOT_FOUND' ||
+          e.status == 403 ||
+          e.code == 'FORBIDDEN') {
+        return;
+      }
+      rethrow;
+    }
+  }
+
   /// Retire la photo du producteur (`DELETE /producers/:id/photo`).
   Future<void> deletePhoto(String producerId) =>
       _client.request('DELETE', '/producers/$producerId/photo');
@@ -190,6 +256,16 @@ class ProducersService extends GetxService {
   /// Retire une pièce de la fiche (le serveur la garde, retirée, dans l'audit).
   Future<void> deletePiece(String producerId, String documentId) =>
       _client.request('DELETE', '/producers/$producerId/pieces/$documentId');
+
+  /// Fiche déjà dans l'annuaire : les pièces vont sur `/producers`, sans lire le dossier.
+  static bool looksValidated(Producer? p, String id) {
+    if (p == null || p.remoteId != id) return false;
+    if (p.isNew) return false;
+    if (p.dossierId != null && p.dossierId == id) return false;
+    final st = (p.status ?? '').trim().toLowerCase();
+    if (st == 'brouillon' || st == 'complément demandé') return false;
+    return st.isNotEmpty || p.code.startsWith('PR-');
+  }
 
   static String _normalizePhone(String raw) {
     final digits = raw.replaceAll(RegExp(r'\D'), '');

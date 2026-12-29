@@ -2,6 +2,7 @@ import 'package:get/get.dart';
 
 import 'api_client.dart';
 import 'api_config.dart';
+import 'dossier_put.dart';
 
 /// Routes technicien hors annuaire (dossiers, prix, opérations, agro) — spec application-mobile.
 class TechnicianApiService extends GetxService {
@@ -47,7 +48,7 @@ class TechnicianApiService extends GetxService {
     String id,
     Map<String, dynamic> draft,
   ) async {
-    final data = await _client.put('/dossiers/$id', body: {'draft': draft});
+    final data = await putDossierDraft(_client, id, draft);
     return Map<String, dynamic>.from(data as Map? ?? {});
   }
 

@@ -252,8 +252,22 @@ class Plan {
   final List<PlanLine> lines;
 
   /// Ce plan appartient-il à cette campagne ? (id d'abord, sinon le nom)
-  bool isFor(Campaign c) =>
-      campaignId.isNotEmpty ? campaignId == c.id : campaign == c.name;
+  /// Un id local encore en mémoire est rapproché de l'id serveur connu.
+  bool isFor(Campaign c) {
+    if (campaignId.isNotEmpty) {
+      if (campaignId == c.id) return true;
+      if (Get.isRegistered<SessionService>()) {
+        final mapped = Get.find<SessionService>().remoteIdOf(campaignId);
+        if (mapped != null && mapped == c.id) return true;
+        final campaignMapped = Get.find<SessionService>().remoteIdOf(c.id);
+        if (campaignMapped != null && campaignMapped == campaignId) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return campaign == c.name;
+  }
 
   double get areaHa => lines.fold(0, (s, l) => s + l.areaHa);
 }
@@ -331,6 +345,38 @@ class ExpenseRefusalNotice {
       };
 }
 
+/// Vente refusée à l'envoi : quantité, culture, raison, saisie à corriger.
+class SaleRefusalNotice {
+  const SaleRefusalNotice({
+    required this.amount,
+    required this.crop,
+    required this.reason,
+    required this.body,
+  });
+
+  factory SaleRefusalNotice.fromJson(Map<String, dynamic> j) =>
+      SaleRefusalNotice(
+        amount: _int(j['amount']),
+        crop: _str(j['crop']),
+        reason: _str(j['reason']),
+        body: j['body'] is Map
+            ? Map<String, dynamic>.from(j['body'] as Map)
+            : <String, dynamic>{},
+      );
+
+  final int amount;
+  final String crop;
+  final String reason;
+  final Map<String, dynamic> body;
+
+  Map<String, dynamic> toJson() => {
+        'amount': amount,
+        'crop': crop,
+        'reason': reason,
+        'body': body,
+      };
+}
+
 /// Contrôleur de l'espace producteur (partagé par les onglets et les formulaires).
 class ProducerSpace extends GetxController {
   ProducerMeService get _api => Get.find<ProducerMeService>();
@@ -384,6 +430,9 @@ class ProducerSpace extends GetxController {
   /// Détail du dernier refus (montant, culture, raison, saisie).
   final lastExpenseRefusalNotice = Rxn<ExpenseRefusalNotice>();
 
+  /// Détail du dernier refus de vente.
+  final lastSaleRefusalNotice = Rxn<SaleRefusalNotice>();
+
   /// Plan gardé après refus de période : proposer rattachement ou nouveau nom.
   final planNeedsPeriodNotice = RxnString();
 
@@ -402,6 +451,10 @@ class ProducerSpace extends GetxController {
   void clearExpenseRefusal() {
     lastExpenseRefusal.value = null;
     lastExpenseRefusalNotice.value = null;
+  }
+
+  void clearSaleRefusal() {
+    lastSaleRefusalNotice.value = null;
   }
 
   /// Heure du dernier chargement réussi depuis l'API.
@@ -498,6 +551,7 @@ class ProducerSpace extends GetxController {
         _dedupeCampaigns();
         syncHeldPlanNotice();
       }
+      await prefetchMyPlots();
       loading.value = false;
       loadedOnce.value = true;
       return;
@@ -524,7 +578,10 @@ class ProducerSpace extends GetxController {
       ];
       final keepCamps = [
         for (final c in campaigns)
-          if (c.id.startsWith('local:') || pendingLocal.contains(c.id)) c
+          if (c.id.startsWith('local:') ||
+              pendingLocal.contains(c.id) ||
+              pendingLocal.contains('me-campaign-status:${c.id}'))
+            c
       ];
       final s = await _api.summary();
       notLinked.value = false;
@@ -541,17 +598,32 @@ class ProducerSpace extends GetxController {
       campaigns.assignAll(campaignsRaw.map(Campaign.fromJson));
       expenses.removeWhere((e) => keepExp.any((k) => k.id == e.id));
       sales.removeWhere((s) => keepSales.any((k) => k.id == s.id));
-      plans.removeWhere((p) => keepPlans.any((k) => k.id == p.id));
-      campaigns.removeWhere((c) => keepCamps.any((k) => k.id == c.id));
+      // Un plan local encore en file ne doit pas doubler celui déjà reçu,
+      // ni perdre ses cultures si la coopérative a déjà un plan.
+      final keepPlansUnique = <Plan>[];
+      for (final p in keepPlans) {
+        final i = plans.indexWhere((s) => _samePlanPeriod(p, s));
+        if (i < 0) {
+          keepPlansUnique.add(p);
+          continue;
+        }
+        plans[i] = _planWithMergedLines(plans[i], p);
+      }
+      campaigns.removeWhere((c) => keepCamps.any((k) =>
+          k.id == c.id ||
+          (Get.isRegistered<SessionService>() &&
+              Get.find<SessionService>().remoteIdOf(k.id) == c.id)));
       expenses.insertAll(0, keepExp);
       sales.insertAll(0, keepSales);
-      plans.insertAll(0, keepPlans);
+      plans.insertAll(0, keepPlansUnique);
       campaigns.insertAll(0, keepCamps);
       await _dropSentLocalMoney();
       _dedupeCampaigns();
+      _dedupePlans();
       _recomputeMoneyFromLocal();
       syncHeldPlanNotice();
       await loadFiche();
+      await prefetchMyPlots();
       lastLoad.value = DateTime.now();
       fromCache.value = false;
       if (Get.isRegistered<SessionService>()) {
@@ -566,15 +638,22 @@ class ProducerSpace extends GetxController {
         final ok = await _restoreSnapshot();
         fromCache.value = ok;
         error.value = ok ? null : 'prod.home.offlineEmpty'.tr;
+      } else if (e.isRetryable) {
+        final ok = await _restoreSnapshot();
+        fromCache.value = ok;
+        error.value =
+            e.userMessage.trim().isEmpty ? 'Indisponible' : e.userMessage;
       } else {
         error.value = e.userMessage;
       }
       if (!kReleaseMode) debugPrint('[API] ${e.debugLine}');
+      await prefetchMyPlots();
     } catch (e) {
       final ok = await _restoreSnapshot();
       fromCache.value = ok;
       error.value = ok ? null : 'Impossible de charger vos données.';
       debugPrint('[ERROR][ProducerSpace.load] $e');
+      await prefetchMyPlots();
     } finally {
       loading.value = false;
       loadedOnce.value = true;
@@ -622,6 +701,7 @@ class ProducerSpace extends GetxController {
       await _dropSentLocalMoney();
       _recomputeMoneyFromLocal();
       _dedupeCampaigns();
+      _dedupePlans();
       final refusal = m['lastExpenseRefusal'];
       if (refusal is Map) {
         lastExpenseRefusalNotice.value =
@@ -629,6 +709,13 @@ class ProducerSpace extends GetxController {
         lastExpenseRefusal.value = lastExpenseRefusalNotice.value?.reason;
       } else {
         clearExpenseRefusal();
+      }
+      final saleRefusal = m['lastSaleRefusal'];
+      if (saleRefusal is Map) {
+        lastSaleRefusalNotice.value =
+            SaleRefusalNotice.fromJson(Map<String, dynamic>.from(saleRefusal));
+      } else {
+        clearSaleRefusal();
       }
       syncHeldPlanNotice();
       await _persistSnapshotNow();
@@ -638,6 +725,27 @@ class ProducerSpace extends GetxController {
     } catch (e) {
       debugPrint('[ERROR][ProducerSpace._restoreSnapshot] $e');
       return false;
+    }
+  }
+
+  /// Charge `GET /me/plots` dès la connexion, même si l'onglet Parcelles
+  /// n'a pas encore été ouvert. Hors ligne ou en panne : relit le cache.
+  Future<void> prefetchMyPlots() async {
+    if (!Get.isRegistered<SessionService>()) return;
+    final session = Get.find<SessionService>();
+    if (appOffline) {
+      await session.hydrateLocalPlots();
+      return;
+    }
+    try {
+      final items = await _api.myPlots();
+      await session.persistServerMyPlots(items);
+    } on ApiException catch (e) {
+      debugPrint('[ProducerSpace] parcelles non préchargées : ${e.code}');
+      await session.hydrateLocalPlots();
+    } catch (e) {
+      debugPrint('[ERROR][ProducerSpace.prefetchMyPlots] $e');
+      await session.hydrateLocalPlots();
     }
   }
 
@@ -725,6 +833,7 @@ class ProducerSpace extends GetxController {
     await _dropSentLocalMoney();
     _recomputeMoneyFromLocal();
     _dedupeCampaigns();
+    _dedupePlans();
     await _persistSnapshotNow();
   }
 
@@ -749,6 +858,96 @@ class ProducerSpace extends GetxController {
           else
             c
       ]);
+      plans.assignAll([
+        for (final p in plans) _remapPlanIds(p, session),
+      ]);
+    }
+    _dedupePlans();
+  }
+
+  Plan _remapPlanIds(Plan p, SessionService session) {
+    final id = p.id.startsWith('local:') ? session.remoteIdOf(p.id) : null;
+    final campaignId = p.campaignId.startsWith('local:')
+        ? session.remoteIdOf(p.campaignId)
+        : null;
+    if (id == null && campaignId == null) return p;
+    return Plan.fromJson({
+      'id': id ?? p.id,
+      'campaign': p.campaign,
+      'campaignId': campaignId ?? p.campaignId,
+      'status': p.status,
+      'notes': p.notes,
+      'campaignScope': p.personal ? 'personnelle' : '',
+      'needsPeriod': p.needsPeriod,
+      'lines': [for (final l in p.lines) l.raw],
+    });
+  }
+
+  bool _samePlanPeriod(Plan a, Plan b) {
+    if (a.id == b.id) return true;
+    if (Get.isRegistered<SessionService>()) {
+      final session = Get.find<SessionService>();
+      final aRemote = session.remoteIdOf(a.id);
+      final bRemote = session.remoteIdOf(b.id);
+      if (aRemote != null && aRemote == b.id) return true;
+      if (bRemote != null && bRemote == a.id) return true;
+    }
+    if (a.campaignId.isNotEmpty && b.campaignId.isNotEmpty) {
+      if (a.campaignId == b.campaignId) return true;
+      if (Get.isRegistered<SessionService>()) {
+        final session = Get.find<SessionService>();
+        if (session.remoteIdOf(a.campaignId) == b.campaignId) return true;
+        if (session.remoteIdOf(b.campaignId) == a.campaignId) return true;
+      }
+    }
+    return a.campaign.trim().isNotEmpty &&
+        a.campaign.trim().toLowerCase() == b.campaign.trim().toLowerCase();
+  }
+
+  Plan _planWithMergedLines(Plan base, Plan extra) {
+    final keys = {
+      for (final l in base.lines)
+        '${l.crop}|${l.plotCode}|${l.raw['plotId'] ?? ''}'
+    };
+    final lines = [
+      for (final l in base.lines) l.raw,
+      for (final l in extra.lines)
+        if (keys.add('${l.crop}|${l.plotCode}|${l.raw['plotId'] ?? ''}')) l.raw,
+    ];
+    return Plan.fromJson({
+      'id': base.id.startsWith('local:') ? extra.id : base.id,
+      'campaign': base.campaign.isNotEmpty ? base.campaign : extra.campaign,
+      'campaignId':
+          base.campaignId.isNotEmpty ? base.campaignId : extra.campaignId,
+      'status': base.status,
+      'notes': base.notes.isNotEmpty ? base.notes : extra.notes,
+      'campaignScope': base.personal || extra.personal ? 'personnelle' : '',
+      'needsPeriod': base.needsPeriod && extra.needsPeriod,
+      'lines': lines,
+    });
+  }
+
+  void _dedupePlans() {
+    final kept = <Plan>[];
+    final ordered = [...plans]..sort((a, b) {
+        final aLocal = a.id.startsWith('local:') ? 1 : 0;
+        final bLocal = b.id.startsWith('local:') ? 1 : 0;
+        return aLocal.compareTo(bLocal);
+      });
+    for (final p in ordered) {
+      final i = kept.indexWhere((k) => _samePlanPeriod(k, p));
+      if (i >= 0) {
+        final localish =
+            p.id.startsWith('local:') || kept[i].id.startsWith('local:');
+        if (localish) {
+          kept[i] = _planWithMergedLines(kept[i], p);
+        }
+        continue;
+      }
+      kept.add(p);
+    }
+    if (kept.length != plans.length) {
+      plans.assignAll(kept);
     }
   }
 
@@ -914,7 +1113,9 @@ class ProducerSpace extends GetxController {
   Future<void> _reloadSummary() async {
     try {
       _applySummary(await _api.summary());
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[ERROR][ProducerSpace._reloadSummary] $e');
+    }
   }
 
   Future<void> addExpense(Map<String, dynamic> body) async {
@@ -954,8 +1155,9 @@ class ProducerSpace extends GetxController {
       return;
     }
     try {
-      final created =
-          await _api.createExpense(ownExpenseBody(body, plotId: plotId));
+      final created = await _sendCreate(localId,
+          () => _api.createExpense(ownExpenseBody(body, plotId: plotId)));
+      if (created == null) return;
       final i = expenses.indexWhere((e) => e.id == localId);
       if (i >= 0) {
         expenses[i] = Expense.fromJson({
@@ -976,7 +1178,10 @@ class ProducerSpace extends GetxController {
       await _persistSnapshotNow();
       clearExpenseRefusal();
     } on ApiException catch (e) {
-      if (e.isNetwork || e.code == 'NOT_FOUND') return;
+      if (e.isRetryable || e.code == 'NOT_FOUND') {
+        _retryOutboxSoon();
+        return;
+      }
       await dropRejectedExpense(localId, reason: e.userMessage);
       rethrow;
     }
@@ -1039,7 +1244,7 @@ class ProducerSpace extends GetxController {
     expenses.removeWhere((e) => e.id == localId);
     _recomputeMoneyFromLocal();
     if (Get.isRegistered<OutboxService>()) {
-      await Get.find<OutboxService>().markSent(localId);
+      await Get.find<OutboxService>().markRefused(localId, reason ?? '');
     }
     final why = (reason == null || reason.trim().isEmpty)
         ? 'prod.money.expenseRefused'.tr
@@ -1096,29 +1301,39 @@ class ProducerSpace extends GetxController {
       await _reloadSummary();
       _recomputeMoneyFromLocal();
     } on ApiException catch (err) {
-      if (!err.isNetwork) rethrow;
+      if (!err.isRetryable) rethrow;
     }
   }
 
   Future<void> addSale(Map<String, dynamic> body) async {
     final localId = 'local:${const Uuid().v4()}';
-    final qty = _dbl(body['quantityKg']);
-    final price = _int(body['pricePerKgFcfa']);
+    final replaceId = '${body['replaceSaleId'] ?? ''}'.trim();
+    final payload = Map<String, dynamic>.from(body)..remove('replaceSaleId');
+    final qty = _dbl(payload['quantityKg']);
+    final price = _int(payload['pricePerKgFcfa']);
     final local = {
       'id': localId,
-      ...body,
+      ...payload,
       'totalFcfa': (qty * price).round(),
       'enteredByProducer': true,
       'validationStatus': 'à valider',
     };
     sales.insert(0, Sale.fromJson(local));
+    // Correction : l'ancienne vente refusée est remplacée tout de suite.
+    if (replaceId.isNotEmpty) {
+      sales.removeWhere((s) => s.id == replaceId);
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().markReplaced(replaceId);
+      }
+      clearSaleRefusal();
+    }
     _recomputeMoneyFromLocal();
     await _persistSnapshotNow();
     if (Get.isRegistered<OutboxService>()) {
       await Get.find<OutboxService>().enqueueGeneric(
         entity: 'me_sale',
         operation: 'create',
-        payload: {'body': body, 'localId': localId},
+        payload: {'body': payload, 'localId': localId},
         clientMutationId: localId,
       );
     }
@@ -1128,18 +1343,81 @@ class ProducerSpace extends GetxController {
       return;
     }
     try {
-      final created = await _api.createSale(body);
+      final created =
+          await _sendCreate(localId, () => _api.createSale(payload));
+      if (created == null) return;
       final i = sales.indexWhere((s) => s.id == localId);
       if (i >= 0) sales[i] = Sale.fromJson(created);
+      if (Get.isRegistered<SessionService>()) {
+        Get.find<SessionService>()
+            .reconcileLocalId(localId, '${created['id'] ?? ''}');
+      }
       if (Get.isRegistered<OutboxService>()) {
         await Get.find<OutboxService>().markSent(localId);
       }
       await _reloadSummary();
       _recomputeMoneyFromLocal();
+      clearSaleRefusal();
       await _persistSnapshotNow();
     } on ApiException catch (e) {
-      if (!e.isNetwork && e.code != 'NOT_FOUND') rethrow;
+      if (e.isRetryable || e.code == 'NOT_FOUND') {
+        _retryOutboxSoon();
+        return;
+      }
+      await dropRejectedSale(localId, reason: e.userMessage);
+      rethrow;
     }
+  }
+
+  /// Vente refusée par le serveur : reste visible comme refusée, hors recettes.
+  Future<void> dropRejectedSale(String localId, {String? reason}) async {
+    final dropped = sales.firstWhereOrNull((s) => s.id == localId);
+    final why = (reason == null || reason.trim().isEmpty)
+        ? 'prod.money.saleRefused'.tr
+        : reason;
+    final i = sales.indexWhere((s) => s.id == localId);
+    if (i >= 0 && dropped != null) {
+      sales[i] = Sale.fromJson({
+        'id': dropped.id,
+        'crop': dropped.crop,
+        'campaign': dropped.campaign,
+        'quantityKg': dropped.quantityKg,
+        'pricePerKgFcfa': dropped.pricePerKg,
+        'totalFcfa': dropped.total,
+        'paidFcfa': dropped.paid,
+        'paymentStatus': dropped.payment,
+        'buyer': dropped.buyer,
+        'channel': dropped.channel,
+        'saleDate': dropped.date,
+        'enteredByProducer': dropped.mine,
+        'validationStatus': 'refusée',
+        'refusalReason': why,
+      });
+    }
+    _recomputeMoneyFromLocal();
+    if (Get.isRegistered<OutboxService>()) {
+      await Get.find<OutboxService>().markRefused(localId, why);
+    }
+    lastSaleRefusalNotice.value = SaleRefusalNotice(
+      amount: dropped?.total ?? 0,
+      crop: dropped?.crop ?? '',
+      reason: why,
+      body: {
+        if (dropped != null) ...{
+          'crop': dropped.crop,
+          'campaign': dropped.campaign,
+          'quantityKg': dropped.quantityKg,
+          'pricePerKgFcfa': dropped.pricePerKg,
+          'saleDate': dropped.date,
+          'buyer': dropped.buyer,
+          'channel': dropped.channel,
+          'paidFcfa': dropped.paid,
+          'paymentStatus': dropped.payment,
+          'saleId': dropped.id,
+        },
+      },
+    );
+    await _persistSnapshotNow();
   }
 
   Future<void> cancelSale(Sale s, String reason) async {
@@ -1173,7 +1451,7 @@ class ProducerSpace extends GetxController {
       }
       await _reloadSummary();
     } on ApiException catch (err) {
-      if (!err.isNetwork) rethrow;
+      if (!err.isRetryable) rethrow;
     }
   }
 
@@ -1245,8 +1523,11 @@ class ProducerSpace extends GetxController {
       return c;
     }
     try {
-      final created = await _api.createCampaign(
-          name: name, startDate: startDate, endDate: endDate);
+      final created = await _sendCreate(
+          localId,
+          () => _api.createCampaign(
+              name: name, startDate: startDate, endDate: endDate));
+      if (created == null) return c;
       final id = '${created['id'] ?? ''}';
       var started = false;
       if (startNow && id.isNotEmpty) {
@@ -1279,6 +1560,18 @@ class ProducerSpace extends GetxController {
       if (Get.isRegistered<SessionService>() && id.isNotEmpty) {
         Get.find<SessionService>().reconcileLocalId(localId, id);
       }
+      if (Get.isRegistered<OutboxService>() && id.isNotEmpty) {
+        await Get.find<OutboxService>().updatePayload(localId, {
+          'localId': localId,
+          'id': id,
+          'startNow': startNow,
+          'body': {
+            'name': name,
+            'startDate': startDate,
+            'endDate': endDate,
+          },
+        });
+      }
       if (Get.isRegistered<OutboxService>()) {
         await Get.find<OutboxService>().markSent(localId);
       }
@@ -1290,6 +1583,7 @@ class ProducerSpace extends GetxController {
             operation: 'status',
             payload: {
               'id': id,
+              'name': name,
               'body': {'status': 'en cours'},
             },
           );
@@ -1300,11 +1594,16 @@ class ProducerSpace extends GetxController {
       final ready = campaigns.firstWhere((x) => x.id == id || x.id == localId);
       return ready;
     } on ApiException catch (e) {
-      if (e.isNetwork) return c;
+      if (e.isRetryable) {
+        _retryOutboxSoon();
+        return c;
+      }
       if (e.code == 'CAMPAIGN_EXISTS' || e.status == 409) {
         try {
           await load();
-        } catch (_) {}
+        } catch (e) {
+          debugPrint('[ERROR][ProducerSpace.addCampaign.reload] $e');
+        }
         final same = campaigns.firstWhereOrNull((x) =>
             !x.id.startsWith('local:') &&
             x.personal &&
@@ -1485,13 +1784,16 @@ class ProducerSpace extends GetxController {
     }
     try {
       if (isCreate) {
-        final created = await _api.createPlan({
-          if (campaignId != null && campaignId.isNotEmpty)
-            'campaignId': campaignId,
-          'campaign': campaign,
-          'lines': lines,
-          'notes': notes,
-        });
+        final created = await _sendCreate(
+            'me-plan:$localId',
+            () => _api.createPlan({
+                  if (campaignId != null && campaignId.isNotEmpty)
+                    'campaignId': campaignId,
+                  'campaign': campaign,
+                  'lines': lines,
+                  'notes': notes,
+                }));
+        if (created == null) return;
         final remoteId = '${created['id'] ?? ''}';
         if (remoteId.isNotEmpty) {
           final i = plans.indexWhere((p) => p.id == localId);
@@ -1500,6 +1802,19 @@ class ProducerSpace extends GetxController {
           }
           if (Get.isRegistered<SessionService>()) {
             Get.find<SessionService>().reconcileLocalId(localId, remoteId);
+          }
+          if (Get.isRegistered<OutboxService>()) {
+            await Get.find<OutboxService>().updatePayload('me-plan:$localId', {
+              'id': localId,
+              'remoteId': remoteId,
+              'body': {
+                if (campaignId != null && campaignId.isNotEmpty)
+                  'campaignId': campaignId,
+                'campaign': campaign,
+                'lines': lines,
+                'notes': notes,
+              },
+            });
           }
         }
       } else {
@@ -1512,7 +1827,67 @@ class ProducerSpace extends GetxController {
       await load();
     } on ApiException catch (e) {
       if (e.code == 'PLAN_EXISTS') rethrow;
-      if (!e.isNetwork) rethrow;
+      if (!e.isRetryable) rethrow;
+      await _reconcileLostPlan(localId, campaign, campaignId);
+      _retryOutboxSoon();
+    }
+  }
+
+  Future<void> _reconcileLostPlan(
+      String localId, String campaign, String? campaignId) async {
+    try {
+      final remote = await _api.plans();
+      List<String>? before;
+      if (Get.isRegistered<OutboxService>()) {
+        before =
+            await Get.find<OutboxService>().knownBeforeIds('me-plan:$localId');
+      }
+      // Même règle que les ventes : seulement un plan absent avant l'envoi.
+      if (before == null) return;
+      final claimed = Get.isRegistered<SessionService>()
+          ? Get.find<SessionService>().remoteIdsMappedExcept(localId)
+          : <String>{};
+      final matches = [
+        for (final row in remote)
+          if (!before.contains('${row['id'] ?? ''}') &&
+              !claimed.contains('${row['id'] ?? ''}') &&
+              ((campaignId != null &&
+                      campaignId.isNotEmpty &&
+                      '${row['campaignId'] ?? ''}' == campaignId) ||
+                  '${row['campaign'] ?? ''}'.trim().toLowerCase() ==
+                      campaign.trim().toLowerCase()))
+            row
+      ];
+      if (matches.length != 1) return;
+      final remoteId = '${matches.first['id'] ?? ''}';
+      if (remoteId.isEmpty) return;
+      final i = plans.indexWhere((p) => p.id == localId);
+      final localPlan = i >= 0 ? plans[i] : null;
+      final remotePlan = Plan.fromJson({
+        ...matches.first,
+        'id': remoteId,
+        'campaign': campaign,
+        if (campaignId != null) 'campaignId': campaignId,
+      });
+      if (localPlan != null) {
+        final localCrops = {for (final l in localPlan.lines) l.crop};
+        final remoteCrops = {for (final l in remotePlan.lines) l.crop};
+        if (!localCrops.every(remoteCrops.contains)) {
+          // Plan déjà présent avec d'autres cultures : ne pas écraser.
+          return;
+        }
+        plans[i] = _planWithMergedLines(remotePlan, localPlan);
+      }
+      if (Get.isRegistered<SessionService>()) {
+        Get.find<SessionService>().reconcileLocalId(localId, remoteId);
+      }
+      if (Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>().markSent('me-plan:$localId');
+      }
+      _dedupePlans();
+      await _persistSnapshotNow();
+    } catch (e) {
+      debugPrint('[ERROR][ProducerSpace.reconcileLostPlan] $e');
     }
   }
 
@@ -1543,7 +1918,7 @@ class ProducerSpace extends GetxController {
       await _api.deleteCampaign(c.id);
       await outbox.markSent(mutationId);
     } on ApiException catch (e) {
-      if (!e.isNetwork) {
+      if (!e.isRetryable) {
         campaigns.add(c);
         await _persistSnapshotNow();
         rethrow;
@@ -1588,18 +1963,43 @@ class ProducerSpace extends GetxController {
     await _persistSnapshotNow();
   }
 
-  /// Met à jour le payload de création encore en file.
-  Future<void> updateLocalCampaignOutbox(Campaign c) async {
+  /// Met à jour la création encore en file. Création déjà partie (envoyée,
+  /// ou réponse perdue) : la modification part à part, une fois l'id connu.
+  Future<void> updateLocalCampaignOutbox(Campaign c,
+      {bool statusChanged = false}) async {
     if (!Get.isRegistered<OutboxService>()) return;
-    await Get.find<OutboxService>().updatePayload(c.id, {
+    final outbox = Get.find<OutboxService>();
+    final body = {
+      'name': c.name,
+      'startDate': c.startDate,
+      'endDate': c.endDate,
+    };
+    final edited = await outbox.editQueuedCreate(c.id, {
       'localId': c.id,
       'startNow': c.status == 'en cours',
-      'body': {
-        'name': c.name,
-        'startDate': c.startDate,
-        'endDate': c.endDate,
-      },
+      'body': body,
     });
+    if (edited) return;
+    if (statusChanged) {
+      await outbox.enqueueOrReplace(
+        clientMutationId: 'me-campaign-status:${c.id}',
+        entity: 'me_campaign',
+        operation: 'status',
+        payload: {
+          'id': c.id,
+          'name': c.name,
+          'body': {'status': c.status},
+        },
+      );
+    } else {
+      await outbox.enqueueOrReplace(
+        clientMutationId: 'me-campaign-update:${c.id}',
+        entity: 'me_campaign',
+        operation: 'update',
+        payload: {'id': c.id, 'body': body},
+      );
+    }
+    outbox.scheduleRetrySoon();
   }
 
   /// Renvoie `true` si le statut est gardé en file (hors ligne ou échec réseau).
@@ -1617,7 +2017,8 @@ class ProducerSpace extends GetxController {
     }
     await _persistSnapshotNow();
     if (c.id.startsWith('local:')) {
-      await updateLocalCampaignOutbox(campaigns[i >= 0 ? i : 0]);
+      await updateLocalCampaignOutbox(campaigns[i >= 0 ? i : 0],
+          statusChanged: true);
       return appOffline;
     }
     final mutationId = 'me-campaign-status:${c.id}';
@@ -1628,6 +2029,7 @@ class ProducerSpace extends GetxController {
         operation: 'status',
         payload: {
           'id': c.id,
+          'name': c.name,
           'body': {'status': status},
         },
       );
@@ -1647,7 +2049,7 @@ class ProducerSpace extends GetxController {
       }
       return false;
     } on ApiException catch (e) {
-      if (!e.isNetwork) rethrow;
+      if (!e.isRetryable) rethrow;
       _retryOutboxSoon();
       return true;
     }
@@ -1658,11 +2060,23 @@ class ProducerSpace extends GetxController {
     Get.find<OutboxService>().scheduleRetrySoon();
   }
 
+  /// Création directe sous le verrou de l'entrée (jamais en même temps que la
+  /// file), après lecture de la liste serveur. `null` : rien n'est parti, la
+  /// file reprendra.
+  Future<Map<String, dynamic>?> _sendCreate(
+      String mutationId, Future<Map<String, dynamic>> Function() post) async {
+    if (!Get.isRegistered<OutboxService>()) return post();
+    return Get.find<OutboxService>().sendCreateDirect(mutationId, post);
+  }
+
   Future<void> patchFicheLocal(Map<String, dynamic> body) async {
+    final before = Map<String, dynamic>.from(fiche);
+    final missingBefore = ficheMissing.toList();
     fiche.addAll(body);
     ficheMissing.removeWhere(body.containsKey);
     await _persistSnapshotNow();
-    if (Get.isRegistered<OutboxService>()) {
+    final queued = Get.isRegistered<OutboxService>();
+    if (queued) {
       await Get.find<OutboxService>().enqueueOrReplace(
         clientMutationId: 'me-producer',
         entity: 'me_producer',
@@ -1671,13 +2085,29 @@ class ProducerSpace extends GetxController {
       );
     }
     if (appOffline) return;
-    if (Get.isRegistered<OutboxService>() &&
+    if (queued &&
         await Get.find<OutboxService>().mutationHeldForAccount('me-producer')) {
       return;
     }
-    await _api.patchMyProducer(body);
-    if (Get.isRegistered<OutboxService>()) {
-      await Get.find<OutboxService>().markSent('me-producer');
+    try {
+      // Après un envoi de la file en cours, avec toutes les saisies en attente.
+      if (queued) {
+        await Get.find<OutboxService>().sendOpen('me-producer', (open) async {
+          await _api.patchMyProducer(open['body'] is Map
+              ? Map<String, dynamic>.from(open['body'] as Map)
+              : body);
+        });
+      } else {
+        await _api.patchMyProducer(body);
+      }
+    } on ApiException catch (e) {
+      // Refusée : la fiche reprend son état d'avant cette saisie.
+      if (OutboxService.isRefusal(e)) {
+        fiche.assignAll(before);
+        ficheMissing.assignAll(missingBefore);
+        await _persistSnapshotNow();
+      }
+      rethrow;
     }
     await loadFiche();
   }
@@ -1709,7 +2139,9 @@ class ProducerSpace extends GetxController {
               ...summary,
             };
           }
-        } catch (_) {}
+        } catch (_) {
+          // Snapshot précédent illisible : on garde le résumé courant.
+        }
       }
       await prefs.setString(
           _kSnap,
@@ -1804,6 +2236,8 @@ class ProducerSpace extends GetxController {
             'dossierStatus': dossierStatus.value,
             if (lastExpenseRefusalNotice.value != null)
               'lastExpenseRefusal': lastExpenseRefusalNotice.value!.toJson(),
+            if (lastSaleRefusalNotice.value != null)
+              'lastSaleRefusal': lastSaleRefusalNotice.value!.toJson(),
           }));
     } catch (e) {
       debugPrint('[ERROR][ProducerSpace._persistSnapshotNow] $e');

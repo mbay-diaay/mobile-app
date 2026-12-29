@@ -15,6 +15,7 @@ import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
 import '../../services/offline.dart';
 import '../../services/outbox_service.dart';
+import '../../services/partial_patch.dart';
 import '../../services/session_service.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/auth_form.dart'
@@ -201,22 +202,51 @@ class _EditProfileViewState extends State<EditProfileView> {
       _error = null;
     });
     try {
-      final body = <String, dynamic>{
-        'name': _fullName,
-        if (_phone.text.trim().isNotEmpty) 'phone': PhoneSn.forApi(_phone.text),
-        if (_sex == 'F' || _sex == 'H') 'sex': _sex,
-        if ((_birthAge ?? _age) != null) 'age': _birthAge ?? _age,
-      };
+      final own = buildProfilePatch(
+        name0: '${_first0.trim()} ${_last0.trim()}'.trim(),
+        name: _fullName,
+        phone0: _phone0,
+        phone: _phone.text,
+        sex0: _sex0,
+        sex: _sex,
+        age0: _age0,
+        age: (_birthKey != _birth0 && !_birthEmpty)
+            ? (_birthAge ?? _age)
+            : _age0,
+      );
+      var body = own;
+      if (Get.isRegistered<OutboxService>()) {
+        try {
+          final open =
+              await Get.find<OutboxService>().openPayload('profile-patch');
+          if (open?['body'] is Map) {
+            body = mergePatchBodies(
+                Map<String, dynamic>.from(open!['body'] as Map), body);
+          }
+        } catch (_) {}
+      }
+      final session = Get.find<SessionService>();
+      final birth = _birth;
+      if (body.isEmpty) {
+        // Même âge (ex. 12/03 → 14/03) : rien à envoyer, la date reste sur le téléphone.
+        if (birth != null) await session.saveBirthDate(birth);
+        HapticFeedback.mediumImpact();
+        if (!mounted) return;
+        Get.back();
+        showToast('Date de naissance enregistrée',
+            icon: Symbols.check_circle_rounded);
+        return;
+      }
       const mutationId = 'profile-patch';
       if (Get.isRegistered<OutboxService>()) {
         await Get.find<OutboxService>().enqueueOrReplace(
           clientMutationId: mutationId,
           entity: 'http',
           operation: 'patch',
-          payload: {'method': 'PATCH', 'path': '/me', 'body': body},
+          // Cette saisie seule : la file y ajoute ce qui attend déjà.
+          payload: {'method': 'PATCH', 'path': '/me', 'body': own},
         );
       }
-      final session = Get.find<SessionService>();
       final current = session.profile.value;
       if (current != null) {
         await session.saveProfile(AuthUser(
@@ -232,20 +262,31 @@ class _EditProfileViewState extends State<EditProfileView> {
           age: body['age'] as int? ?? current.age,
         ));
       }
-      final birth = _birth;
       if (birth != null) {
         await session.saveBirthDate(birth);
       }
       var kept = appOffline;
       if (!kept) {
         try {
-          await Get.find<AccountService>().patchMe(body);
+          // Après un envoi de la file en cours, avec toutes les saisies en attente.
           if (Get.isRegistered<OutboxService>()) {
-            await Get.find<OutboxService>().markSent(mutationId);
+            await Get.find<OutboxService>().sendOpen(mutationId, (open) async {
+              await Get.find<AccountService>().patchMe(open['body'] is Map
+                  ? Map<String, dynamic>.from(open['body'] as Map)
+                  : body);
+            });
+          } else {
+            await Get.find<AccountService>().patchMe(body);
           }
           await session.loadProfile();
         } on ApiException catch (e) {
-          if (!e.isNetwork) rethrow;
+          if (!e.isRetryable) {
+            // Refusée : le profil reprend son état d'avant cette saisie.
+            if (current != null && OutboxService.isRefusal(e)) {
+              await session.saveProfile(current);
+            }
+            rethrow;
+          }
           kept = true;
         }
       }

@@ -175,7 +175,7 @@ class _MyFicheViewState extends State<MyFicheView> {
             await Get.find<OutboxService>().markSent(mutationId);
           }
         } on ApiException catch (e) {
-          if (!e.isNetwork) rethrow;
+          if (!e.isRetryable) rethrow;
           kept = true;
         }
       }

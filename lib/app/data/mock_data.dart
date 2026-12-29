@@ -19,6 +19,7 @@ class Producer {
     this.createdAt,
     this.archived = false,
     this.remoteId,
+    this.dossierId,
     this.status,
     this.scoop,
     this.updatedAt,
@@ -51,6 +52,9 @@ class Producer {
   /// Identifiant côté API (null tant que la fiche n'a pas été envoyée).
   final String? remoteId;
 
+  /// Dossier d'origine, seulement si le serveur l'indique sur la fiche.
+  final String? dossierId;
+
   /// Statut (« recensé », « membre »…), SCOOP de rattachement et date de
   /// dernière modification (renseignés quand la fiche vient de l'API).
   final String? status;
@@ -75,6 +79,7 @@ class Producer {
     String? code,
     bool? isNew,
     String? remoteId,
+    String? dossierId,
     DateTime? createdAt,
     String? status,
     String? scoop,
@@ -83,7 +88,10 @@ class Producer {
     String? photoUrl,
   }) =>
       Producer(
-        initials: initials ?? this.initials,
+        initials: initials ??
+            (name == null || name == this.name || this.initials == 'MOI'
+                ? this.initials
+                : initialsOf(name, fallback: this.initials)),
         name: name ?? this.name,
         village: village ?? this.village,
         age: age ?? this.age,
@@ -97,12 +105,22 @@ class Producer {
         createdAt: createdAt ?? this.createdAt,
         archived: archived ?? this.archived,
         remoteId: remoteId ?? this.remoteId,
+        dossierId: dossierId ?? this.dossierId,
         status: status ?? this.status,
         scoop: scoop ?? this.scoop,
         updatedAt: updatedAt ?? this.updatedAt,
         missing: missing ?? this.missing,
         photoUrl: photoUrl ?? this.photoUrl,
       );
+
+  /// Initiales d'un nom complet : premier et dernier mot (« Modou Fall » → MF).
+  static String initialsOf(String name, {String fallback = '?'}) {
+    final parts =
+        name.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    if (parts.isEmpty) return fallback;
+    final first = parts.first[0];
+    return (parts.length == 1 ? first : '$first${parts.last[0]}').toUpperCase();
+  }
 
   /// Date d'enregistrement de la fiche.
   DateTime get registeredAt =>
@@ -143,9 +161,30 @@ class SyncIssue {
 }
 
 class PendingItem {
-  const PendingItem(this.icon, this.label);
+  const PendingItem(
+    this.icon,
+    this.label, {
+    this.mutationId,
+    this.unsure = false,
+    this.photoIssue = false,
+    this.dossierConfirm = false,
+    this.clientCode,
+    this.refusedEdit = false,
+    this.fixTarget,
+  });
   final IconData icon;
   final String label;
+  final String? mutationId;
+  final bool unsure;
+  final bool photoIssue;
+  final bool dossierConfirm;
+  final String? clientCode;
+
+  /// Saisie refusée par le serveur : « Corriger » ou « Abandonner ».
+  final bool refusedEdit;
+
+  /// Écran où corriger la saisie refusée (`producer:<code>`, `prices`, …).
+  final String? fixTarget;
 }
 
 class Plot {
@@ -249,9 +288,13 @@ class Crop {
   /// Identifiant côté API (null tant que la culture n'est pas envoyée).
   String? remoteId;
 
+  /// Année de la saison déclarée (ne suit pas le 1er janvier).
+  int? seasonYear;
+
   Crop copy() => Crop(short, name, variety, tint, ink, bar, share,
       quantity: quantity, unit: unit)
-    ..remoteId = remoteId;
+    ..remoteId = remoteId
+    ..seasonYear = seasonYear;
 
   static const quantityUnits = ['kg', 'sac', 'botte', 'caisse', 'L', 't'];
 }

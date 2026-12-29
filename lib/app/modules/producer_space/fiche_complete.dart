@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -10,6 +8,7 @@ import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
 import '../../core/phone_sn.dart';
+import '../../io/local_fs.dart';
 import '../../services/api_client.dart';
 import '../../services/offline.dart';
 import '../../services/outbox_service.dart';
@@ -140,7 +139,7 @@ class _FicheCompleteViewState extends State<FicheCompleteView> {
       return;
     }
     if (file == null) return;
-    if (await File(file.path).length() > 5 * 1024 * 1024) {
+    if (await localFileLength(file.path) > 5 * 1024 * 1024) {
       showToast('Image trop lourde : 5 Mo au plus',
           icon: Symbols.error_rounded);
       return;
@@ -171,6 +170,15 @@ class _FicheCompleteViewState extends State<FicheCompleteView> {
       showToast(appOffline ? 'offline.kept'.tr : 'Photo de la CNI envoyée',
           icon: Symbols.check_circle_rounded);
     } on ApiException catch (e) {
+      if (e.isRetryable) {
+        showToast('offline.kept'.tr, icon: Symbols.cloud_off_rounded);
+        return;
+      }
+      // Refusée : le motif est affiché ici, la photo ne repart pas en file.
+      if (OutboxService.isRefusal(e) && Get.isRegistered<OutboxService>()) {
+        await Get.find<OutboxService>()
+            .dropAfterDirectRefusal('me-piece:cni', e.userMessage);
+      }
       showToast(e.userMessage, icon: Symbols.error_rounded);
     } finally {
       if (mounted) setState(() => uploading = false);
