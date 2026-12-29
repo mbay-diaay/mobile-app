@@ -10,7 +10,7 @@ connectivity_plus ──► NetworkService.online
         │                    ├── OutboxService.flush() (retour réseau + boot + Sync UI)
         │                    └── SyncController / chip « Hors ligne »
         ▼
-AppDatabase (Drift, mbay_diaay_tech) : schéma v7, fichier SQLite non chiffré
+AppDatabase (Drift, mbay_diaay_tech) : schéma v8, données personnelles chiffrées (AES-256)
   ├── local_producers   : fiches créées / hydratées / archivées / éditées localement
   ├── local_plots       : parcelles + contourJson (GPS), syncStatus pending|synced
   │                       clé {clientId, accountId} ; accountId vide = technicien
@@ -167,7 +167,7 @@ Services au boot (`main.dart`) : `NetworkService` → `AppDatabase` → `Session
 | **Idempotence serveur** | Dépendance Aldrich : le contrat actuel n’accepte pas `clientMutationId` sur les charges, ventes, périodes, plans, parcelles et dossiers. Tant que ce n’est pas le cas, avant le premier envoi l’app note les ids déjà présents. Au renvoi, une saisie n’est « déjà reçue » que si elle était absente de cette liste, et deux saisies du téléphone ne sont jamais reliées au même id serveur. Une parcelle technicien compare aussi le nom envoyé (`Parcelle PA-…`). Une correspondance incertaine n’est pas renvoyée ni abandonnée : l’état reste visible (`offline.alreadyExistsUnsure`). |
 | **Photos d’opération et pièces de dossier technicien** | Copie locale, file `http` avec `filePath`, envoi au retour du réseau. Une pièce gardée hors ligne reste visible sur le dossier |
 | **Carte** | Pas de tuiles Niayes empaquetées (voir décision ci-dessous) |
-| **SQLCipher** | Non activé (voir décision ci-dessous) |
+| **Chiffrement** | Colonnes et caches personnels chiffrés ; fichier SQLite et photos en attente non chiffrés (voir ci-dessous) |
 
 ### En-tête `Idempotency-Key`
 
@@ -183,16 +183,17 @@ Envoyé depuis le 29/12/2026 (l'API le comprend depuis la PR #2) :
 
 ## Décisions
 
-### SQLCipher
+### Chiffrement des données locales
 
-**Non réalisé dans cette livraison.** Raisons :
+Chiffrement par valeur (AES-256-GCM, `LocalCipher`), pas SQLCipher : aucune base terrain à exporter ni à remplacer.
 
-- Les bases terrain existantes sont en schéma **v7 non chiffré** (migrations depuis v5 et v6). Un passage SQLCipher exige d’ouvrir l’ancien fichier, exporter vers un fichier chiffré, remplacer, et gérer la perte de clé. Une erreur de migration rendrait illisibles fiches, parcelles, cultures et outbox déjà saisies.
-- `sqlcipher_flutter_libs` remplace `sqlite3_flutter_libs` sur Android, iOS et macOS. Ce n’est pas un simple flag Drift.
-- En debug macOS, le trousseau est déjà contourné (`AppSecureStorage` → prefs) : une clé SQLCipher n’y serait pas mieux protégée.
-- Les **jetons et le PIN restent dans le secure storage**, indépendamment de Drift.
-
-À faire plus tard : migration one-shot testée sur les trois OS, clé dans le secure storage, conservation du schéma v7 non chiffré, procédure de récupération si la clé est absente.
+- **Clé** : 32 octets tirés au hasard par chaque téléphone au premier lancement, gardés dans le Keychain (iOS) ou le Keystore (Android). Jamais dans le dépôt, l'API ou les journaux. En debug macOS, elle est dans les préférences.
+- **Base** : nom, téléphone et village des producteurs ; position, contour et nom des parcelles ; contenu de la file d'envoi ; libellé et producteur du journal ventes / charges.
+- **Préférences** (`SealedPrefs`) : annuaire, GIE, fiches, dossiers, espace producteur, dernières lectures, nom et e-mail du compte.
+- **Anciennes données** : chiffrées à l'ouverture (`sealExistingRows`, `sealExistingPrefs`), sans perte et rejouable.
+- **Coffre qui ne répond pas** : trois essais, puis démarrage sans clé. La clé existante n'est jamais remplacée ; les saisies attendent le lancement suivant.
+- **Clé perdue** : les caches se rechargent en ligne. Une saisie pas encore envoyée devient « Envoi bloqué », avec un message qui demande de la refaire.
+- **Reste en clair** : photos en attente d'envoi (dossier privé de l'application), codes, surfaces, montants, cultures, identifiants.
 
 ### Politique hors ligne
 

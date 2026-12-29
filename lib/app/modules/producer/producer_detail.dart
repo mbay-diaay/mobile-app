@@ -9,6 +9,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../data/local/sealed_prefs.dart';
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
@@ -145,7 +146,7 @@ class ProducerDetailController extends GetxController {
   Future<void> _saveRecordCache(String id, Map<String, dynamic> values,
       List<Map<String, String>> pieces, String? org) async {
     try {
-      await (await SharedPreferences.getInstance()).setString(
+      await (await SharedPreferences.getInstance()).setSealed(
           _recordKey(id),
           jsonEncode({
             'values': ReadCache.withoutCni(values),
@@ -159,8 +160,8 @@ class ProducerDetailController extends GetxController {
 
   Future<bool> _restoreRecordCache(String id) async {
     try {
-      final raw =
-          (await SharedPreferences.getInstance()).getString(_recordKey(id));
+      final raw = await (await SharedPreferences.getInstance())
+          .getSealed(_recordKey(id));
       if (raw == null) {
         recordError.value = 'offline.kept'.tr;
         return false;

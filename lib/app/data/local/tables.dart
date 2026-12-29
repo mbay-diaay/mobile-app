@@ -9,7 +9,8 @@ class LocalProducers extends Table {
   TextColumn get code => text()();
   TextColumn get firstName => text().map(const EncryptedText())();
   TextColumn get lastName => text().map(const EncryptedText())();
-  TextColumn get village => text().withDefault(const Constant(''))();
+  TextColumn get village =>
+      text().map(const EncryptedText()).withDefault(const Constant(''))();
   TextColumn get phone =>
       text().map(const EncryptedText()).withDefault(const Constant(''))();
   TextColumn get sex => text().withDefault(const Constant(''))();
@@ -58,14 +59,17 @@ class LocalPlots extends Table {
   TextColumn get remoteId => text().nullable()();
   TextColumn get code => text()();
   RealColumn get areaHa => real().withDefault(const Constant(0.0))();
-  RealColumn get lat => real().nullable()();
-  RealColumn get lng => real().nullable()();
-  TextColumn get contourJson => text().withDefault(const Constant('[]'))();
+  // Position chiffrée. Les anciennes bases gardent une colonne REAL : SQLite y
+  // accepte le texte chiffré, donc pas de table à recréer.
+  TextColumn get lat => text().nullable().map(const EncryptedCoordinate())();
+  TextColumn get lng => text().nullable().map(const EncryptedCoordinate())();
+  TextColumn get contourJson =>
+      text().map(const EncryptedText()).withDefault(const Constant('[]'))();
   TextColumn get status => text().withDefault(const Constant(''))();
   IntColumn get statusBg => integer().withDefault(const Constant(0))();
   IntColumn get statusInk => integer().withDefault(const Constant(0))();
   TextColumn get crops => text().withDefault(const Constant(''))();
-  TextColumn get label => text().nullable()();
+  TextColumn get label => text().map(const EncryptedText()).nullable()();
 
   /// pending | syncing | synced | error
   TextColumn get syncStatus => text().withDefault(const Constant('pending'))();

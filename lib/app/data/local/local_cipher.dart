@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:drift/drift.dart';
 import 'package:encrypt/encrypt.dart' as enc;
+import 'package:flutter/foundation.dart' show debugPrint;
 
 import '../../services/secure_storage.dart';
 
@@ -15,12 +16,29 @@ abstract final class LocalCipher {
   static const _keyName = 'local_db_key_v1';
   static const prefix = 'enc1:';
   static enc.Encrypter? _encrypter;
+  static List<int>? _keyBytes;
+
+  /// Clé en mémoire, pour chiffrer un gros contenu hors du fil d'affichage.
+  static List<int>? get keyBytes => _keyBytes;
 
   /// Charge (ou crée) la clé. À appeler avant d'ouvrir la base. Sans appel (tests), les valeurs restent en clair.
+  ///
+  /// Une nouvelle clé n'est créée que si le téléphone répond qu'il n'y en a pas. S'il ne répond pas, on n'écrase rien :
+  /// l'application démarre sans clé et relit la bonne au prochain lancement.
   static Future<void> init(
       [AppSecureStorage storage = appSecureStorage]) async {
-    var stored = await storage.read(key: _keyName);
-    if (stored == null || base64Decode(stored).length != 32) {
+    String? stored;
+    for (var attempt = 1;; attempt++) {
+      try {
+        stored = await storage.readOrThrow(key: _keyName);
+        break;
+      } catch (e) {
+        debugPrint('[ERROR][LocalCipher.init] essai $attempt : $e');
+        if (attempt == 3) return;
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      }
+    }
+    if (stored == null || !_isKey(stored)) {
       final random = Random.secure();
       final bytes = Uint8List.fromList(
         List<int>.generate(32, (_) => random.nextInt(256)),
@@ -31,15 +49,27 @@ abstract final class LocalCipher {
     useKey(base64Decode(stored));
   }
 
+  static bool _isKey(String stored) {
+    try {
+      return base64Decode(stored).length == 32;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Fixe la clé (32 octets) : utilisé par [init] et par les tests.
   static void useKey(List<int> keyBytes) {
+    _keyBytes = List<int>.unmodifiable(keyBytes);
     _encrypter = enc.Encrypter(
       enc.AES(enc.Key(Uint8List.fromList(keyBytes)), mode: enc.AESMode.gcm),
     );
   }
 
   /// Retire la clé (tests) : les valeurs repassent en clair.
-  static void reset() => _encrypter = null;
+  static void reset() {
+    _encrypter = null;
+    _keyBytes = null;
+  }
 
   static bool get ready => _encrypter != null;
 
@@ -54,10 +84,11 @@ abstract final class LocalCipher {
     return '$prefix${base64Encode([...iv.bytes, ...encrypted.bytes])}';
   }
 
-  /// Déchiffre une valeur ; une valeur en clair (ancienne) ou illisible est rendue telle quelle.
+  /// Déchiffre une valeur ; une valeur en clair (ancienne) est rendue telle quelle, une valeur illisible est vide.
   static String open(String stored) {
     final encrypter = _encrypter;
-    if (encrypter == null || !isSealed(stored)) return stored;
+    if (!isSealed(stored)) return stored;
+    if (encrypter == null) return '';
     try {
       final raw = base64Decode(stored.substring(prefix.length));
       final iv = enc.IV(Uint8List.fromList(raw.sublist(0, 12)));
@@ -82,4 +113,17 @@ class EncryptedText extends TypeConverter<String, String> {
 
   @override
   String toSql(String value) => LocalCipher.seal(value);
+}
+
+/// Coordonnée chiffrée. Lit aussi les anciennes valeurs en nombre ; `null` si illisible.
+class EncryptedCoordinate extends TypeConverter<double?, String?> {
+  const EncryptedCoordinate();
+
+  @override
+  double? fromSql(String? fromDb) =>
+      fromDb == null ? null : double.tryParse(LocalCipher.open(fromDb));
+
+  @override
+  String? toSql(double? value) =>
+      value == null ? null : LocalCipher.seal('$value');
 }

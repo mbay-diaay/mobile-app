@@ -1,5 +1,7 @@
 # B6 — Base locale non chiffrée (proposition, sans migration)
 
+> **Remplacée le 29/12/2026** : chiffrement par valeur en place, voir « Chiffrement des données locales » dans `OFFLINE_SYNC.md`.
+
 La base Drift (`mbay_diaay_tech`) est un fichier SQLite **non chiffré**. Elle peut contenir des fiches, des brouillons de dossier et des numéros ou photos de CNI encore en file.
 
 **Pas de migration dans cette livraison.** Passer à SQLCipher maintenant obligerait à ouvrir les bases terrain déjà en schéma v7, exporter, rechiffrer et remplacer le fichier. Une erreur rendrait illisibles les saisies hors ligne. Ce n’est pas une opération à lancer avant le 30 sans essai sur Android, iOS et macOS, ni procédure si la clé manque.

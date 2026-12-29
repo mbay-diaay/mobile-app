@@ -36,14 +36,13 @@ class $LocalProducersTable extends LocalProducers
       GeneratedColumn<String>('last_name', aliasedName, false,
               type: DriftSqlType.string, requiredDuringInsert: true)
           .withConverter<String>($LocalProducersTable.$converterlastName);
-  static const VerificationMeta _villageMeta =
-      const VerificationMeta('village');
   @override
-  late final GeneratedColumn<String> village = GeneratedColumn<String>(
-      'village', aliasedName, false,
-      type: DriftSqlType.string,
-      requiredDuringInsert: false,
-      defaultValue: const Constant(''));
+  late final GeneratedColumnWithTypeConverter<String, String> village =
+      GeneratedColumn<String>('village', aliasedName, false,
+              type: DriftSqlType.string,
+              requiredDuringInsert: false,
+              defaultValue: const Constant(''))
+          .withConverter<String>($LocalProducersTable.$convertervillage);
   @override
   late final GeneratedColumnWithTypeConverter<String, String> phone =
       GeneratedColumn<String>('phone', aliasedName, false,
@@ -148,10 +147,6 @@ class $LocalProducersTable extends LocalProducers
     } else if (isInserting) {
       context.missing(_codeMeta);
     }
-    if (data.containsKey('village')) {
-      context.handle(_villageMeta,
-          village.isAcceptableOrUnknown(data['village']!, _villageMeta));
-    }
     if (data.containsKey('sex')) {
       context.handle(
           _sexMeta, sex.isAcceptableOrUnknown(data['sex']!, _sexMeta));
@@ -203,8 +198,9 @@ class $LocalProducersTable extends LocalProducers
       lastName: $LocalProducersTable.$converterlastName.fromSql(attachedDatabase
           .typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}last_name'])!),
-      village: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}village'])!,
+      village: $LocalProducersTable.$convertervillage.fromSql(attachedDatabase
+          .typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}village'])!),
       phone: $LocalProducersTable.$converterphone.fromSql(attachedDatabase
           .typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}phone'])!),
@@ -233,6 +229,8 @@ class $LocalProducersTable extends LocalProducers
   static TypeConverter<String, String> $converterfirstName =
       const EncryptedText();
   static TypeConverter<String, String> $converterlastName =
+      const EncryptedText();
+  static TypeConverter<String, String> $convertervillage =
       const EncryptedText();
   static TypeConverter<String, String> $converterphone = const EncryptedText();
 }
@@ -285,7 +283,10 @@ class LocalProducer extends DataClass implements Insertable<LocalProducer> {
       map['last_name'] = Variable<String>(
           $LocalProducersTable.$converterlastName.toSql(lastName));
     }
-    map['village'] = Variable<String>(village);
+    {
+      map['village'] = Variable<String>(
+          $LocalProducersTable.$convertervillage.toSql(village));
+    }
     {
       map['phone'] =
           Variable<String>($LocalProducersTable.$converterphone.toSql(phone));
@@ -602,7 +603,8 @@ class LocalProducersCompanion extends UpdateCompanion<LocalProducer> {
           $LocalProducersTable.$converterlastName.toSql(lastName.value));
     }
     if (village.present) {
-      map['village'] = Variable<String>(village.value);
+      map['village'] = Variable<String>(
+          $LocalProducersTable.$convertervillage.toSql(village.value));
     }
     if (phone.present) {
       map['phone'] = Variable<String>(
@@ -1826,24 +1828,23 @@ class $LocalPlotsTable extends LocalPlots
       type: DriftSqlType.double,
       requiredDuringInsert: false,
       defaultValue: const Constant(0.0));
-  static const VerificationMeta _latMeta = const VerificationMeta('lat');
   @override
-  late final GeneratedColumn<double> lat = GeneratedColumn<double>(
-      'lat', aliasedName, true,
-      type: DriftSqlType.double, requiredDuringInsert: false);
-  static const VerificationMeta _lngMeta = const VerificationMeta('lng');
+  late final GeneratedColumnWithTypeConverter<double?, String> lat =
+      GeneratedColumn<String>('lat', aliasedName, true,
+              type: DriftSqlType.string, requiredDuringInsert: false)
+          .withConverter<double?>($LocalPlotsTable.$converterlat);
   @override
-  late final GeneratedColumn<double> lng = GeneratedColumn<double>(
-      'lng', aliasedName, true,
-      type: DriftSqlType.double, requiredDuringInsert: false);
-  static const VerificationMeta _contourJsonMeta =
-      const VerificationMeta('contourJson');
+  late final GeneratedColumnWithTypeConverter<double?, String> lng =
+      GeneratedColumn<String>('lng', aliasedName, true,
+              type: DriftSqlType.string, requiredDuringInsert: false)
+          .withConverter<double?>($LocalPlotsTable.$converterlng);
   @override
-  late final GeneratedColumn<String> contourJson = GeneratedColumn<String>(
-      'contour_json', aliasedName, false,
-      type: DriftSqlType.string,
-      requiredDuringInsert: false,
-      defaultValue: const Constant('[]'));
+  late final GeneratedColumnWithTypeConverter<String, String> contourJson =
+      GeneratedColumn<String>('contour_json', aliasedName, false,
+              type: DriftSqlType.string,
+              requiredDuringInsert: false,
+              defaultValue: const Constant('[]'))
+          .withConverter<String>($LocalPlotsTable.$convertercontourJson);
   static const VerificationMeta _statusMeta = const VerificationMeta('status');
   @override
   late final GeneratedColumn<String> status = GeneratedColumn<String>(
@@ -1874,11 +1875,11 @@ class $LocalPlotsTable extends LocalPlots
       type: DriftSqlType.string,
       requiredDuringInsert: false,
       defaultValue: const Constant(''));
-  static const VerificationMeta _labelMeta = const VerificationMeta('label');
   @override
-  late final GeneratedColumn<String> label = GeneratedColumn<String>(
-      'label', aliasedName, true,
-      type: DriftSqlType.string, requiredDuringInsert: false);
+  late final GeneratedColumnWithTypeConverter<String?, String> label =
+      GeneratedColumn<String>('label', aliasedName, true,
+              type: DriftSqlType.string, requiredDuringInsert: false)
+          .withConverter<String?>($LocalPlotsTable.$converterlabeln);
   static const VerificationMeta _syncStatusMeta =
       const VerificationMeta('syncStatus');
   @override
@@ -1982,20 +1983,6 @@ class $LocalPlotsTable extends LocalPlots
       context.handle(_areaHaMeta,
           areaHa.isAcceptableOrUnknown(data['area_ha']!, _areaHaMeta));
     }
-    if (data.containsKey('lat')) {
-      context.handle(
-          _latMeta, lat.isAcceptableOrUnknown(data['lat']!, _latMeta));
-    }
-    if (data.containsKey('lng')) {
-      context.handle(
-          _lngMeta, lng.isAcceptableOrUnknown(data['lng']!, _lngMeta));
-    }
-    if (data.containsKey('contour_json')) {
-      context.handle(
-          _contourJsonMeta,
-          contourJson.isAcceptableOrUnknown(
-              data['contour_json']!, _contourJsonMeta));
-    }
     if (data.containsKey('status')) {
       context.handle(_statusMeta,
           status.isAcceptableOrUnknown(data['status']!, _statusMeta));
@@ -2011,10 +1998,6 @@ class $LocalPlotsTable extends LocalPlots
     if (data.containsKey('crops')) {
       context.handle(
           _cropsMeta, crops.isAcceptableOrUnknown(data['crops']!, _cropsMeta));
-    }
-    if (data.containsKey('label')) {
-      context.handle(
-          _labelMeta, label.isAcceptableOrUnknown(data['label']!, _labelMeta));
     }
     if (data.containsKey('sync_status')) {
       context.handle(
@@ -2061,12 +2044,13 @@ class $LocalPlotsTable extends LocalPlots
           .read(DriftSqlType.string, data['${effectivePrefix}code'])!,
       areaHa: attachedDatabase.typeMapping
           .read(DriftSqlType.double, data['${effectivePrefix}area_ha'])!,
-      lat: attachedDatabase.typeMapping
-          .read(DriftSqlType.double, data['${effectivePrefix}lat']),
-      lng: attachedDatabase.typeMapping
-          .read(DriftSqlType.double, data['${effectivePrefix}lng']),
-      contourJson: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}contour_json'])!,
+      lat: $LocalPlotsTable.$converterlat.fromSql(attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}lat'])),
+      lng: $LocalPlotsTable.$converterlng.fromSql(attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}lng'])),
+      contourJson: $LocalPlotsTable.$convertercontourJson.fromSql(
+          attachedDatabase.typeMapping.read(
+              DriftSqlType.string, data['${effectivePrefix}contour_json'])!),
       status: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}status'])!,
       statusBg: attachedDatabase.typeMapping
@@ -2075,8 +2059,9 @@ class $LocalPlotsTable extends LocalPlots
           .read(DriftSqlType.int, data['${effectivePrefix}status_ink'])!,
       crops: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}crops'])!,
-      label: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}label']),
+      label: $LocalPlotsTable.$converterlabeln.fromSql(attachedDatabase
+          .typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}label'])),
       syncStatus: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}sync_status'])!,
       tenantId: attachedDatabase.typeMapping
@@ -2094,6 +2079,16 @@ class $LocalPlotsTable extends LocalPlots
   $LocalPlotsTable createAlias(String alias) {
     return $LocalPlotsTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<double?, String?> $converterlat =
+      const EncryptedCoordinate();
+  static TypeConverter<double?, String?> $converterlng =
+      const EncryptedCoordinate();
+  static TypeConverter<String, String> $convertercontourJson =
+      const EncryptedText();
+  static TypeConverter<String, String> $converterlabel = const EncryptedText();
+  static TypeConverter<String?, String?> $converterlabeln =
+      NullAwareTypeConverter.wrap($converterlabel);
 }
 
 class LocalPlot extends DataClass implements Insertable<LocalPlot> {
@@ -2156,18 +2151,22 @@ class LocalPlot extends DataClass implements Insertable<LocalPlot> {
     map['code'] = Variable<String>(code);
     map['area_ha'] = Variable<double>(areaHa);
     if (!nullToAbsent || lat != null) {
-      map['lat'] = Variable<double>(lat);
+      map['lat'] = Variable<String>($LocalPlotsTable.$converterlat.toSql(lat));
     }
     if (!nullToAbsent || lng != null) {
-      map['lng'] = Variable<double>(lng);
+      map['lng'] = Variable<String>($LocalPlotsTable.$converterlng.toSql(lng));
     }
-    map['contour_json'] = Variable<String>(contourJson);
+    {
+      map['contour_json'] = Variable<String>(
+          $LocalPlotsTable.$convertercontourJson.toSql(contourJson));
+    }
     map['status'] = Variable<String>(status);
     map['status_bg'] = Variable<int>(statusBg);
     map['status_ink'] = Variable<int>(statusInk);
     map['crops'] = Variable<String>(crops);
     if (!nullToAbsent || label != null) {
-      map['label'] = Variable<String>(label);
+      map['label'] =
+          Variable<String>($LocalPlotsTable.$converterlabeln.toSql(label));
     }
     map['sync_status'] = Variable<String>(syncStatus);
     map['tenant_id'] = Variable<String>(tenantId);
@@ -2476,8 +2475,8 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
     Expression<String>? remoteId,
     Expression<String>? code,
     Expression<double>? areaHa,
-    Expression<double>? lat,
-    Expression<double>? lng,
+    Expression<String>? lat,
+    Expression<String>? lng,
     Expression<String>? contourJson,
     Expression<String>? status,
     Expression<int>? statusBg,
@@ -2582,13 +2581,16 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
       map['area_ha'] = Variable<double>(areaHa.value);
     }
     if (lat.present) {
-      map['lat'] = Variable<double>(lat.value);
+      map['lat'] =
+          Variable<String>($LocalPlotsTable.$converterlat.toSql(lat.value));
     }
     if (lng.present) {
-      map['lng'] = Variable<double>(lng.value);
+      map['lng'] =
+          Variable<String>($LocalPlotsTable.$converterlng.toSql(lng.value));
     }
     if (contourJson.present) {
-      map['contour_json'] = Variable<String>(contourJson.value);
+      map['contour_json'] = Variable<String>(
+          $LocalPlotsTable.$convertercontourJson.toSql(contourJson.value));
     }
     if (status.present) {
       map['status'] = Variable<String>(status.value);
@@ -2603,7 +2605,8 @@ class LocalPlotsCompanion extends UpdateCompanion<LocalPlot> {
       map['crops'] = Variable<String>(crops.value);
     }
     if (label.present) {
-      map['label'] = Variable<String>(label.value);
+      map['label'] = Variable<String>(
+          $LocalPlotsTable.$converterlabeln.toSql(label.value));
     }
     if (syncStatus.present) {
       map['sync_status'] = Variable<String>(syncStatus.value);
@@ -3177,8 +3180,10 @@ class $$LocalProducersTableFilterComposer
           column: $table.lastName,
           builder: (column) => ColumnWithTypeConverterFilters(column));
 
-  ColumnFilters<String> get village => $composableBuilder(
-      column: $table.village, builder: (column) => ColumnFilters(column));
+  ColumnWithTypeConverterFilters<String, String, String> get village =>
+      $composableBuilder(
+          column: $table.village,
+          builder: (column) => ColumnWithTypeConverterFilters(column));
 
   ColumnWithTypeConverterFilters<String, String, String> get phone =>
       $composableBuilder(
@@ -3283,7 +3288,7 @@ class $$LocalProducersTableAnnotationComposer
   GeneratedColumnWithTypeConverter<String, String> get lastName =>
       $composableBuilder(column: $table.lastName, builder: (column) => column);
 
-  GeneratedColumn<String> get village =>
+  GeneratedColumnWithTypeConverter<String, String> get village =>
       $composableBuilder(column: $table.village, builder: (column) => column);
 
   GeneratedColumnWithTypeConverter<String, String> get phone =>
@@ -4041,14 +4046,20 @@ class $$LocalPlotsTableFilterComposer
   ColumnFilters<double> get areaHa => $composableBuilder(
       column: $table.areaHa, builder: (column) => ColumnFilters(column));
 
-  ColumnFilters<double> get lat => $composableBuilder(
-      column: $table.lat, builder: (column) => ColumnFilters(column));
+  ColumnWithTypeConverterFilters<double?, double, String> get lat =>
+      $composableBuilder(
+          column: $table.lat,
+          builder: (column) => ColumnWithTypeConverterFilters(column));
 
-  ColumnFilters<double> get lng => $composableBuilder(
-      column: $table.lng, builder: (column) => ColumnFilters(column));
+  ColumnWithTypeConverterFilters<double?, double, String> get lng =>
+      $composableBuilder(
+          column: $table.lng,
+          builder: (column) => ColumnWithTypeConverterFilters(column));
 
-  ColumnFilters<String> get contourJson => $composableBuilder(
-      column: $table.contourJson, builder: (column) => ColumnFilters(column));
+  ColumnWithTypeConverterFilters<String, String, String> get contourJson =>
+      $composableBuilder(
+          column: $table.contourJson,
+          builder: (column) => ColumnWithTypeConverterFilters(column));
 
   ColumnFilters<String> get status => $composableBuilder(
       column: $table.status, builder: (column) => ColumnFilters(column));
@@ -4062,8 +4073,10 @@ class $$LocalPlotsTableFilterComposer
   ColumnFilters<String> get crops => $composableBuilder(
       column: $table.crops, builder: (column) => ColumnFilters(column));
 
-  ColumnFilters<String> get label => $composableBuilder(
-      column: $table.label, builder: (column) => ColumnFilters(column));
+  ColumnWithTypeConverterFilters<String?, String, String> get label =>
+      $composableBuilder(
+          column: $table.label,
+          builder: (column) => ColumnWithTypeConverterFilters(column));
 
   ColumnFilters<String> get syncStatus => $composableBuilder(
       column: $table.syncStatus, builder: (column) => ColumnFilters(column));
@@ -4110,10 +4123,10 @@ class $$LocalPlotsTableOrderingComposer
   ColumnOrderings<double> get areaHa => $composableBuilder(
       column: $table.areaHa, builder: (column) => ColumnOrderings(column));
 
-  ColumnOrderings<double> get lat => $composableBuilder(
+  ColumnOrderings<String> get lat => $composableBuilder(
       column: $table.lat, builder: (column) => ColumnOrderings(column));
 
-  ColumnOrderings<double> get lng => $composableBuilder(
+  ColumnOrderings<String> get lng => $composableBuilder(
       column: $table.lng, builder: (column) => ColumnOrderings(column));
 
   ColumnOrderings<String> get contourJson => $composableBuilder(
@@ -4177,14 +4190,15 @@ class $$LocalPlotsTableAnnotationComposer
   GeneratedColumn<double> get areaHa =>
       $composableBuilder(column: $table.areaHa, builder: (column) => column);
 
-  GeneratedColumn<double> get lat =>
+  GeneratedColumnWithTypeConverter<double?, String> get lat =>
       $composableBuilder(column: $table.lat, builder: (column) => column);
 
-  GeneratedColumn<double> get lng =>
+  GeneratedColumnWithTypeConverter<double?, String> get lng =>
       $composableBuilder(column: $table.lng, builder: (column) => column);
 
-  GeneratedColumn<String> get contourJson => $composableBuilder(
-      column: $table.contourJson, builder: (column) => column);
+  GeneratedColumnWithTypeConverter<String, String> get contourJson =>
+      $composableBuilder(
+          column: $table.contourJson, builder: (column) => column);
 
   GeneratedColumn<String> get status =>
       $composableBuilder(column: $table.status, builder: (column) => column);
@@ -4198,7 +4212,7 @@ class $$LocalPlotsTableAnnotationComposer
   GeneratedColumn<String> get crops =>
       $composableBuilder(column: $table.crops, builder: (column) => column);
 
-  GeneratedColumn<String> get label =>
+  GeneratedColumnWithTypeConverter<String?, String> get label =>
       $composableBuilder(column: $table.label, builder: (column) => column);
 
   GeneratedColumn<String> get syncStatus => $composableBuilder(

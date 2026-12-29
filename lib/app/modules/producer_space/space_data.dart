@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../data/local/sealed_prefs.dart';
 import '../../data/local/app_database.dart';
 import '../../i18n/domain_labels.dart';
 import '../../services/api_client.dart';
@@ -663,7 +664,7 @@ class ProducerSpace extends GetxController {
   Future<bool> _restoreSnapshot() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_kSnap);
+      final raw = await prefs.getSealed(_kSnap);
       if (raw == null) return false;
       final m = jsonDecode(raw) as Map<String, dynamic>;
       final summary = m['summary'];
@@ -2129,7 +2130,7 @@ class ProducerSpace extends GetxController {
         'plotsCount': plotsCount.value,
         'plotsAreaHa': plotsAreaHa.value,
       };
-      final existing = prefs.getString(_kSnap);
+      final existing = await prefs.getSealed(_kSnap);
       if (existing != null) {
         try {
           final m = jsonDecode(existing) as Map<String, dynamic>;
@@ -2143,7 +2144,7 @@ class ProducerSpace extends GetxController {
           // Snapshot précédent illisible : on garde le résumé courant.
         }
       }
-      await prefs.setString(
+      await prefs.setSealed(
           _kSnap,
           jsonEncode({
             'at': DateTime.now().toIso8601String(),

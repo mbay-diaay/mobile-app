@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../data/local/sealed_prefs.dart';
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
@@ -366,7 +367,7 @@ class MyDossierController extends GetxController {
 
   Future<void> _persistLocal() async {
     try {
-      await (await SharedPreferences.getInstance()).setString(
+      await (await SharedPreferences.getInstance()).setSealed(
           _kDossier,
           jsonEncode({
             'items': [for (final d in items) d.raw],
@@ -380,7 +381,8 @@ class MyDossierController extends GetxController {
 
   Future<bool> _restoreLocal() async {
     try {
-      final raw = (await SharedPreferences.getInstance()).getString(_kDossier);
+      final raw =
+          await (await SharedPreferences.getInstance()).getSealed(_kDossier);
       if (raw == null) return false;
       final m = jsonDecode(raw) as Map<String, dynamic>;
       items.assignAll([

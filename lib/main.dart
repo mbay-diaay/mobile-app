@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app/data/local/local_cipher.dart';
+import 'app/data/local/sealed_prefs.dart';
 import 'app/core/app_theme.dart';
 import 'app/i18n/app_translations.dart';
 import 'app/modules/activation/phone.dart';
@@ -36,6 +38,7 @@ Future<void> main() async {
   Get.put(NetworkService(), permanent: true);
   // Clé de chiffrement des données locales : prête avant la première lecture de la base.
   await LocalCipher.init();
+  await (await SharedPreferences.getInstance()).sealExistingPrefs();
   Get.put(AppDatabase(), permanent: true);
   await Get.putAsync(() => LocaleService().init(), permanent: true);
   await Get.putAsync(() => SessionService().init(), permanent: true);

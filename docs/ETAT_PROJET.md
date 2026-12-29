@@ -66,7 +66,7 @@ Document de reprise + **brief direction** (copiable).
 | **P0** | `/auth/producer/*` | **Aldrich** | Bloquant producteur serveur |
 | **P0** | `POST /producers` + write plots/crops | **Aldrich** | Bloquant terrain write |
 | **P0** | Keystore + AAB / App Store + compte Review | **Produit / Mobile** | Bloquant soumission store |
-| **P2** | SQLCipher Drift ; permissions UI depuis `/me` | Mobile | Post-store |
+| **P2** | Chiffrement des photos en attente ; permissions UI depuis `/me` | Mobile | Post-store |
 | **P3** | i18n WO : relecture locuteur + restes auth/survey/commerce | Mobile + locuteur | Qualité — shell fait (`I18N_WOLOF.md`) |
 
 ---
@@ -171,7 +171,7 @@ Voir aussi le **Brief CTO** en tête de document.
 | P1 | ~~Cold start producteur + logout au switch rôle~~ | Mobile (**fait**) |
 | P1 | Corrections producteur + fiche | Mobile + API |
 | P2 | ~~`connectivity_plus`~~ | Mobile (**fait**) |
-| P2 | SQLCipher Drift | Mobile |
+| P2 | Chiffrement des photos en attente (données déjà chiffrées) | Mobile |
 | P2 | Permissions depuis `/me` | Mobile |
 | P2 | ~~Commit WIP~~ | Mobile (**fait**) |
 | P3 | App Review (compte pré-activé) ; masquer seed en release | Produit / Mobile |

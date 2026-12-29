@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/local/sealed_prefs.dart';
 import 'api_client.dart';
 
 /// Cache JSON de la dernière lecture réussie (hubs, alertes, parcelles…).
@@ -22,7 +23,7 @@ class ReadCache {
       final stored =
           name.startsWith('tech_dossier') ? withoutCni(value) : value;
       await (await SharedPreferences.getInstance())
-          .setString(_key(name), jsonEncode(stored));
+          .setSealed(_key(name), jsonEncode(stored));
     } catch (e) {
       debugPrint('[ERROR][ReadCache.save] $e');
     }
@@ -30,7 +31,8 @@ class ReadCache {
 
   static Future<dynamic> load(String name) async {
     try {
-      final raw = (await SharedPreferences.getInstance()).getString(_key(name));
+      final raw =
+          await (await SharedPreferences.getInstance()).getSealed(_key(name));
       if (raw == null) return null;
       return jsonDecode(raw);
     } catch (_) {
@@ -93,11 +95,11 @@ class ReadCache {
       final prefs = await SharedPreferences.getInstance();
       for (final k in prefs.getKeys().toList()) {
         if (k.startsWith('producer_record_cache_')) {
-          final raw = prefs.getString(k);
+          final raw = await prefs.getSealed(k);
           if (raw == null) continue;
           final decoded = jsonDecode(raw);
           if (decoded is! Map || !_hasCni(decoded['values'])) continue;
-          await prefs.setString(
+          await prefs.setSealed(
               k,
               jsonEncode({
                 ...decoded,
@@ -106,11 +108,11 @@ class ReadCache {
           continue;
         }
         if (!k.startsWith('read_cache_tech_dossier')) continue;
-        final raw = prefs.getString(k);
+        final raw = await prefs.getSealed(k);
         if (raw == null) continue;
         final decoded = jsonDecode(raw);
         if (!_hasCni(decoded)) continue;
-        await prefs.setString(k, jsonEncode(withoutCni(decoded)));
+        await prefs.setSealed(k, jsonEncode(withoutCni(decoded)));
       }
     } catch (e) {
       debugPrint('[ERROR][ReadCache.scrubStoredDossierCni] $e');

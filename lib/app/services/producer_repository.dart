@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/local/sealed_prefs.dart';
 import '../data/models.dart';
 import 'api_client.dart';
 
@@ -77,17 +78,17 @@ class ProducerRepository extends GetxService {
       if (_orgs.isEmpty) await _readOrgs(tenantId);
       final prefs = await SharedPreferences.getInstance();
       final primary = _cacheKey(tenantId);
-      var raw = prefs.getString(primary);
+      var raw = await prefs.getSealed(primary);
       var usedKey = primary;
       // Fallback : tenantId null au boot, ou clé historique sans suffixe.
       if (raw == null && tenantId != null) {
-        raw = prefs.getString(_kCache);
+        raw = await prefs.getSealed(_kCache);
         if (raw != null) usedKey = _kCache;
       }
       if (raw == null) {
         final last = prefs.getString(_kLastKey);
         if (last != null && last != usedKey) {
-          raw = prefs.getString(last);
+          raw = await prefs.getSealed(last);
           if (raw != null) usedKey = last;
         }
       }
@@ -98,7 +99,7 @@ class ProducerRepository extends GetxService {
             .toList()
           ..sort();
         for (final k in keys) {
-          raw = prefs.getString(k);
+          raw = await prefs.getSealed(k);
           if (raw != null) {
             usedKey = k;
             break;
@@ -195,11 +196,11 @@ class ProducerRepository extends GetxService {
       ];
       final key = _cacheKey(client.tenantId);
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(key, jsonEncode(items));
+      await prefs.setSealed(key, jsonEncode(items));
       await prefs.setString(_kLastKey, key);
       // Alias sans suffixe : utile si tenantId manque au prochain cold start.
       if (client.tenantId != null) {
-        await prefs.setString(_kCache, jsonEncode(items));
+        await prefs.setSealed(_kCache, jsonEncode(items));
       }
       syncedAt.value = DateTime.now();
       debugPrint(
@@ -250,8 +251,8 @@ class ProducerRepository extends GetxService {
                   'village': '${o['village'] ?? ''}',
                 }));
       }
-      (await SharedPreferences.getInstance())
-          .setString(_orgsKey(client.tenantId), jsonEncode(items));
+      await (await SharedPreferences.getInstance())
+          .setSealed(_orgsKey(client.tenantId), jsonEncode(items));
       _orgs
         ..clear()
         ..addAll({for (final o in items) '${o['id']}': '${o['name']}'});
@@ -262,8 +263,8 @@ class ProducerRepository extends GetxService {
   }
 
   Future<void> _readOrgs(String? tenantId) async {
-    final raw =
-        (await SharedPreferences.getInstance()).getString(_orgsKey(tenantId));
+    final raw = await (await SharedPreferences.getInstance())
+        .getSealed(_orgsKey(tenantId));
     if (raw == null) return;
     _orgs
       ..clear()

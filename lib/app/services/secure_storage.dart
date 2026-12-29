@@ -28,6 +28,19 @@ class AppSecureStorage {
     }
   }
 
+  /// Comme [read], mais signale un coffre qui ne répond pas au lieu de rendre
+  /// `null` : « pas de valeur » et « pas de réponse » ne se confondent plus.
+  Future<String?> readOrThrow({required String key}) async {
+    if (_macosDebugPrefs) return _prefsRead(key);
+    try {
+      return await _secure.read(key: key) ?? await _prefsRead(key);
+    } catch (e) {
+      final fallback = await _prefsRead(key);
+      if (fallback != null) return fallback;
+      rethrow;
+    }
+  }
+
   Future<void> write({required String key, required String? value}) async {
     if (value == null) {
       await delete(key: key);

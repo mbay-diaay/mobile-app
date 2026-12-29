@@ -95,6 +95,7 @@ class AppDatabase extends _$AppDatabase {
       );
 
   /// Chiffre les données personnelles encore en clair (noms, téléphones,
+  /// villages, position et contour des parcelles,
   /// file d'envoi, journal ventes / charges), sans toucher à ce qui l'est déjà.
   /// Seules les lignes à chiffrer sont lues : rapide quand tout l'est.
   Future<void> sealExistingRows() async {
@@ -112,7 +113,8 @@ class AppDatabase extends _$AppDatabase {
         final sets = <String>[];
         final values = <Variable>[];
         for (final column in columns) {
-          final value = row.read<String?>(column);
+          // Coordonnées d'une ancienne base : nombres, pas du texte.
+          final value = row.data[column]?.toString();
           if (value == null || value.isEmpty || LocalCipher.isSealed(value)) {
             continue;
           }
@@ -128,8 +130,9 @@ class AppDatabase extends _$AppDatabase {
       }
     }
 
-    await seal(
-        'local_producers', 'client_id', ['first_name', 'last_name', 'phone']);
+    await seal('local_producers', 'client_id',
+        ['first_name', 'last_name', 'phone', 'village']);
+    await seal('local_plots', 'rowid', ['lat', 'lng', 'contour_json', 'label']);
     await seal('outbox_entries', 'id', ['payload_json']);
     await seal('local_commerce', 'id', ['label', 'producer_name']);
   }
@@ -776,6 +779,8 @@ FROM local_crop_plans''');
     final rows = await select(outboxEntries).get();
     for (final e in rows) {
       if (e.accountId.isEmpty) continue;
+      // Contenu illisible (clé absente) : rien ne prouve une erreur de compte.
+      if (e.payloadJson.isEmpty) continue;
       if (await isProducerScopedOutbox(e)) continue;
       await (update(outboxEntries)..where((t) => t.id.equals(e.id)))
           .write(const OutboxEntriesCompanion(accountId: Value('')));

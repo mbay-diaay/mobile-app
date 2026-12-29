@@ -14,6 +14,7 @@ import '../data/commerce_catalog.dart';
 import '../data/crop_catalog.dart';
 import '../data/models.dart';
 import '../data/local/app_database.dart';
+import '../data/local/sealed_prefs.dart';
 import '../data/local/crop_plan_codec.dart';
 import '../io/local_fs.dart';
 import 'api_client.dart';
@@ -132,13 +133,13 @@ class SessionService extends GetxService {
     failedAttempts.value = _prefs.getInt(_kFailedAttempts) ?? 0;
     lockedUntilMs.value = _prefs.getInt(_kLockedUntil) ?? 0;
     _expireLockIfNeeded();
-    final email = _prefs.getString(_kEmail);
+    final email = _prefs.readSealed(_kEmail);
     if (email != null) {
       account.value = TestAccount.fromUser(
           AuthUser(
               id: '',
               email: email,
-              name: _prefs.getString(_kName) ?? '',
+              name: _prefs.readSealed(_kName) ?? '',
               role: ''),
           scoop: _prefs.getString(_kScoop) ?? '');
     }
@@ -146,8 +147,8 @@ class SessionService extends GetxService {
     if (prodId != null && prodId.isNotEmpty) {
       producerUser.value = AuthUser(
         id: prodId,
-        email: _prefs.getString(_kProdEmail) ?? '',
-        name: _prefs.getString(_kProdName) ?? 'Producteur',
+        email: _prefs.readSealed(_kProdEmail) ?? '',
+        name: _prefs.readSealed(_kProdName) ?? 'Producteur',
         role: AuthUser.producerRole,
         scoopName: _prefs.getString(_kProdScoop),
       );
@@ -384,8 +385,8 @@ class SessionService extends GetxService {
     await rememberKnownProducerAccount(user.id);
     await _prefs.setString(_kProdId, user.id);
     await _prefs.setString(_kLastProdId, user.id);
-    await _prefs.setString(_kProdName, user.name);
-    await _prefs.setString(_kProdEmail, user.email);
+    await _prefs.setSealed(_kProdName, user.name);
+    await _prefs.setSealed(_kProdEmail, user.email);
     if (user.scoopName != null) {
       await _prefs.setString(_kProdScoop, user.scoopName!);
     } else {
@@ -451,8 +452,8 @@ class SessionService extends GetxService {
       await setAppRole(AppRole.technician);
     }
     await _prefs.setBool(_kActivated, true);
-    await _prefs.setString(_kEmail, account.value.email);
-    await _prefs.setString(_kName, account.value.fullName);
+    await _prefs.setSealed(_kEmail, account.value.email);
+    await _prefs.setSealed(_kName, account.value.fullName);
     await _prefs.setString(_kScoop, account.value.scoop);
     try {
       await _secure.write(key: _kPin, value: pin.value);
@@ -484,7 +485,7 @@ class SessionService extends GetxService {
     if (!Get.isRegistered<AppDatabase>()) return (count: 0, email: '');
     final n = await Get.find<AppDatabase>()
         .unsentByOwner(producerSession: false, accountId: '');
-    return (count: n.mine, email: _prefs.getString(_kEmail) ?? '');
+    return (count: n.mine, email: _prefs.readSealed(_kEmail) ?? '');
   }
 
   /// Photos de CNI qu'aucune saisie gardée n'envoie plus : effacées.
@@ -3123,7 +3124,7 @@ class SessionService extends GetxService {
         await _prefs.remove('producer_space.my_crops');
         return;
       }
-      final raw = _prefs.getString('producer_space.my_plots');
+      final raw = _prefs.readSealed('producer_space.my_plots');
       if (raw != null) {
         final items = (jsonDecode(raw) as List).cast<Map<String, dynamic>>();
         const ownerPlot = Producer(
@@ -3154,7 +3155,7 @@ class SessionService extends GetxService {
               syncStatus: plot.remoteId == null ? 'pending' : 'synced');
         }
       }
-      final rawCrops = _prefs.getString('producer_space.my_crops');
+      final rawCrops = _prefs.readSealed('producer_space.my_crops');
       if (rawCrops != null) {
         final m = (jsonDecode(rawCrops) as Map).cast<String, dynamic>();
         m.forEach((code, seasons) {
@@ -3342,6 +3343,9 @@ class SessionService extends GetxService {
 
   String _humanOutboxError(OutboxEntry e) {
     final raw = e.lastError ?? '';
+    if (raw.contains('UNREADABLE')) {
+      return 'Saisie illisible sur ce téléphone. Merci de la refaire.';
+    }
     if (raw.contains('DOSSIER_ASK_COOP')) {
       return 'offline.dossierAskCoop'.tr;
     }

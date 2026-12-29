@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../data/local/sealed_prefs.dart';
 import '../../core/app_colors.dart';
 import '../../core/app_text.dart';
 import '../../core/app_theme.dart';
@@ -135,8 +136,8 @@ class NewProducerController extends GetxController {
   /// Fiche gardée par l'écran « Fiche producteur » à sa dernière lecture.
   Future<Map<String, dynamic>?> _cachedRecord(String id) async {
     try {
-      final raw = (await SharedPreferences.getInstance())
-          .getString('producer_record_cache_$id');
+      final raw = await (await SharedPreferences.getInstance())
+          .getSealed('producer_record_cache_$id');
       if (raw == null) return null;
       final m = jsonDecode(raw);
       if (m is! Map || m['values'] is! Map) return null;
@@ -274,10 +275,10 @@ class NewProducerController extends GetxController {
           await client.get('/organisations', query: {'page': 1, 'limit': 100})
               as Map<String, dynamic>;
       items = data['items'] as List? ?? const [];
-      await prefs.setString(key, jsonEncode(items));
+      await prefs.setSealed(key, jsonEncode(items));
     } on ApiException catch (e) {
       debugPrint('[ERROR][NewProducer.organisations] $e');
-      items = jsonDecode(prefs.getString(key) ?? '[]') as List;
+      items = jsonDecode(await prefs.getSealed(key) ?? '[]') as List;
     }
     orgs.assignAll([
       for (final o in items.whereType<Map>())

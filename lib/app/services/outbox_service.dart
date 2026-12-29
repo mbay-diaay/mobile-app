@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/local/app_database.dart';
+import '../data/local/local_cipher.dart';
 import '../data/models.dart';
 import '../io/local_fs.dart';
 import '../modules/producer_space/space_data.dart';
@@ -1342,6 +1343,15 @@ class OutboxService extends GetxService {
       final account = producerSession ? _accountId : '';
       final pending = <OutboxEntry>[];
       for (final e in await _db.pendingOutbox()) {
+        // Contenu illisible : clé perdue, à refaire. Si la clé n'a pas pu être
+        // lue cette fois, la saisie attend le prochain lancement.
+        if (e.payloadJson.isEmpty) {
+          if (LocalCipher.ready) {
+            await _db.markOutbox(e.id,
+                status: 'dead', error: 'UNREADABLE', clearNextAttempt: true);
+          }
+          continue;
+        }
         if (await _db.outboxSendableBy(
           entry: e,
           producerSession: producerSession,
