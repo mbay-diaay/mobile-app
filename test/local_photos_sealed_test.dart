@@ -87,6 +87,25 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  test('dossier de l’app déplacé (mise à jour) : photo retrouvée', () async {
+    final saved = await persistLocalPhoto(shot.path, side: 'front');
+    final before = root;
+    root = await Directory.systemTemp.createTemp('mbay_moved');
+    await Directory('${before.path}/cni').rename('${root.path}/cni');
+    await before.delete(recursive: true);
+    expect(File(saved).existsSync(), isFalse);
+
+    await preparePhotoFolder();
+    expect(localFileExists(saved), isTrue);
+    expect(await localFileLength(saved), greaterThan(photo.length));
+    expect(await sent(saved), photo);
+    await deleteLocalFile(saved);
+    expect(await storedPhotos(), isEmpty);
+    // Vraiment absente, ou hors du dossier des photos : jamais confondue.
+    expect(localFileExists(saved), isFalse);
+    expect(localFileExists('/ailleurs/1_front.jpg'), isFalse);
+  });
+
   group('tri des photos', () {
     late AppDatabase db;
     late SessionService session;

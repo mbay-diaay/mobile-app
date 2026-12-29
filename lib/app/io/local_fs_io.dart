@@ -8,17 +8,52 @@ import 'package:path_provider/path_provider.dart';
 
 import '../data/local/local_cipher.dart';
 
+/// Dossier actuel des photos, connu dès le lancement ([preparePhotoFolder]).
+String? _photoFolder;
+
+/// À appeler au lancement, avant la file d'envoi.
+Future<void> preparePhotoFolder() async {
+  try {
+    await _photoDirectory();
+  } catch (e) {
+    debugPrint('[ERROR][preparePhotoFolder] $e');
+  }
+}
+
+Future<Directory> _photoDirectory() async {
+  final docs = await getApplicationDocumentsDirectory();
+  final dir = Directory(p.join(docs.path, 'cni'));
+  _photoFolder = dir.path;
+  return dir;
+}
+
+/// Fichier désigné par un chemin enregistré.
+///
+/// Le dossier de l'application peut changer de place : mise à jour sur iPhone,
+/// application déplacée ou téléphone restauré sur Android. Une photo rangée est
+/// alors retrouvée par son nom dans le dossier actuel.
+File _localFile(String path) {
+  final file = File(path);
+  final folder = _photoFolder;
+  if (folder == null ||
+      p.basename(p.dirname(path)) != 'cni' ||
+      file.existsSync()) {
+    return file;
+  }
+  final moved = File(p.join(folder, p.basename(path)));
+  return moved.existsSync() ? moved : file;
+}
+
 /// Fichier local présent (mobile / desktop).
-bool localFileExists(String path) => File(path).existsSync();
+bool localFileExists(String path) => _localFile(path).existsSync();
 
 /// Taille d'un fichier local, en octets.
-Future<int> localFileLength(String path) => File(path).length();
+Future<int> localFileLength(String path) => _localFile(path).length();
 
 /// Copie une photo hors du cache temporaire vers le stockage de l'app, chiffrée.
 Future<String> persistLocalPhoto(String tempPath,
     {required String side}) async {
-  final docs = await getApplicationDocumentsDirectory();
-  final dir = Directory(p.join(docs.path, 'cni'));
+  final dir = await _photoDirectory();
   if (!await dir.exists()) await dir.create(recursive: true);
   final dest = File(
       p.join(dir.path, '${DateTime.now().millisecondsSinceEpoch}_$side.jpg'));
@@ -30,8 +65,7 @@ Future<String> persistLocalPhoto(String tempPath,
 
 /// Photos rangées par [persistLocalPhoto] (dossier Documents/cni).
 Future<List<String>> storedPhotos() async {
-  final docs = await getApplicationDocumentsDirectory();
-  final dir = Directory(p.join(docs.path, 'cni'));
+  final dir = await _photoDirectory();
   if (!await dir.exists()) return const [];
   return [
     await for (final f in dir.list())
@@ -42,7 +76,7 @@ Future<List<String>> storedPhotos() async {
 /// Efface un fichier local s'il existe encore (photos CNI après envoi).
 Future<void> deleteLocalFile(String path) async {
   if (path.isEmpty) return;
-  final file = File(path);
+  final file = _localFile(path);
   if (await file.exists()) await file.delete();
 }
 
@@ -50,18 +84,19 @@ Future<void> deleteLocalFile(String path) async {
 ///
 /// Le serveur reçoit la photo normale : elle n'est chiffrée que sur le téléphone.
 Future<http.MultipartFile> localMultipartFile(String field, String path) async {
-  if (!_isSealedFile(File(path))) {
-    return http.MultipartFile.fromPath(field, path);
+  final file = _localFile(path);
+  if (!_isSealedFile(file)) {
+    return http.MultipartFile.fromPath(field, file.path);
   }
-  return http.MultipartFile.fromBytes(field, await _openFile(path),
+  return http.MultipartFile.fromBytes(field, await _openFile(file.path),
       filename: p.basename(path));
 }
 
 /// Aperçu d'une photo locale.
 Widget localPathImage(String path, {BoxFit? fit}) {
-  final file = File(path);
+  final file = _localFile(path);
   if (file.existsSync() && _isSealedFile(file)) {
-    return _SealedImage(path, key: ValueKey(path), fit: fit);
+    return _SealedImage(file.path, key: ValueKey(file.path), fit: fit);
   }
   return Image.file(file, fit: fit, errorBuilder: _noImage);
 }

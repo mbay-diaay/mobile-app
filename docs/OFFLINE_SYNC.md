@@ -194,6 +194,7 @@ Chiffrement par valeur (AES-256-CTR + HMAC-SHA256, `LocalCipher`), pas SQLCipher
 - **Coffre qui ne répond pas** : trois essais, puis démarrage sans clé. La clé existante n'est jamais remplacée ; les saisies attendent le lancement suivant.
 - **Clé perdue** : les caches se rechargent en ligne. Une saisie pas encore envoyée devient « Envoi bloqué », avec un message qui demande de la refaire.
 - **Photos** (CNI, dossiers, opérations) : chiffrées dans `Documents/cni`, déchiffrées en mémoire pour l'aperçu et l'envoi. Le serveur reçoit la photo normale.
+- **Dossier de l'application déplacé** (mise à jour iPhone, application déplacée ou restaurée sur Android) : une photo est retrouvée par son nom dans le dossier actuel (`preparePhotoFolder`).
 - **Photos effacées** (`tidyStoredPhotos`, 15 s après le lancement puis chaque heure) : celles qu'aucune saisie n'attend plus, après une heure. Une photo refusée reste 7 jours. Les copies laissées par l'appareil photo dans le dossier temporaire partent au lancement suivant.
 - **Reste en clair** : la copie temporaire d'une photo jusqu'au lancement suivant, codes, surfaces, montants, cultures, identifiants.
 

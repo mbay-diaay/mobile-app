@@ -18,6 +18,7 @@ Future<String> persistLocalPhoto(String tempPath,
 Future<List<String>> storedPhotos() async => const [];
 
 /// Rien à chiffrer ni à nettoyer sur le web.
+Future<void> preparePhotoFolder() async {}
 Future<void> sealStoredPhotos() async {}
 DateTime? storedPhotoDate(String path) => null;
 Future<void> dropPickerLeftovers(DateTime before) async {}

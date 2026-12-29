@@ -40,6 +40,7 @@ Future<void> main() async {
   final startedAt = DateTime.now();
   // Clé de chiffrement des données locales : prête avant la première lecture de la base.
   await LocalCipher.init();
+  await preparePhotoFolder();
   await (await SharedPreferences.getInstance()).sealExistingPrefs();
   Get.put(AppDatabase(), permanent: true);
   await Get.putAsync(() => LocaleService().init(), permanent: true);
